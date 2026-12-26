@@ -36,14 +36,15 @@ struct SoundSilencerTests {
         #expect(connected(assembly).soundSilencer == nil)
         #expect(connected(assembly).mediaPlayback is Quiet)
     }
+}
 
-    private func connected(_ assembly: WindowsSessionAssembly) -> SessionCoordinator.Dependencies {
-        var dependencies = SessionCoordinator.Dependencies(
-            router: NoRouter(), gate: SafetyStepGate(), executor: FakeHands(), observer: FakeEyes(), voice: NoVoice(), overlay: FakeOverlay(),
-            journal: ActionJournal(), eventBus: EventBus())
-        assembly.connectScreen(to: &dependencies)
-        return dependencies
-    }
+/// What the screen side of a session gives to the loop.
+func connected(_ assembly: WindowsSessionAssembly) -> SessionCoordinator.Dependencies {
+    var dependencies = SessionCoordinator.Dependencies(
+        router: NoRouter(), gate: SafetyStepGate(), executor: FakeHands(), observer: FakeEyes(), voice: NoVoice(), overlay: FakeOverlay(),
+        journal: ActionJournal(), eventBus: EventBus())
+    assembly.connectScreen(to: &dependencies)
+    return dependencies
 }
 
 private struct FakeHands: StepExecutor {

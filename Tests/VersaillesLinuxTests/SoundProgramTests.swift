@@ -28,6 +28,13 @@ struct SoundProgramTests {
         #expect(CoreAudioPlaybackProbe.isInACall([]) == false && CoreAudioPlaybackProbe.isAudible([]) == false)
     }
 
+    @Test("A sound that says it is only a notice is heard like any other, and is nothing to pause")
+    func notice() {
+        var notice = Self.plays(pid: 10, "Desktop")
+        notice.isWarning = true
+        #expect(CoreAudioPlaybackProbe.isAudible([notice]) == true && CoreAudioPlaybackProbe.isMediaPlaying([notice]) == false)
+    }
+
     @Test("Music with a recorder open is no call, and a program that does both is one, also while nobody talks")
     func bothOpen() {
         let music = Self.plays(pid: 10, "Music", binary: "music"), recorder = Self.hears(pid: 20, "Recorder", binary: "recorder")

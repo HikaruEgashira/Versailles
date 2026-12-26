@@ -25,6 +25,8 @@ struct SoundProgram: Sendable {
     var isMeasured = false
     /// Neither muted, nor at zero, nor in headphones.
     var isInTheRoom = true
+    /// The sound of a click or of a notice, by its own word.
+    var isWarning = false
     /// Nil for a program in a box, which knows only the number it has there.
     var pid: Int32?
     /// The Flatpak it runs in.
@@ -74,7 +76,7 @@ extension SoundProgram {
     fileprivate init(_ program: versailles_linux_program) {
         func text(_ said: UnsafePointer<CChar>?) -> String? { said.map { String(cString: $0) }.flatMap { $0.isEmpty ? nil : $0 } }
         self.init(isCapturing: program.is_capturing != 0, isRunning: program.is_running != 0, isSound: program.is_sound != 0,
-                  isMeasured: program.is_measured != 0, isInTheRoom: program.is_in_the_room != 0,
+                  isMeasured: program.is_measured != 0, isInTheRoom: program.is_in_the_room != 0, isWarning: program.is_warning != 0,
                   pid: program.pid == 0 ? nil : Int32(bitPattern: program.pid),
                   box: text(program.box), binary: text(program.binary), name: text(program.name))
         path = pid.flatMap(processExecutablePath(pid:))
@@ -131,12 +133,12 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         programs.contains { one in one.isCapturing && programs.contains { !$0.isCapturing && $0.isSameProgram(as: one) } }
     }
 
-    /// Whether there is something to pause: not a call and not a game.
+    /// Whether there is something to pause: not a call, a game or a notice.
     static func isMediaPlaying(_ programs: [SoundProgram]?) -> Bool? {
         guard let programs else { return nil }
         let capturing = programs.filter { $0.isCapturing && $0.isRunning }
         return programs.contains { program in
-            !program.isCapturing && program.isRunning && !program.isForCalls && program.path?.lowercased().contains("/steamapps/") != true
+            !program.isCapturing && program.isRunning && !program.isWarning && !program.isForCalls && program.path?.lowercased().contains("/steamapps/") != true
                 && !capturing.contains { program.isSameProgram(as: $0) }
         }
     }

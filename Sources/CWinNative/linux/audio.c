@@ -415,13 +415,13 @@ static Program *add_program(Programs *programs, uint32_t index, uint32_t client,
 static void on_player(pa_context *context, const pa_sink_input_info *info, int end, void *data) {
     (void)context;
     if (end || !info) return;
-    // The sounds of clicks and warnings are nobody's music.
-    const char *role = pa_proplist_gets(info->proplist, PA_PROP_MEDIA_ROLE);
-    if (role && strcmp(role, "event") == 0) return;
     Program *program = add_program(data, info->index, info->client, info->proplist);
     if (!program) return;
     program->facts.is_running = !info->corked;
     program->facts.is_sound = is_audible(info);
+    // The sounds of clicks and warnings are nobody's music, and are heard like any other.
+    const char *role = pa_proplist_gets(info->proplist, PA_PROP_MEDIA_ROLE);
+    program->facts.is_warning = role && strcmp(role, "event") == 0;
     program->output = info->sink;
 }
 
@@ -527,18 +527,20 @@ static void on_change(pa_context *context, pa_subscription_event_type_t type, ui
     if (of == PA_SUBSCRIPTION_EVENT_SOURCE || of == PA_SUBSCRIPTION_EVENT_SERVER) played->chosen = 1;
 }
 
-// The outputs that something is sent to.
-typedef struct { int count; uint32_t outputs[16]; } Sounds;
+// The outputs that something is sent to, be it silence just now: it may have been more a moment ago. `more`: there is no room for them all.
+typedef struct { int count, more; uint32_t outputs[16]; } Sounds;
 
 static void on_sound(pa_context *context, const pa_sink_input_info *info, int end, void *data) {
     (void)context;
     Sounds *sounds = data;
     if (end || !info || !is_audible(info)) return;
     for (int i = 0; i < sounds->count; ++i) if (sounds->outputs[i] == info->sink) return;
-    if (sounds->count < 16) sounds->outputs[sounds->count++] = info->sink;
+    if (sounds->count < 16) sounds->outputs[sounds->count++] = info->sink; else sounds->more = 1;
 }
 
+// What nobody can tell may be heard.
 static int is_heard_elsewhere(Server *server, const Sounds *sounds, const Output *chosen) {
+    if (sounds->more) return 1;
     for (int i = 0; i < sounds->count; ++i) {
         if (chosen->found && sounds->outputs[i] == chosen->index) continue;
         Output output = {0};
@@ -577,7 +579,7 @@ static void look_at_what_plays(Server *server, Played *played) {
     Defaults defaults = {0};
     Output output = {0};
     Sounds sounds = {0};
-    finish(server, pa_context_get_sink_input_info_list(server->context, on_sound, &sounds));
+    sounds.more = !finish(server, pa_context_get_sink_input_info_list(server->context, on_sound, &sounds)) || sounds.more;
     if (sounds.count) finish(server, pa_context_get_server_info(server->context, on_server, &defaults));
     if (defaults.sink[0]) finish(server, pa_context_get_sink_info_by_name(server->context, defaults.sink, on_sink, &output));
     played->elsewhere = is_heard_elsewhere(server, &sounds, &output);

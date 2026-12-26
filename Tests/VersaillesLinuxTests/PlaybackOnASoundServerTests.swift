@@ -31,12 +31,12 @@ struct PlaybackOnASoundServerTests {
         private let process = Process()
 
         /// `sound`: how loud, from 0 to 1. `native`: it talks to PipeWire itself.
-        static func plays(_ sound: Float, as name: String = "Music", in output: String? = nil, native: Bool = false) throws -> Program {
+        static func plays(_ sound: Float, as name: String = "Music", in output: String? = nil, role: String = "music", native: Bool = false) throws -> Program {
             let file = NSTemporaryDirectory() + "versailles-tone-\(Int(sound * 100)).wav"
             if !FileManager.default.fileExists(atPath: file) { try wave(sound).write(to: URL(fileURLWithPath: file)) }
             return native
                 ? try Program("pw-play", (output.map { ["--target", $0] } ?? []) + ["-P", "{ application.name = \"\(name)\" }", file])
-                : try Program("paplay", (output.map { ["--device=\($0)"] } ?? []) + ["--client-name=\(name)", "--property=application.process.binary=\(name)", file])
+                : try Program("paplay", (output.map { ["--device=\($0)"] } ?? []) + ["--client-name=\(name)", "--property=application.process.binary=\(name)", "--property=media.role=\(role)", file])
         }
 
         static func hears(as name: String, from source: String? = nil) throws -> Program {
@@ -122,7 +122,11 @@ struct PlaybackOnASoundServerTests {
         let plays = try Program.plays(0, as: "Browser")
         try await lists(3)
         #expect(isInACall() == true)
-        for program in [hears, music, plays] { program.end() }
+        // With no sound at all it is a call too.
+        music.end()
+        try await eventually("nobody talks") { isAudible() == false }
+        #expect(isInACall() == true)
+        for program in [hears, plays] { program.end() }
         try await lists(0)
         // Effects over all the sound record the computer and play it again: they hear nobody.
         let recorder = try Program.hears(as: "Effects", from: output.name + ".monitor"), effects = try Program.plays(0.3, as: "Effects")
@@ -140,6 +144,11 @@ struct PlaybackOnASoundServerTests {
         let music = try Program.plays(0.3, in: room.name)
         try await lists(1)
         #expect(isAudible() == true, "the headphones are the ones in use, and it plays in the other")
+        let notice = try Program.plays(0.3, in: ears.name, role: "event")
+        try await lists(2)
+        #expect(isAudible() == true)
+        notice.end()
+        try await lists(1)
         _ = try pactl("set-sink-mute", room.name, "1")
         #expect(isAudible() == false && CoreAudioPlaybackProbe.anotherProcessIsPlaying() == true)
         _ = try pactl("set-sink-mute", room.name, "0")
@@ -184,6 +193,11 @@ struct PlaybackOnASoundServerTests {
         try await says(true, "and no longer")
         for program in [music, call] { program.end() }
         try await says(false, "both ended")
+        // It may have said something a moment ago.
+        let quiet = try Program.plays(0, as: "Browser", in: other.name)
+        try await says(true, "it is open in the other, and sends nothing")
+        quiet.end()
+        try await says(false, "it ended too")
         try await lists(0)
         versailles_win_audio_input_stop(input)
         try microphone.unplug()

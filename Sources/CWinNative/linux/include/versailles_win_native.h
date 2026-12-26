@@ -161,6 +161,8 @@ typedef struct {
     int is_sound, is_measured;
     // It comes out neither muted, nor at zero, nor in headphones.
     int is_in_the_room;
+    // The sound of a click or of a notice, by its own word: nothing to pause.
+    int is_warning;
     // 0: not known, or only the number it has inside its box.
     uint32_t pid;
     // Empty when not known. box: the id of a Flatpak.

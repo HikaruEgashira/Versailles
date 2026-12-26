@@ -176,6 +176,8 @@ extension WindowsSessionAssembly {
 
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1) }
+        // The clock of the words, by which an answer began after its question or before it.
+        dependencies.hostTime = { WindowsAudioInput.hostTimeNanos() }
         dependencies.voiceFailureMessage = { LinuxSpeech.whyItFailed($0) }
         // Behind a locked screen no microphone opens and no request begins.
         dependencies.confirmPresent = { [voiceSession] in voiceSession.isPresent() }
