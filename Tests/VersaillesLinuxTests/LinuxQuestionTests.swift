@@ -111,6 +111,42 @@ struct LinuxQuestionTests {
         host.stop()
     }
 
+    @Test("The same line said again goes out for a moment, and another one just takes its place")
+    func blink() async throws {
+        let question = question(), approved = Task { await overlay.requestConfirmation(question) }
+        await gnome.wasAsked("Ask")
+        await overlay.showConfirmationHint("Diga “confirmar”")
+        await overlay.showConfirmationHint("Diga “confirmar”")
+        await overlay.showConfirmationHint("Segure o atalho")
+        gnome.tell("stop")
+        _ = await approved.value
+        await gnome.wasAsked("Hide")
+        let lines = try gnome.everythingAsked.filter { $0.method == "Hint" }.map {
+            try #require(JSONSerialization.jsonObject(with: Data($0.arguments.utf8)) as? [String: Any])["text"] as? String
+        }
+        #expect(lines == ["Diga “confirmar”", " ", "Diga “confirmar”", "Segure o atalho"])
+        host.stop()
+    }
+
+    @Test("Who tried to answer has more time, on the pill and for the yes, and only the question it was given to")
+    func moreTime() async throws {
+        let question = question(), approved = Task { await overlay.requestConfirmation(question) }
+        await gnome.wasAsked("Ask")
+        await overlay.giveMoreTime(to: UUID(), until: .distantPast)
+        await overlay.giveMoreTime(to: question.id, until: Date().addingTimeInterval(600))
+        #expect(overlay.pendingConfirmationCount == 1)
+        // A time that is over ends it: the one of the question itself was an hour.
+        await overlay.giveMoreTime(to: question.id, until: .distantPast)
+        answer("approved", to: question)
+        #expect(await !approved.value)
+        let given = try gnome.everythingAsked.filter { $0.method == "MoreTime" }.map {
+            try #require(JSONSerialization.jsonObject(with: Data($0.arguments.utf8)) as? [String: Any])
+        }
+        #expect(given.allSatisfy { $0["id"] as? String == question.id.uuidString })
+        #expect(given.compactMap { $0["seconds"] as? Int }.map { ($0 + 5) / 10 } == [60, 0])
+        host.stop()
+    }
+
     @Test("A notice of the app is drawn and said without a secret in it, and is not when the place is taken")
     func notice() async {
         for (answer, isShown) in [("true", true), ("false", false)] {

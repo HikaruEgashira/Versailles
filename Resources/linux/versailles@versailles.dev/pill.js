@@ -16,6 +16,8 @@ import {CAPSULE, Motion, barHeight, ease} from './motion.js';
 const FALL = 36;
 /** The highest it gets. What does not fit in it is scrolled. */
 const MOST_HIGH = 148, MOST_WIDE = 640;
+/** The room a question leaves for the line under it, which comes later: making the pill wider then would move its buttons. */
+const LINE = 250;
 const MARK = 32, METER = 77, GLOW = 18;
 const TURN_MS = 1450, SWAY = {by: 1.5, ms: 2000 * Math.PI / 5};
 const BUTTONS_COME_MS = 160;
@@ -230,7 +232,7 @@ export class Pill {
         this._lay();
     }
 
-    /** How to answer it by voice: only when both fit in a line each. */
+    /** How to answer it by voice. A long question keeps its place and is scrolled. */
     setInvitation(text) {
         this._invitation = text ?? '';
         this._lay();
@@ -286,11 +288,11 @@ export class Pill {
         const {state, title, detail, isMessage, isNotice, kind} = this._face, buttons = this._widthOfButtons();
         // A pill made wider not to cut its detail leaves it a little away from what comes after.
         const [wide] = detail ? this._size(detail, WORDS.detail, -1, false) : [0], extra = wide + 76 + buttons;
-        const least = {ready: 162, listening: 230, thinking: 190, speaking: 190, acting: 168, asking: 360, interrupted: 220, failed: 232}[state];
+        const least = {ready: 162, listening: 230, thinking: 190, speaking: 190, acting: 168, interrupted: 220, failed: 232}[state];
         const most = Math.min(MOST_WIDE, this._available);
         let width = detail ? Math.max(least, 350) : least;
         this._size15 = WORDS.size;
-        if (kind === 'question') width = Math.max(least, Math.ceil(this._size(title, WORDS.size)[0]) + 68 + buttons + 20);
+        if (kind === 'question') width = Math.max(LINE, Math.ceil(this._size(title, WORDS.size)[0])) + 68 + buttons + 20;
         else if (isMessage || isNotice) for (width = 396 + buttons; width < MOST_WIDE && this._size(isNotice ? detail : title, WORDS.small, width - 88 - buttons)[2] > 2;) width += 10;
         if (this._face.isWide) width = Math.max(width, extra);
         // In the middle of the screen, an odd one would put everything between two pixels.
@@ -310,8 +312,7 @@ export class Pill {
         const isListening = state === 'listening', wide = isListening ? METER : MARK;
         this._mark.set_position((isQuestion ? 18 : 14) - GLOW, (height - MARK) / 2 - GLOW);
         this._mark.width = wide + 2 * GLOW;
-        const fits = (text, size, isBold) => !text.includes('\n') && this._size(text, size, -1, isBold)[0] <= room;
-        const line = !isQuestion ? detail ?? '' : this._hint || (this._invitation && fits(title, WORDS.size, true) && fits(this._invitation, WORDS.hint, false) ? this._invitation : '');
+        const line = !isQuestion ? detail ?? '' : this._hint || this._invitation;
         this._detail.text = line;
         this._detail.visible = !!line;
         this._title.text = title;

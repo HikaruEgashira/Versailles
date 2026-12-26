@@ -391,6 +391,7 @@ const METHODS = {
     Level({level}, program) { this._shown(program)?.setLevel(level); },
     Ask(question, program) { this._shown(program)?.ask(question); },
     Hint({text, isHeard}, program) { this._shown(program)?.setHint(text, isHeard); },
+    MoreTime(question, program) { this._shown(program)?.giveMoreTime(question); },
     Invite({text}, program) { this._shown(program)?.setInvitation(text); },
     Answer({text, complete, brief}, program) { this._shown(program)?.showAnswer(text, complete, brief); },
     Say({where, text}, program) { this._shown(program)?.say(where, text); },

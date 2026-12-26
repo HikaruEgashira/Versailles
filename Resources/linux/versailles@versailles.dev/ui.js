@@ -478,6 +478,9 @@ export class Interface {
         if (this._question) this._pill.setHint(this._hint, isHeard);
     }
 
+    /** Somebody tried to answer: it waits longer, and a yes is worth something until then. */
+    giveMoreTime({id, seconds}) { if (this._question === id) this._deadline = GLib.get_monotonic_time() / 1e6 + seconds; }
+
     setInvitation(invitation) { if (this._question) this._pill.setInvitation(invitation); }
 
     _answerQuestion(answer) {
