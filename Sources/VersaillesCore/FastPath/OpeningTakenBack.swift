@@ -101,12 +101,14 @@ public enum OpeningTakenBack: Hashable, Sendable {
 
     /// The request for the site of the app `name`, when that is all that is said from `start` on: "não o app, o site", which Apple writes
     /// "no app o site" or "na o app o site". "Não, o site do banco" names something else. `isOver`: nothing may still come after it.
-    static func site(in said: LiveSpeechTokens, from start: Int, for name: String, isOver: Bool, locale: String, fastPath: FastPathEngine) -> String? {
+    static func site(
+        in said: LiveSpeechTokens, from start: Int, for name: String, of: String = "do", isOver: Bool, locale: String, fastPath: FastPathEngine
+    ) -> String? {
         let isEnglish = locale.hasPrefix("en")
         guard asksForTheSite(said, from: start, isOver: isOver, isEnglish: isEnglish),
               let url = fastPath.grammar.tabSite(TextNormalizer.words(TextNormalizer.normalize(name))),
               ["https", "http"].contains(url.scheme?.lowercased()), url.host != nil else { return nil }
-        let request = isEnglish ? "open the website of \(name)" : "abre o site do \(name)"
+        let request = isEnglish ? "open the website of \(name)" : "abre o site \(of) \(name)"
         let decision = fastPath.evaluate(transcript: heard(request, locale), sessionOpen: true, snapshot: nil, lastActionLine: nil)
         guard decision.route == .local, decision.actions == [.openURL(url)], decision.clarification == nil else { return nil }
         return request
@@ -138,8 +140,39 @@ public enum OpeningTakenBack: Hashable, Sendable {
             if LiveSpeechSegmenter.clauseEnd(in: said, from: cut) == words.count,
                onlyDeniesAnother(said, cut..<words.count, opening: opening, opened: opened, locale: locale, fastPath: fastPath) { return opening }
         }
-        return nil
+        return saidAgain(said, from: start, locale: locale, fastPath: fastPath)
     }
+
+    /// "Abre a Wikipédia, não, o site", "… não, o app", "… não, o Safari", with no program of the first name: nothing ran to be undone, so
+    /// what is meant is asked at once. The first name is one short name, never a clause: "abre o Notas e escreve que não, o site caiu".
+    private static func saidAgain(_ said: LiveSpeechTokens, from start: Int, locale: String, fastPath: FastPathEngine) -> String? {
+        let words = said.words, isEnglish = locale.hasPrefix("en"), denials = isEnglish ? ["no", "not"] : ["nao", "no", "na"]
+        guard let cut = words.indices.dropFirst(start + 2).first(where: { denials.contains(words[$0]) }) else { return nil }
+        let article = ["o", "a", "os", "as", "the"].contains(words[start + 1]) ? words[start + 1] : nil
+        let first = start + (article == nil ? 1 : 2)
+        guard first < cut, cut - first <= 3, words[first..<cut].allSatisfy({ !notInAName.contains($0) }) else { return nil }
+        let name = said.text(of: first..<cut).trimmingCharacters(in: .whitespaces.union(.punctuationCharacters))
+        let of = article.map { $0.hasPrefix("a") ? "da" : "do" } ?? "de"
+        if let request = site(in: said, from: cut, for: name, of: of, isOver: true, locale: locale, fastPath: fastPath) { return request }
+        // "Abre a Wikipédia, não o Safari": the Wikipedia it is.
+        guard words[cut] == (isEnglish ? "no" : "nao"), !said.tokens[cut - 1].punctuationAfter || said.tokens[cut].punctuationAfter else { return nil }
+        var next = cut + 1
+        while next < words.count, isEnglish ? ["it", "s", "its"].contains(words[next]) : said.written(next) == "é" { next += 1 }
+        guard next < words.count else { return nil }
+        let noun = ["o", "a", "the"].contains(words[next]) ? next + 1 : next
+        if noun < words.count, apps.union(["programa", "program"]).contains(words[noun]),
+           words[(noun + 1)...].allSatisfy(LiveSpeechCoordinator.softWords.contains) {
+            return isEnglish ? "open the \(name) app" : "abre o app \(name)"
+        }
+        let verb = opens(words[next]) ? "" : isEnglish ? "open " : "abre "
+        let clause = said.text(of: next..<LiveSpeechSegmenter.clauseEnd(in: said, from: next))
+        // With no verb only a whole name is one; with it, "não abre o Safari" denies and "não, abre o Safari" asks.
+        guard verb.isEmpty ? said.tokens[next - 1].punctuationAfter : isWholeName(clause, fastPath),
+              application(in: verb + clause, locale, fastPath) != nil else { return nil }
+        return verb + said.text(from: next)
+    }
+
+    private static let notInAName = LiveSpeechSegmenter.connectors.union(["nao", "no", "not", "que", "that"])
 
     private static func asksForTheSite(_ said: LiveSpeechTokens, from start: Int, isOver: Bool, isEnglish: Bool) -> Bool {
         let words = said.words
@@ -158,11 +191,12 @@ public enum OpeningTakenBack: Hashable, Sendable {
         // "Abre o YouTube no site" may still go on: "… do banco".
         if words[first] == "no" { return isOver && before.count == 1 }
         // "Abre o GitHub, não o site": the app it is, as with another app.
-        return !before.contains("e") && (first == 0 || said.tokens[first].punctuationAfter
+        // "É" is no "e": "não, é o site".
+        return !(first..<last).contains { said.written($0) == "e" } && (first == 0 || said.tokens[first].punctuationAfter
             || words[first - 1] != "e" && !said.tokens[first - 1].punctuationAfter)
     }
 
-    private static let sites: Set<String> = ["site", "website"]
+    private static let sites: Set<String> = ["site", "website", "pagina"]
     /// "Ab": how Apple writes some "app".
     private static let apps: Set<String> = ["app", "aplicativo", "aplicacao", "application", "ab"]
     private static let portugueseWords = apps.union(["nao", "no", "o", "a", "na", "e", "em", "mas", "sim"])

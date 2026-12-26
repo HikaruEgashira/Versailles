@@ -2260,7 +2260,7 @@ public actor SessionCoordinator {
     private func awaitReady(
         for next: Action, after action: Action, result: ActionExecutionResult, generation: UInt64
     ) async -> StepFlowResult? {
-        let brought: AppRef? = if case let .activate(app) = action { app } else { result.openedApplication }
+        let brought: AppRef? = if let opened = result.openedApplication { opened } else if case let .activate(app) = action { app } else { nil }
         guard let app = brought else { return nil }
         let typing = if case .typeText = next { true } else { false }
         let started = ContinuousClock().now

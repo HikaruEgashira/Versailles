@@ -875,6 +875,18 @@ public struct ActionExecutor: Sendable {
         }
     }
 
+    /// Asked to bring forward a program that is installed and not running, it opens it. One that is asked about before it opens stays
+    /// as it was: bringing forward never asks.
+    private func openClosed(_ app: AppRef, after failure: any Error) async throws -> AppRef {
+        guard case VersaillesError.invalidInput = failure else { throw failure }
+        let identifier = try await applicationIdentifier(for: app.name)
+        let isRunning = try await applications.runningApplications().contains {
+            $0.bundleID == identifier || $0.name.caseInsensitiveCompare(app.name) == .orderedSame || app.bundleID != nil && $0.bundleID == app.bundleID
+        }
+        guard !isRunning, !RiskClassifier.isAskedAboutBeforeOpening(name: app.name, bundleIdentifier: identifier) else { throw failure }
+        return try await applications.open(application: identifier)
+    }
+
     /// The identity to open for `name`: the installed application the catalog knows by it, else the running
     /// application whose bundle identifier it is (a system app the catalog does not list is still there to be
     /// brought forward). Anything else is refused: a name is never handed to the system to guess. The folders that Windows knows by a name of
@@ -1218,8 +1230,15 @@ public struct ActionExecutor: Sendable {
             await tracker.markEffectApplied()
 
         case let .activate(app):
-            try await applications.activate(app)
+            var launched: AppRef?
+            do {
+                try await applications.activate(app)
+            } catch {
+                launched = try await openClosed(app, after: error)
+                await tracker.setOpenedApplication(launched, wasRunning: false)
+            }
             await tracker.markEffectApplied()
+            if let launched { try await awaitWindow(of: launched) }
 
         case let .performElementAction(elementID, name):
             if let deletedItem { try await requireSame(deletedItem) }
