@@ -260,6 +260,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var observer: (any Observer)?
         var executor: (any StepExecutor)?
         var recognizer: (any SpeechToTextProvider)?
+        var playback: (any MediaPlaybackProbing)?
+
+        var replacesNothing: Bool { reading == nil && observer == nil && executor == nil && recognizer == nil && playback == nil }
     }
 
     // MARK: - Platform ports (public so the app shell and CLI can reach them)

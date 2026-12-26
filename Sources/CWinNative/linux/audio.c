@@ -131,52 +131,39 @@ int versailles_win_default_microphone_info(char *id, int capacity, int *kind, in
 
 int versailles_win_has_microphone(void) { return versailles_win_default_microphone_info(NULL, 0, NULL, NULL, NULL, NULL); }
 
-typedef struct { uint32_t *pids; int capacity, count, audible_only; } Processes;
-
-static void add_process(Processes *found, pa_proplist *properties) {
-    const char *text = pa_proplist_gets(properties, PA_PROP_APPLICATION_PROCESS_ID);
-    const uint32_t pid = text ? (uint32_t)strtoul(text, NULL, 10) : 0;
-    if (pid && found->count < found->capacity) found->pids[found->count++] = pid;
-}
-
-// ponytail: a stream that is open and sends silence counts as heard; telling it apart takes listening to it.
 static int is_audible(const pa_sink_input_info *info) {
     return !info->corked && !info->mute && !(info->has_volume && pa_cvolume_is_muted(&info->volume));
 }
 
-static void on_player(pa_context *context, const pa_sink_input_info *info, int end, void *data) {
-    (void)context;
-    Processes *found = data;
-    if (end || !info || info->corked) return;
-    if (found->audible_only && !is_audible(info)) return;
-    // The sounds of clicks and warnings are nobody's music.
-    const char *role = pa_proplist_gets(info->proplist, PA_PROP_MEDIA_ROLE);
-    if (!role || strcmp(role, "event") != 0) add_process(found, info->proplist);
-}
+// ------------------------------------------------------------- outputs ----
 
-static void on_listener(pa_context *context, const pa_source_output_info *info, int end, void *data) {
-    (void)context;
-    if (!end && info && !info->corked) add_process(data, info->proplist);
-}
+// An output at zero keeps this little, which nobody hears: at zero itself it would forget how loud each side was.
+enum { NOTHING = PA_VOLUME_NORM / 256 };
 
-int versailles_win_audio_processes(int capturing, int audible_only, uint32_t *pids, int capacity) {
-    Server server = {0};
-    if (!enter(&server)) return -1;
-    Processes found = {.pids = pids, .capacity = capacity, .audible_only = audible_only};
-    const int done = finish(&server, capturing
-        ? pa_context_get_source_output_info_list(server.context, on_listener, &found)
-        : pa_context_get_sink_input_info_list(server.context, on_player, &found));
-    leave(&server);
-    return done ? found.count : -1;
-}
+typedef struct { pa_cvolume volume; int found, muted, headphones; uint32_t index; char port[256]; } Output;
 
-typedef struct { pa_cvolume volume; int found, muted, headphones; } Output;
+static int has_word(const char *text, const char *word) { return text && strcasestr(text, word) != NULL; }
+
+// `port`: PA_DEVICE_PORT_TYPE of the one in use, and its name. `shape`: what the device says it is. Hands-free is a kit for the car or
+// for the table, which the whole room hears.
+int versailles_linux_is_worn(int port, const char *name, const char *shape) {
+    switch (port) {
+        case PA_DEVICE_PORT_TYPE_HEADPHONES: case PA_DEVICE_PORT_TYPE_HEADSET: case PA_DEVICE_PORT_TYPE_EARPIECE: case PA_DEVICE_PORT_TYPE_HANDSET:
+            return 1;
+        case PA_DEVICE_PORT_TYPE_UNKNOWN: case PA_DEVICE_PORT_TYPE_BLUETOOTH: case PA_DEVICE_PORT_TYPE_USB: case PA_DEVICE_PORT_TYPE_ANALOG:
+            break;
+        default: return 0;
+    }
+    return has_word(name, "headphone") || has_word(name, "headset")
+        || (shape && (!strcmp(shape, "headphone") || !strcmp(shape, "headset") || !strcmp(shape, "handset")));
+}
 
 static int is_headphones(const pa_sink_info *info) {
-    const char *shape = pa_proplist_gets(info->proplist, PA_PROP_DEVICE_FORM_FACTOR);
-    if (shape && (strcmp(shape, "headset") == 0 || strcmp(shape, "headphone") == 0 || strcmp(shape, "hands-free") == 0)) return 1;
-    return info->active_port && info->active_port->name
-        && (strcasestr(info->active_port->name, "headphone") || strcasestr(info->active_port->name, "headset"));
+    const pa_sink_port_info *port = info->active_port;
+    // Nothing is plugged in there.
+    if (port && port->available == PA_PORT_AVAILABLE_NO) return 0;
+    return versailles_linux_is_worn(port ? (int)port->type : PA_DEVICE_PORT_TYPE_UNKNOWN, port ? port->name : NULL,
+                                    pa_proplist_gets(info->proplist, PA_PROP_DEVICE_FORM_FACTOR));
 }
 
 static void on_sink(pa_context *context, const pa_sink_info *info, int end, void *data) {
@@ -185,8 +172,24 @@ static void on_sink(pa_context *context, const pa_sink_info *info, int end, void
     if (end || !info) return;
     output->volume = info->volume;
     output->muted = info->mute;
+    output->index = info->index;
     output->headphones = is_headphones(info);
+    if (info->active_port && info->active_port->name) snprintf(output->port, sizeof output->port, "%s", info->active_port->name);
     output->found = 1;
+}
+
+static int is_at_zero(const Output *output) { return output->muted || pa_cvolume_max(&output->volume) <= NOTHING; }
+
+// Of an output that is not known the room may hear it.
+static int is_in_the_room(const Output *output) { return !output->found || (!is_at_zero(output) && !output->headphones); }
+
+// The loudspeaker and the headphones of a laptop are one output, and each has its own volume: "<output>|<port>".
+static int find_output(Server *server, const char *id, char name[256], Output *output) {
+    snprintf(name, 256, "%s", id);
+    char *port = strrchr(name, '|');
+    if (port) *port++ = 0;
+    finish(server, pa_context_get_sink_info_by_name(server->context, name, on_sink, output));
+    return output->found && (!port || !strcmp(port, output->port));
 }
 
 char *versailles_win_output_to_lower(void) {
@@ -197,16 +200,20 @@ char *versailles_win_output_to_lower(void) {
     finish(&server, pa_context_get_server_info(server.context, on_server, &defaults));
     if (defaults.sink[0]) finish(&server, pa_context_get_sink_info_by_name(server.context, defaults.sink, on_sink, &output));
     leave(&server);
-    return output.found && !output.muted && !output.headphones ? strdup(defaults.sink) : NULL;
+    char *id = NULL;
+    if (!output.found || output.muted || output.headphones) return NULL;
+    return asprintf(&id, output.port[0] ? "%s|%s" : "%s", defaults.sink, output.port) < 0 ? NULL : id;
 }
 
-float versailles_win_output_volume(const char *name) {
+float versailles_win_output_volume(const char *id) {
     Server server = {0};
-    if (!name || !enter(&server)) return -1;
+    if (!id || !enter(&server)) return -1;
     Output output = {0};
-    finish(&server, pa_context_get_sink_info_by_name(server.context, name, on_sink, &output));
+    char name[256];
+    const int found = find_output(&server, id, name, &output);
     leave(&server);
-    return output.found ? (float)pa_cvolume_max(&output.volume) / PA_VOLUME_NORM : -1;
+    const pa_volume_t volume = pa_cvolume_max(&output.volume);
+    return !found ? -1 : volume <= NOTHING ? 0 : (float)volume / PA_VOLUME_NORM;
 }
 
 static void on_done(pa_context *context, int success, void *data) {
@@ -214,17 +221,268 @@ static void on_done(pa_context *context, int success, void *data) {
     *(int *)data = success;
 }
 
-int versailles_win_set_output_volume(const char *name, float level) {
+int versailles_win_set_output_volume(const char *id, float level) {
     Server server = {0};
-    if (!name || !(level >= 0) || !enter(&server)) return 0;
+    if (!id || !(level >= 0) || !enter(&server)) return 0;
     Output output = {0};
+    char name[256];
     int done = 0;
-    finish(&server, pa_context_get_sink_info_by_name(server.context, name, on_sink, &output));
+    const pa_volume_t volume = (pa_volume_t)lroundf(level * PA_VOLUME_NORM);
     // All its channels together: the balance between left and right stays.
-    if (output.found && pa_cvolume_scale(&output.volume, (pa_volume_t)lroundf(level * PA_VOLUME_NORM)))
+    if (find_output(&server, id, name, &output) && pa_cvolume_scale(&output.volume, volume > NOTHING ? volume : NOTHING))
         finish(&server, pa_context_set_sink_volume_by_name(server.context, name, &output.volume, on_done, &done));
     leave(&server);
     return done;
+}
+
+// ------------------------------------------------------------- programs ----
+
+// A program may keep an output open all day and send nothing to it, as Discord does. Only listening to it tells, and that is done while
+// somebody asks and a little after: there is a thread for it just then.
+enum { MEASURED = 32, QUIET_MS = 1000, HELD_MS = 300, LATE_MS = 500, UNASKED_MS = 2000 };
+// 1/1000 of full scale: what no loudspeaker makes a microphone hear.
+#define FAINT 0.001f
+
+// `since`: of its first sound. `last`: of its last one. `loud`: when it last was more than silence.
+typedef struct { uint32_t index; int64_t since, last, loud; } Level;
+
+static struct {
+    pthread_mutex_t lock;
+    int is_running, count;
+    int64_t asked;
+    Level all[MEASURED];
+} levels = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+typedef struct { int is_used; uint32_t index; pa_stream *stream; } Gauge;
+
+static void close_gauge(Gauge *gauge) {
+    if (gauge->stream) {
+        pa_stream_disconnect(gauge->stream);
+        pa_stream_unref(gauge->stream);
+    }
+    *gauge = (Gauge){0};
+}
+
+static void open_gauge(Server *server, Gauge *gauge, uint32_t index) {
+    // Both sides: one may be the other upside down, and the two together would be silence.
+    const pa_sample_spec format = {.format = PA_SAMPLE_FLOAT32NE, .rate = 8000, .channels = 2};
+    const pa_buffer_attr sizes = {.maxlength = (uint32_t)-1, .tlength = (uint32_t)-1, .prebuf = (uint32_t)-1, .minreq = (uint32_t)-1,
+                                  .fragsize = 400 * 2 * sizeof(float)};
+    gauge->is_used = 1;
+    gauge->index = index;
+    gauge->stream = pa_stream_new(server->context, "Level", &format, NULL);
+    // One that does not open measures nothing, and what is not measured counts as sound.
+    if (gauge->stream && (pa_stream_set_monitor_stream(gauge->stream, index) < 0
+        || pa_stream_connect_record(gauge->stream, NULL, &sizes, PA_STREAM_DONT_MOVE | PA_STREAM_ADJUST_LATENCY
+                                    | PA_STREAM_DONT_INHIBIT_AUTO_SUSPEND) < 0)) {
+        pa_stream_unref(gauge->stream);
+        gauge->stream = NULL;
+    }
+}
+
+static void read_gauge(const Gauge *gauge) {
+    while (gauge->stream && pa_stream_get_state(gauge->stream) == PA_STREAM_READY && pa_stream_readable_size(gauge->stream) > 0) {
+        const float *piece = NULL;
+        size_t size = 0;
+        if (pa_stream_peek(gauge->stream, (const void **)&piece, &size) < 0 || !size) return;
+        float most = 0;
+        for (size_t i = 0; piece && i < size / sizeof(float); ++i) most = fmaxf(most, fabsf(piece[i]));
+        pa_stream_drop(gauge->stream);
+        const int64_t now = now_ms();
+        pthread_mutex_lock(&levels.lock);
+        for (int i = 0; i < levels.count; ++i) {
+            Level *level = &levels.all[i];
+            if (level->index != gauge->index) continue;
+            // After a hole it is measured anew.
+            if (!level->since || now - level->last > LATE_MS) level->since = now;
+            level->last = now;
+            if (most > FAINT) level->loud = now;
+        }
+        pthread_mutex_unlock(&levels.lock);
+    }
+}
+
+static void *measure(void *data) {
+    (void)data;
+    Server server = {0};
+    Gauge gauges[MEASURED] = {0};
+    int goes_on = enter(&server);
+    const int entered = goes_on;
+    while (1) {
+        uint32_t wanted[MEASURED];
+        pthread_mutex_lock(&levels.lock);
+        if (!goes_on || now_ms() - levels.asked > UNASKED_MS) {
+            levels.is_running = levels.count = 0;
+            pthread_mutex_unlock(&levels.lock);
+            break;
+        }
+        const int count = levels.count;
+        for (int i = 0; i < count; ++i) wanted[i] = levels.all[i].index;
+        pthread_mutex_unlock(&levels.lock);
+        for (int i = 0; i < MEASURED; ++i) {
+            int is_wanted = 0;
+            for (int j = 0; j < count; ++j) is_wanted |= gauges[i].is_used && gauges[i].index == wanted[j];
+            if (!is_wanted) close_gauge(&gauges[i]);
+        }
+        for (int j = 0; j < count; ++j) {
+            Gauge *free_one = NULL;
+            int is_there = 0;
+            for (int i = 0; i < MEASURED; ++i) {
+                is_there |= gauges[i].is_used && gauges[i].index == wanted[j];
+                if (!gauges[i].is_used) free_one = &gauges[i];
+            }
+            if (!is_there && free_one) open_gauge(&server, free_one, wanted[j]);
+        }
+        goes_on = turn(&server, INT64_MAX) && PA_CONTEXT_IS_GOOD(pa_context_get_state(server.context));
+        for (int i = 0; i < MEASURED; ++i) read_gauge(&gauges[i]);
+    }
+    for (int i = 0; i < MEASURED; ++i) close_gauge(&gauges[i]);
+    if (entered) leave(&server);
+    return NULL;
+}
+
+typedef struct {
+    versailles_linux_program facts;
+    uint32_t index, client, output, source;
+    char box[256], binary[256], name[256];
+} Program;
+
+typedef struct { Program *all; int capacity, count, is_capturing; } Programs;
+
+// What of `programs` was measured to be silence. What is not known yet is sound.
+static void take_out_the_silent(Programs *programs) {
+    const int64_t now = now_ms();
+    Level asked[MEASURED];
+    int count = 0;
+    pthread_mutex_lock(&levels.lock);
+    for (int i = 0; i < programs->count; ++i) {
+        Program *program = &programs->all[i];
+        if (program->facts.is_capturing || !program->facts.is_sound || count == MEASURED) continue;
+        Level level = {.index = program->index};
+        for (int j = 0; j < levels.count; ++j) if (levels.all[j].index == program->index) level = levels.all[j];
+        const int is_loud = level.loud && now - level.loud <= HELD_MS;
+        program->facts.is_measured = level.since && now - level.last < LATE_MS && (is_loud || level.last - level.since >= QUIET_MS);
+        program->facts.is_sound = is_loud || !program->facts.is_measured;
+        asked[count++] = level;
+    }
+    memcpy(levels.all, asked, sizeof asked);
+    levels.count = count;
+    levels.asked = now;
+    if (count && !levels.is_running) {
+        pthread_t thread;
+        levels.is_running = pthread_create(&thread, NULL, measure, NULL) == 0;
+        if (levels.is_running) pthread_detach(thread);
+    }
+    pthread_mutex_unlock(&levels.lock);
+}
+
+static void copy(char target[256], const char *text) { if (text && text[0]) snprintf(target, 256, "%s", text); }
+
+// Whose it is. A program that talks to PipeWire itself says it in its connection and not in its sound; for the ones that come through
+// the library of PulseAudio that connection is of the server's own process, and the number is the one the program gave. Inside a box
+// (Flatpak) that number counts only there: the name of the box, which the server found by itself, is what tells.
+static void take_identity(Program *program, const pa_proplist *said) {
+    const char *own = pa_proplist_gets(said, PA_PROP_APPLICATION_PROCESS_ID), *seen = pa_proplist_gets(said, "pipewire.sec.pid");
+    const char *way = pa_proplist_gets(said, "client.api"), *access = pa_proplist_gets(said, "pipewire.access");
+    copy(program->box, pa_proplist_gets(said, "pipewire.access.portal.app_id"));
+    copy(program->binary, pa_proplist_gets(said, PA_PROP_APPLICATION_PROCESS_BINARY));
+    copy(program->name, pa_proplist_gets(said, PA_PROP_APPLICATION_NAME));
+    const int is_seen = seen && !(way && !strcmp(way, "pipewire-pulse"));
+    if (is_seen) program->facts.pid = (uint32_t)strtoul(seen, NULL, 10);
+    else if (program->box[0] || (access && !strcmp(access, "flatpak"))) program->facts.pid = 0;
+    else if (own) program->facts.pid = (uint32_t)strtoul(own, NULL, 10);
+}
+
+static void on_client(pa_context *context, const pa_client_info *info, int end, void *data) {
+    (void)context;
+    if (!end && info) take_identity(data, info->proplist);
+}
+
+static Program *add_program(Programs *programs, uint32_t index, uint32_t client, const pa_proplist *said) {
+    if (programs->count >= programs->capacity) {
+        Program *more = realloc(programs->all, (size_t)(programs->capacity + 32) * sizeof *more);
+        if (!more) return NULL;
+        programs->all = more;
+        programs->capacity += 32;
+    }
+    Program *program = &programs->all[programs->count++];
+    *program = (Program){.index = index, .client = client, .output = PA_INVALID_INDEX, .source = PA_INVALID_INDEX};
+    program->facts.is_capturing = programs->is_capturing;
+    take_identity(program, said);
+    return program;
+}
+
+static void on_player(pa_context *context, const pa_sink_input_info *info, int end, void *data) {
+    (void)context;
+    if (end || !info) return;
+    // The sounds of clicks and warnings are nobody's music.
+    const char *role = pa_proplist_gets(info->proplist, PA_PROP_MEDIA_ROLE);
+    if (role && strcmp(role, "event") == 0) return;
+    Program *program = add_program(data, info->index, info->client, info->proplist);
+    if (!program) return;
+    program->facts.is_running = !info->corked;
+    program->facts.is_sound = is_audible(info);
+    program->output = info->sink;
+}
+
+static void on_recorded(pa_context *context, const pa_source_info *info, int end, void *data) {
+    (void)context;
+    if (!end && info && info->monitor_of_sink != PA_INVALID_INDEX) *(int *)data = 1;
+}
+
+static void on_listener(pa_context *context, const pa_source_output_info *info, int end, void *data) {
+    (void)context;
+    if (end || !info) return;
+    Program *program = add_program(data, info->index, info->client, info->proplist);
+    if (!program) return;
+    program->facts.is_running = !info->corked;
+    program->source = info->source;
+}
+
+int versailles_linux_programs(versailles_linux_program_callback on_program, void *context) {
+    Server server = {0};
+    if (!enter(&server)) return -1;
+    Programs programs = {0};
+    int is_known = finish(&server, pa_context_get_sink_input_info_list(server.context, on_player, &programs));
+    programs.is_capturing = 1;
+    is_known = is_known && finish(&server, pa_context_get_source_output_info_list(server.context, on_listener, &programs));
+    int count = 0;
+    for (int i = 0; is_known && i < programs.count; ++i) {
+        Program program = programs.all[i];
+        if (program.client != PA_INVALID_INDEX) is_known = finish(&server, pa_context_get_client_info(server.context, program.client, on_client, &program));
+        // This one, and nothing in a box that has its number there.
+        if (program.facts.pid == (uint32_t)getpid() && !program.box[0]) continue;
+        // What records the computer itself, as the effects over all its sound do, does not hear the microphone.
+        int is_monitor = 0;
+        if (is_known && program.source != PA_INVALID_INDEX) finish(&server, pa_context_get_source_info_by_index(server.context, program.source, on_recorded, &is_monitor));
+        if (is_monitor) continue;
+        // Each may come out somewhere else.
+        Output output = {0};
+        if (is_known && program.output != PA_INVALID_INDEX) is_known = finish(&server, pa_context_get_sink_info_by_index(server.context, program.output, on_sink, &output));
+        program.facts.is_in_the_room = is_in_the_room(&output);
+        programs.all[count++] = program;
+    }
+    leave(&server);
+    if (is_known) {
+        programs.count = count;
+        take_out_the_silent(&programs);
+        for (int i = 0; on_program && i < count; ++i) {
+            Program *program = &programs.all[i];
+            program->facts.box = program->box;
+            program->facts.binary = program->binary;
+            program->facts.name = program->name;
+            on_program(&program->facts, context);
+        }
+    }
+    free(programs.all);
+    return is_known ? count : -1;
+}
+
+int versailles_linux_has_sound_server(void) {
+    Server server = {0};
+    const int is_there = enter(&server);
+    if (is_there) leave(&server);
+    return is_there;
 }
 
 // ----------------------------------------------------------------- input ----
@@ -249,6 +507,8 @@ typedef struct {
     int64_t quiet_since;
     float volume;
     int loudspeaker;
+    // Something comes out in the room through another output, and is not in what is compared.
+    int elsewhere;
     // What played and waits for its echo, and what was heard and waits for what played.
     float left[KEPT], right[KEPT];
     int16_t heard[PATIENCE + BLOCK];
@@ -267,15 +527,31 @@ static void on_change(pa_context *context, pa_subscription_event_type_t type, ui
     if (of == PA_SUBSCRIPTION_EVENT_SOURCE || of == PA_SUBSCRIPTION_EVENT_SERVER) played->chosen = 1;
 }
 
+// The outputs that something is sent to.
+typedef struct { int count; uint32_t outputs[16]; } Sounds;
+
 static void on_sound(pa_context *context, const pa_sink_input_info *info, int end, void *data) {
     (void)context;
-    if (!end && info && is_audible(info)) *(int *)data = 1;
+    Sounds *sounds = data;
+    if (end || !info || !is_audible(info)) return;
+    for (int i = 0; i < sounds->count; ++i) if (sounds->outputs[i] == info->sink) return;
+    if (sounds->count < 16) sounds->outputs[sounds->count++] = info->sink;
+}
+
+static int is_heard_elsewhere(Server *server, const Sounds *sounds, const Output *chosen) {
+    for (int i = 0; i < sounds->count; ++i) {
+        if (chosen->found && sounds->outputs[i] == chosen->index) continue;
+        Output output = {0};
+        finish(server, pa_context_get_sink_info_by_index(server->context, sounds->outputs[i], on_sink, &output));
+        if (is_in_the_room(&output)) return 1;
+    }
+    return 0;
 }
 
 // The oldest that waits goes on.
 static void go_on(Input *input, Played *played, int is_compared) {
     input->calls.on_block(played->heard, is_compared ? played->left : NULL, is_compared ? played->right : NULL, played->volume,
-                    played->stream ? played->loudspeaker : 0, played->ended[0], input->context);
+                    played->stream ? played->loudspeaker : 0, played->elsewhere, played->ended[0], input->context);
     if (is_compared) {
         played->played -= BLOCK;
         memmove(played->left, played->left + BLOCK, played->played * sizeof(float));
@@ -300,11 +576,12 @@ static void stop_comparing(Played *played) {
 static void look_at_what_plays(Server *server, Played *played) {
     Defaults defaults = {0};
     Output output = {0};
-    int sounds = 0;
+    Sounds sounds = {0};
     finish(server, pa_context_get_sink_input_info_list(server->context, on_sound, &sounds));
-    if (sounds) finish(server, pa_context_get_server_info(server->context, on_server, &defaults));
+    if (sounds.count) finish(server, pa_context_get_server_info(server->context, on_server, &defaults));
     if (defaults.sink[0]) finish(server, pa_context_get_sink_info_by_name(server->context, defaults.sink, on_sink, &output));
-    const float volume = output.found && !output.muted ? (float)pa_sw_volume_to_linear(pa_cvolume_max(&output.volume)) : 0;
+    played->elsewhere = is_heard_elsewhere(server, &sounds, &output);
+    const float volume = output.found && !is_at_zero(&output) ? (float)pa_sw_volume_to_linear(pa_cvolume_max(&output.volume)) : 0;
     if (!(volume > 0) || output.headphones) {
         if (played->stream && !played->quiet_since) played->quiet_since = now_ms();
         return;

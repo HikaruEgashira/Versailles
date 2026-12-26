@@ -29,7 +29,7 @@ import VersaillesPlatform
 
         func opens() { calls.on_open(context) }
         func hears(_ sample: Int16, at moment: UInt64 = 0, over loudspeaker: Int32 = 0) {
-            calls.on_block([Int16](repeating: sample, count: PlayedSound.block), nil, nil, 1, loudspeaker, moment, context)
+            calls.on_block([Int16](repeating: sample, count: PlayedSound.block), nil, nil, 1, loudspeaker, 0, moment, context)
         }
         func moves() { calls.on_moved(40_000_000, context) }
         func end(_ why: Int) {

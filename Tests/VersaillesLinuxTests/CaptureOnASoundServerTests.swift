@@ -13,7 +13,7 @@ import VersaillesTestSupport
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_SOUND_SERVER_TEST"] != nil), .serialized, .timeLimit(.minutes(1)))
 struct CaptureOnASoundServerTests {
     /// A microphone that hears the same sample all the time.
-    private final class Microphone: @unchecked Sendable {
+    final class Microphone: @unchecked Sendable {
         let name: String
         private let file: String, module: String
         private let isOver = OSAllocatedUnfairLock(initialState: false)
@@ -167,7 +167,7 @@ struct CaptureOnASoundServerTests {
     }
 }
 
-private func pactl(_ arguments: [String]) throws -> String {
+func pactl(_ arguments: [String]) throws -> String {
     let program = Process(), output = Pipe()
     program.executableURL = URL(fileURLWithPath: "/usr/bin/pactl")
     program.arguments = arguments
@@ -179,4 +179,4 @@ private func pactl(_ arguments: [String]) throws -> String {
     return String(decoding: said, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-private func pactl(_ arguments: String...) throws -> String { try pactl(arguments) }
+func pactl(_ arguments: String...) throws -> String { try pactl(arguments) }

@@ -44,7 +44,7 @@ enum LinuxSpeech {
         }
     }
 
-    static var hasSoundServer: Bool { versailles_win_audio_processes(1, 0, nil, 0) >= 0 }
+    static var hasSoundServer: Bool { versailles_linux_has_sound_server() != 0 }
 }
 
 /// eSpeak NG under the name of Windows, for whoever has no other voice. Synthesized on a background queue into ~100 ms PCM16

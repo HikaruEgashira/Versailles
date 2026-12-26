@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import VersaillesCore
 
 /// What this computer plays, taken out of what a microphone hears, and who said the words left in it: the canceller and the
@@ -16,13 +17,16 @@ final class PlayedSound: @unchecked Sendable {
     private var hasPlayed = false
     /// When each block that is still in it was heard, the oldest first.
     private var inside: [UInt64] = []
+    /// When something last came out in the room that is not in the reference.
+    private let elsewhere = Mutex<UInt64?>(nil)
 
     /// One block of the microphone, and what comes out for it: itself with nothing playing, and otherwise one of some blocks
-    /// before, clean, with the moment it was heard. `reference`, `volume`, `loudspeaker` and `endedAt`:
+    /// before, clean, with the moment it was heard. `reference`, `volume`, `loudspeaker`, `elsewhere` and `endedAt`:
     /// ``versailles_linux_audio_compared_callback``.
     func take(_ heard: UnsafeBufferPointer<Int16>, reference: (left: [Float], right: [Float])?, volume: Float, loudspeaker: Int,
-              endedAt: UInt64) -> (samples: [Float], endedAt: UInt64) {
+              elsewhere: Bool = false, endedAt: UInt64) -> (samples: [Float], endedAt: UInt64) {
         let samples = heard.map { Float($0) / 32_768 }
+        if elsewhere { self.elsewhere.withLock { $0 = endedAt } }
         guard loudspeaker != 0 else {
             return (finish().samples + samples, endedAt)
         }
@@ -54,7 +58,14 @@ final class PlayedSound: @unchecked Sendable {
     /// and when that is not enough, whether they are the words that were playing, which `read` writes down. The rules are the ones
     /// of `MusicFilter.whoSaid` in the Mac layer. Nil when nobody can tell.
     func whoSaid(_ words: String, at times: [UInt64]?, read: ParakeetHearing?) async -> MeasuredVoice? {
-        guard let times, !times.isEmpty else { return nil }
+        guard let times, let first = times.min() else { return nil }
+        let measured = await compare(words, at: times, read: read)
+        // What came out through another output is in nothing that was compared.
+        guard measured?.isSomebodyNear == true, let last = elsewhere.withLock({ $0 }), last + Self.echo >= first else { return measured }
+        return nil
+    }
+
+    private func compare(_ words: String, at times: [UInt64], read: ParakeetHearing?) async -> MeasuredVoice? {
         let reading = evidence.reading(ofWordsAt: times), knowsTheDelay = evidence.knowsTheDelay(ofWordsAt: times)
         // Of a sound that comes out later than the canceller follows, what is left is all of it.
         if let measured = reading.origin.measured, knowsTheDelay || measured == .silence { return measured }
@@ -83,4 +94,6 @@ final class PlayedSound: @unchecked Sendable {
 
     /// Seconds more of what played: a word that starts right at its edge is not understood.
     private static let margin = 0.2
+    /// What it left in the room may still be heard, and the moment of a word is not exact.
+    private static let echo: UInt64 = 1_000_000_000
 }

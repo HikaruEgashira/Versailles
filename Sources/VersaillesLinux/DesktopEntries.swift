@@ -132,6 +132,13 @@ func flatpakScope(in cgroup: String) -> String? {
 
 func flatpakScope(of pid: Int32) -> String? { (try? String(contentsOfFile: "/proc/\(pid)/cgroup", encoding: .utf8)).flatMap(flatpakScope(in:)) }
 
+/// The unit that GNOME opens each application in, with all the processes it starts.
+func applicationScope(in cgroup: String) -> String? {
+    cgroup.split(whereSeparator: \.isNewline).first?.split(separator: "/").last { $0.hasPrefix("app-") }.map(String.init)
+}
+
+func applicationScope(of pid: Int32) -> String? { (try? String(contentsOfFile: "/proc/\(pid)/cgroup", encoding: .utf8)).flatMap(applicationScope(in:)) }
+
 /// Whether a program keeps the outer end of a terminal open, as every terminal does whatever it is called.
 private func holdsATerminal(_ pid: Int32) -> Bool {
     let files = (try? FileManager.default.contentsOfDirectory(atPath: "/proc/\(pid)/fd")) ?? []

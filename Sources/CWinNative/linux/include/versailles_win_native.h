@@ -113,9 +113,9 @@ int versailles_linux_voice_say(void* handle, const int64_t* sounds, size_t count
 void versailles_linux_voice_unload(void* handle);
 // 256 samples of the microphone, in one channel of 16 kHz, and what the computer played some moments before their echo, before
 // the volume of the loudspeaker: NULL when it did not come. `loudspeaker`: another number each time it is listened to again, 0
-// while nothing plays through any.
+// while nothing plays through any. `elsewhere`: something else comes out in the room through another output, and is not in them.
 typedef void (*versailles_linux_audio_compared_callback)(const int16_t* heard, const float* left, const float* right, float volume,
-                                                         int loudspeaker, uint64_t ended_at, void* context);
+                                                         int loudspeaker, int elsewhere, uint64_t ended_at, void* context);
 // From one thread, in this order. All are given.
 typedef struct {
     // It opened. The sound follows, and may take a while.
@@ -152,11 +152,28 @@ int versailles_win_sha256(const char* path_utf8, char hex[65]);
 int versailles_win_sha256_bytes(const uint8_t* bytes, size_t count, char hex[65]);
 
 // --- System sound -----------------------------------------------------------
-// Process ids with a running stream on any active endpoint (capturing: 1 =
-// microphones, 0 = outputs), system sounds left out. audible_only leaves out
-// the streams too quiet to be heard. -1 = unknown.
-int versailles_win_audio_processes(int capturing, int audible_only, uint32_t* pids, int capacity);
-// Device id of the default output; NULL for headphones, muted or none.
+// A stream of another program: what it plays or, with is_capturing, what it records.
+typedef struct {
+    int is_capturing;
+    // Open and not paused.
+    int is_running;
+    // It sends something that is not silence, or it is not known yet that it does not. is_measured: it is known, by listening to it.
+    int is_sound, is_measured;
+    // It comes out neither muted, nor at zero, nor in headphones.
+    int is_in_the_room;
+    // 0: not known, or only the number it has inside its box.
+    uint32_t pid;
+    // Empty when not known. box: the id of a Flatpak.
+    const char *box, *binary, *name;
+} versailles_linux_program;
+typedef void (*versailles_linux_program_callback)(const versailles_linux_program* program, void* context);
+// Each stream but the ones of this process, the ones that record the computer itself and the clicks and warnings of the system. How many, or -1: the server does not say, and what
+// came before that counts for nothing.
+int versailles_linux_programs(versailles_linux_program_callback on_program, void* context);
+int versailles_linux_has_sound_server(void);
+// Whether an output is in somebody's ears. port: a pa_device_port_type.
+int versailles_linux_is_worn(int port, const char* name, const char* shape);
+// The default output and its port; NULL for headphones, muted or none.
 char* versailles_win_output_to_lower(void);
 // 0...1, or -1 when the device is not connected.
 float versailles_win_output_volume(const char* device_id_utf8);

@@ -8,7 +8,7 @@ import VersaillesCore
 
     /// A loudspeaker 40 ms away for some seconds, with somebody from `start` on:
     /// what comes out, block by block, and who said the words of the last second when `read` writes down what played.
-    private func heard(blocks: Int, saidFrom start: Int, read: ParakeetHearing? = nil) async -> (out: [Float], who: MeasuredVoice?) {
+    private func heard(blocks: Int, saidFrom start: Int, elsewhereUntil end: Int = 0, read: ParakeetHearing? = nil) async -> (out: [Float], who: MeasuredVoice?) {
         let sound = PlayedSound()
         var out: [Float] = []
         for index in 0..<blocks {
@@ -17,7 +17,7 @@ import VersaillesCore
             let voice = samples.map { index < start ? 0 : 0.3 * FakeMusicMac.music($0 + 9_000_000) * abs(sin(Float($0) / 2_000)) }
             let microphone = zip(samples, voice).map { Int16((0.3 * FakeMusicMac.music($0 - 640) + $1) * 32_767) }
             out += microphone.withUnsafeBufferPointer {
-                sound.take($0, reference: (played, played), volume: 1, loudspeaker: 1, endedAt: moment(index)).samples
+                sound.take($0, reference: (played, played), volume: 1, loudspeaker: 1, elsewhere: index < end, endedAt: moment(index)).samples
             }
         }
         let first = min(start, blocks - 62) + 4
@@ -33,6 +33,14 @@ import VersaillesCore
         #expect(level(out, 200..<290) < 0.008)
         #expect(level(out, 310..<370) > 0.02)
         #expect(who == .room)
+    }
+
+    /// What comes out through another output is in nothing that is compared: nobody can tell who spoke.
+    @Test func whatPlaysThroughAnotherOutputIsNobodyThere() async {
+        #expect(await heard(blocks: 380, saidFrom: 300, elsewhereUntil: 380).who == nil)
+        // It ended right before the first word, which may be its echo; and long before it.
+        #expect(await heard(blocks: 380, saidFrom: 300, elsewhereUntil: 290).who == nil)
+        #expect(await heard(blocks: 380, saidFrom: 300, elsewhereUntil: 200).who == .room)
     }
 
     /// With nobody there, the sound proves nothing, and the words tell: what played had these very ones, some of them, or could not

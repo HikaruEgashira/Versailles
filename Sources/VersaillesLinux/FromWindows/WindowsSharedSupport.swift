@@ -60,44 +60,7 @@ final class DispatchSerialQueue: SerialExecutor {
 
 // MARK: - Sound
 
-/// Asks the audio engine which processes have a stream running, the assistant's own left out. No capture and no sound.
-public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
-    public init() {}
-
-    public func isAudioPlaying() async -> Bool? {
-        guard let playing = Self.processes(capturing: false) else { return nil }
-        // Without the list of who has the microphone open a call could pass for music.
-        guard let capturing = Self.processes(capturing: true) else { return nil }
-        return playing.subtracting(capturing).contains { Self.countsAsMedia(path: processExecutablePath(pid: $0)) }
-    }
-
-    public func isAnySoundPlaying() async -> Bool? { Self.anotherProcessIsAudible() }
-
-    /// Discord and live wallpapers keep a stream open that sends nothing anyone can hear: that is no sound.
-    public static func anotherProcessIsAudible() -> Bool? { processes(capturing: false, audibleOnly: true).map { !$0.isEmpty } }
-
-    /// The same answer: whether the sound goes to headphones is not looked at here.
-    public static func anotherProcessIsPlaying() -> Bool? { anotherProcessIsAudible() }
-
-    private static let callApps: Set<String> = [
-        "zoom", "teams", "ms-teams", "discord", "slack", "whatsapp", "whatsapp.root", "skype", "ciscocollabhost", "webex", "signal",
-    ]
-
-    /// Whether the sound of a process is something to play or pause: not a call and not a game.
-    static func countsAsMedia(path: String?) -> Bool {
-        guard let path = path?.lowercased() else { return true }
-        return !callApps.contains(executableStem(ofPath: path)) && !path.contains("\\steamapps\\") && !path.contains("/steamapps/")
-    }
-
-    private static func processes(capturing: Bool, audibleOnly: Bool = false) -> Set<Int32>? {
-        var pids = [UInt32](repeating: 0, count: 64)
-        let count = versailles_win_audio_processes(capturing ? 1 : 0, audibleOnly ? 1 : 0, &pids, Int32(pids.count))
-        guard count >= 0 else { return nil }
-        return Set(pids.prefix(Int(count)).map { Int32(bitPattern: $0) }).subtracting([ProcessInfo.processInfo.processIdentifier])
-    }
-}
-
-/// The volume of the outputs of this computer, by the id Windows gives each.
+/// The volume of the outputs of this computer, by the name of each and of its port.
 public struct SystemSoundOutput: SoundOutput {
     public init() {}
 
