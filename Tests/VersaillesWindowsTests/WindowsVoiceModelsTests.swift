@@ -18,6 +18,49 @@ extension WindowsVoiceModels {
     }
 }
 
+/// The real hash, which notes what it read. The engine's libraries are pretend ones: their pinned hash is answered by name.
+private final class CountingHash: @unchecked Sendable {
+    private let lock = NSLock()
+    private var read: [String] = []
+    private var rotten: Set<String> = []
+    private var after: @Sendable (URL) -> Void = { _ in }
+
+    func callAsFunction(_ file: URL) -> String? {
+        let name = file.lastPathComponent
+        let (isRotten, then) = lock.withLock { read.append(name); return (rotten.contains(name), after) }
+        defer { then(file) }
+        return isRotten ? "rot" : WindowsVoiceModel.engineParts[name] ?? WindowsVoiceModels.sha256(file)
+    }
+
+    /// From now on `name` hashes as something else while its file stays as it is.
+    func rot(_ name: String) { lock.withLock { _ = rotten.insert(name) } }
+    func afterReading(_ then: @escaping @Sendable (URL) -> Void) { lock.withLock { after = then } }
+    func take() -> [String] { lock.withLock { defer { read = [] }; return read.sorted() } }
+}
+
+/// A downloaded model of two small files, and the check that `WindowsParakeet` runs before loading it.
+private struct Downloaded: Sendable {
+    static let libraries = WindowsVoiceModel.engineParts.keys.sorted()
+    static let everything = (libraries + ["encoder.int8.onnx", "tokens.txt"]).sorted()
+    static let good = Data("good-model-content".utf8)
+    static let swapped = Data("swap-model-content".utf8)
+    static let then = Date(timeIntervalSince1970: 1_700_000_000)
+
+    let model: WindowsVoiceModel
+    let folder: URL
+    let hash = CountingHash()
+    var tokens: URL { folder.appendingPathComponent("tokens.txt") }
+
+    func passes(trusting: Bool = true) -> Bool {
+        WindowsVoiceModels.hasValidFiles(of: model, in: folder, trusting: trusting) { hash($0) }
+    }
+
+    /// Times are set by the tests: two writes in a row may fall in one tick of the file system's clock.
+    static func date(_ file: URL, _ date: Date) throws {
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+    }
+}
+
 @Suite final class WindowsVoiceModelsTests {
     private var made: [URL] = []
 
@@ -190,6 +233,121 @@ extension WindowsVoiceModels {
         #expect(!WindowsVoiceModels.hasValidFiles(of: model, in: folder))
         try swapped.write(to: folder.appendingPathComponent("tokens.txt"))
         #expect(!WindowsVoiceModels.hasValidFiles(of: model, in: folder))
+    }
+
+    private func downloaded() throws -> Downloaded {
+        let sha = try #require(WindowsVoiceModels.sha256(writeTemp(Downloaded.good)))
+        let model = WindowsVoiceModel(id: "tiny", name: "Tiny", folderName: "tiny", files: ["tokens.txt", "encoder.int8.onnx"].map {
+            .init(name: $0, url: "https://example.invalid/\($0)", bytes: Int64(Downloaded.good.count), sha256: sha)
+        })
+        let folder = try #require(try models(of: [model]).folder(of: model))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in model.files.map(\.name) + Downloaded.libraries {
+            let file = folder.appendingPathComponent(name)
+            try Downloaded.good.write(to: file)
+            try Downloaded.date(file, Downloaded.then)
+        }
+        return Downloaded(model: model, folder: folder)
+    }
+
+    @Test func aModelThatPassedIsNotHashedAgainWhileItsFilesAreTheSame() throws {
+        let here = try downloaded()
+        #expect(here.passes())
+        #expect(here.hash.take() == Downloaded.everything)
+        #expect(here.passes())
+        #expect(here.hash.take() == Downloaded.libraries, "the engine's libraries are code: they are read every time")
+    }
+
+    @Test func otherContentOfTheSameSizeWrittenAtAnotherTimeIsHashedAgain() throws {
+        let here = try downloaded()
+        #expect(here.passes())
+        try Downloaded.swapped.write(to: here.tokens)
+        try Downloaded.date(here.tokens, Downloaded.then + 100)
+        #expect(!here.passes())
+    }
+
+    @Test func anotherSizeAtTheSameTimeIsCheckedAgain() throws {
+        let here = try downloaded()
+        #expect(here.passes())
+        try Data("short".utf8).write(to: here.tokens)
+        try Downloaded.date(here.tokens, Downloaded.then)
+        #expect(!here.passes())
+    }
+
+    @Test func anotherFileMovedIntoItsPlaceWithTheSameSizeAndTimeIsHashedAgain() throws {
+        let here = try downloaded()
+        #expect(here.passes())
+        let other = here.folder.appendingPathComponent("other")
+        try Downloaded.swapped.write(to: other)
+        try Downloaded.date(other, Downloaded.then)
+        try FileManager.default.removeItem(at: here.tokens)
+        try FileManager.default.moveItem(at: other, to: here.tokens)
+        #expect(!here.passes())
+    }
+
+    /// A copy or a restore may put the old time back: the file system's own time of the last change still moves.
+    @Test func aFileRewrittenWithItsOldTimePutBackIsHashedAgain() throws {
+        let here = try downloaded()
+        #expect(here.passes())
+        // That time steps in ticks of up to 16 ms.
+        Thread.sleep(forTimeInterval: 0.05)
+        try Downloaded.swapped.write(to: here.tokens)
+        try Downloaded.date(here.tokens, Downloaded.then)
+        #expect(!here.passes())
+    }
+
+    @Test func aFileThatChangesWhileItIsHashedIsNotRemembered() throws {
+        let here = try downloaded()
+        here.hash.afterReading { if $0.lastPathComponent == "tokens.txt" { try? Downloaded.date($0, Downloaded.then + 100) } }
+        #expect(here.passes())
+        _ = here.hash.take()
+        here.hash.afterReading { _ in }
+        #expect(here.passes())
+        #expect(here.hash.take() == (Downloaded.libraries + ["tokens.txt"]).sorted())
+    }
+
+    @Test func aFailedCheckIsNotRemembered() throws {
+        let here = try downloaded()
+        try Downloaded.swapped.write(to: here.tokens)
+        #expect(!here.passes())
+        #expect(!here.passes())
+        #expect(here.hash.take().filter { $0 == "tokens.txt" }.count == 2)
+    }
+
+    /// Removing and downloading again both go through here.
+    @Test func aRemovalForgetsWhatPassed() async throws {
+        let here = try downloaded()
+        #expect(here.passes())
+        _ = here.hash.take()
+        await WindowsParakeet.beginRemoval(of: here.folder)
+        WindowsParakeet.endRemoval(of: here.folder)
+        #expect(here.passes())
+        #expect(here.hash.take() == Downloaded.everything)
+    }
+
+    /// A failing disk leaves size and time as they were. What a whole check refuses is not trusted afterwards.
+    @Test func theWholeCheckReadsEverythingAndWhatItRefusesIsNotTrusted() throws {
+        let here = try downloaded()
+        #expect(here.passes())
+        _ = here.hash.take()
+        #expect(here.passes(trusting: false))
+        #expect(here.hash.take() == Downloaded.everything)
+        here.hash.rot("tokens.txt")
+        #expect(here.passes(), "the known limit: only the next opening of the app reads it again")
+        #expect(!here.passes(trusting: false))
+        #expect(!here.passes())
+    }
+
+    @Test func anEngineThatDoesNotOpenHasItsFilesHashedAgain() async throws {
+        let here = try downloaded()
+        #expect(here.passes())
+        _ = here.hash.take()
+        let engine = WindowsParakeet(folder: here.folder, verify: { here.passes() },
+                                     hooks: .init(load: { _, _ in nil }, lastFault: { 0 }, unload: { _ in }, read: { _, _, _ in nil }))
+        #expect(await !engine.waitUntilLoaded())
+        #expect(here.hash.take() == Downloaded.libraries)
+        #expect(here.passes())
+        #expect(here.hash.take() == Downloaded.everything)
     }
 
     private func writeTemp(_ data: Data) throws -> URL {

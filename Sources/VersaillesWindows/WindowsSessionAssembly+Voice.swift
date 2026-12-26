@@ -333,7 +333,7 @@ extension WindowsSessionAssembly {
             let cached = second ? voiceState.secondParakeet : voiceState.parakeet
             let engine = cached.flatMap { $0.folder == folder && !$0.didFailToLoad ? $0 : nil }
                 ?? WindowsParakeet(folder: folder,
-                                   verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
+                                   verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder, trusting: true) },
                                    onLoadFailed: { [weak self] in
                                        guard let self else { return }
                                        Task { await self.voiceModels.markDamaged(folder: folder) }
