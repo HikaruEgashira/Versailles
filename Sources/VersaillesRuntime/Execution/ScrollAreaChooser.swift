@@ -53,7 +53,8 @@ enum ScrollAreaChooser {
         in snapshot: AccessibilitySnapshot,
         surroundings: PointerSurroundings,
         lastClick: Point?,
-        keeping: ScrollAnchor?
+        keeping: ScrollAnchor?,
+        onElementVisit: (() -> Void)? = nil
     ) -> ScrollChoice? {
         let elements = snapshot.elements
         var indexes = [ElementID: Int](minimumCapacity: elements.count)
@@ -61,6 +62,7 @@ enum ScrollAreaChooser {
         var sheet: Int?
         var areas: [Int] = []
         for index in elements.indices {
+            onElementVisit?()
             let id = elements[index].id
             indexes[id] = index
             let rawRole = elements[index].rawRole
