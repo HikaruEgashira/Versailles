@@ -43,6 +43,16 @@ public struct CitedApplicationFinder: Sendable {
         return CitedApplication(displayName: application.displayName, bundleID: application.bundleID, isOpen: isOpen)
     }
 
+    /// "The browser": the one in front, and with none there the one of the system, which may be closed.
+    func browser(front: AppRef?) -> CitedApplication? {
+        if let front, let bundleID = front.bundleID, KnownApplications.isBrowser(bundleID) {
+            return CitedApplication(displayName: front.name, bundleID: bundleID, isOpen: true)
+        }
+        return applications.defaultBrowser().map {
+            CitedApplication(displayName: $0.displayName, bundleID: $0.bundleID, isOpen: openBundleIDs().contains($0.bundleID))
+        }
+    }
+
     /// In the order they were said, the longest name first where two start at the same word. Whole names only: a word
     /// that merely starts or resembles an app's name is not a citation.
     ///

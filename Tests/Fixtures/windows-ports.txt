@@ -55,6 +55,10 @@ InvocationLiveSpeech.ignoredClause: What was ignored is told with the microphone
 InvocationLiveSpeech.needsFinalTurn: No panel waits for the final to close.
 InvocationLiveSpeech.transcripts: Only the test of the shortcut on the Mac turns them off.
 InvocationLiveSpeech.utteranceEnded: No panel closes in the middle of a sentence. `giveUp` ends it.
+MenuCommandPressing.mayPlaceWindow(of:): `WindowsApplicationController.perform` asks it by itself, for every command of a window.
+MenuCommandPressing.moveWindow(of:to:): No menu places a window there: `WindowsApplicationController.perform` moves it for every place.
+MenuCommandPressing.watchWindow(of:goingTo:): `WindowsWindowPlacement.place` comes back with the window in its place.
+MenuCommandPressing.windowRests(at:of:): `WindowsWindowPlacement.place` comes back with the window in its place.
 OnboardingFlow.connectionStatuses(): The Providers page reads them from `onboarding.json` by itself.
 OnboardingFlow.decisionKeyReadProblem(): The Providers page reads the key, and what stopped it, by itself.
 OnboardingFlow.demoCommand(): The app asks `OnboardingStrings` for the same sentence.

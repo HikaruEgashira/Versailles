@@ -151,6 +151,17 @@ struct RestOfTheSentenceTests {
         return (calls.map(\.request), calls.map(\.isStillBeingSaid), isFree)
     }
 
+    /// The end comes to whoever called by name only once, and the side with it.
+    @Test("the side of a window said after its application opened is asked for", arguments: [
+        ("abre o Notas na direita", ["abre o Notas", "põe Notas na direita"]), ("abre o Notas na direita e o Mail na esquerda", ["abre o Notas", "põe Notas na direita e o Mail na esquerda"]),
+        ("abre o Notas na direita e fecha o Mail", ["abre o Notas", "põe Notas na direita e fecha o Mail"]), ("abre o Notas na", ["abre o Notas"]),
+    ])
+    func theSideAfterTheName(sentence: String, asked: [String]) async {
+        let (calls, _, isFree) = await said(sentence, orders: ["abre o Notas"], runs: [true])
+        #expect(calls == asked)
+        #expect(isFree == (asked.count == 1))
+    }
+
     @Test("each order runs once, and the end asks for the rest", arguments: [false, true])
     func theRestAfterOrders(endsBeforeTheLast: Bool) async {
         let (calls, stillSaid, _) = await said("abre o Notas e rola pra baixo e fecha o Mail", orders: ["abre o Notas", "rola pra baixo"], runs: [true, false],

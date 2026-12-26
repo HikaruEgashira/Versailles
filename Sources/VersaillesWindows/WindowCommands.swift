@@ -14,16 +14,16 @@ extension WindowsApplicationController {
         // Nothing is moved behind a question about a password or a permission, nor what was opened as administrator.
         try WindowsInputDriver.refuseIfOutOfReach()
         let own = Self.windows(of: application)
-        // The one in use: windows come from the front to the back.
-        guard let window = own.first(where: { !IsIconic($0.handle) })?.handle ?? own.first?.handle else {
+        // The one in use: windows come from the front to the back, those of the other desktops among them.
+        guard let window = Self.inUse(own, isOnTheScreen: \.isOnTheScreen, isMinimized: { IsIconic($0.handle) })?.handle else {
             throw VersaillesError.invalidInput("Application has no window: \(application.name)")
         }
         let isDone = switch command {
         case .hideApp: await WindowsWindowPlacement.minimize(own.map(\.handle))
         case .minimizeWindow: await WindowsWindowPlacement.minimize([window])
         case .maximizeWindow: await WindowsWindowPlacement.maximize(window)
-        case .windowLeft: await WindowsWindowPlacement.place(window, onTheRight: false)
-        case .windowRight: await WindowsWindowPlacement.place(window, onTheRight: true)
+        case .windowLeft, .windowRight, .windowTop, .windowBottom, .windowTopLeft, .windowTopRight, .windowBottomLeft, .windowBottomRight:
+            if let place = WindowPlace(command) { await WindowsWindowPlacement.place(window, at: place) } else { false }
         case .lockScreen, .printScreen, .showDesktop, .startMenu, .allWindows, .desktopLeft, .desktopRight, .searchWindows, .captureArea, .emojiPanel:
             false
         }
@@ -53,6 +53,11 @@ extension WindowsApplicationController {
             try await Task.sleep(for: .milliseconds(100))
         }
         throw VersaillesError.invalidInput("Application has no window: \(app.name)")
+    }
+
+    /// The person sees one desktop, and one of another is moved only when there is none here.
+    static func inUse<Window>(_ windows: [Window], isOnTheScreen: (Window) -> Bool, isMinimized: (Window) -> Bool) -> Window? {
+        windows.first(where: isOnTheScreen) ?? windows.first { !isMinimized($0) } ?? windows.first
     }
 
     /// From the front to the back. By the process, and by the program when that process shows none.

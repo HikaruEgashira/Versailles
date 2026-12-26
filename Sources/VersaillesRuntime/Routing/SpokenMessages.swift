@@ -717,22 +717,13 @@ public enum SpokenMessages: Sendable {
             : "I couldn't keep the text in the field: it ended up empty or unchanged."
     }
 
-    /// A window asked to one side of the screen, where neither the application nor this macOS has the command.
-    static func windowNotPlaced(
-        _ half: WindowHalf, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
+    /// A window that did not go to the place it was asked to.
+    public static func windowNotPlaced(
+        _ place: WindowPlace, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
     ) -> String {
         let pt = isPortuguese(preferredLanguages)
-        let side = half == .left ? (pt ? "esquerda" : "left") : (pt ? "direita" : "right")
-        return switch system {
-        case .mac:
-            pt ? "Não deu pra pôr a janela na \(side): este app ou esta versão do macOS não tem esse comando no menu Janela."
-                : "I couldn't put the window on the \(side): this app or this version of macOS has no such command in the Window menu."
-        // There it is not a command of a menu, so nothing is said about why.
-        case .windows:
-            pt ? "Não deu pra pôr a janela na \(side)." : "I couldn't put the window on the \(side)."
-        case .linux:
-            pt ? "Não deu pra pôr a janela na \(side): este programa não deixa." : "I couldn't put the window on the \(side): this program doesn't allow it."
-        }
+        let said = pt ? "Não deu pra pôr a janela \(place.said(english: false))" : "I couldn't put the window \(place.said(english: true))"
+        return system == .linux ? said + (pt ? ": este programa não deixa." : ": this program doesn't allow it.") : said + "."
     }
 
     // MARK: - One item, deleted

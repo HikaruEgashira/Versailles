@@ -17,7 +17,9 @@ public struct BroughtApplication: Hashable, Sendable {
         let goesToTheFocus = if case .readOnceReady = next { true } else { false }
         switch action {
         case let .activate(app):
-            self.init(app: app, wasRunning: true, needsOnlyFocus: goesToTheFocus)
+            // A closed one was opened by it.
+            let launched = result.openedApplication
+            self.init(app: launched ?? app, wasRunning: launched == nil, needsOnlyFocus: goesToTheFocus && launched == nil)
         case .openApplication:
             guard let app = result.openedApplication else { return nil }
             let wasRunning = result.openedApplicationWasRunning == true

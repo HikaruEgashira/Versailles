@@ -13,6 +13,9 @@ struct CommonCommandTests {
         (.deleteItem, "cmd+delete", ["forward-delete"]), (.eraseItem, "cmd+opt+delete", ["cmd+opt+delete"]),
         (.hideApp, "cmd+h", ["hide-app"]), (.minimizeWindow, "cmd+m", ["minimize-window"]), (.maximizeWindow, "ctrl+cmd+f", ["maximize-window"]),
         (.windowLeft, "ctrl+fn+left", ["window-left"]), (.windowRight, "ctrl+fn+right", ["window-right"]), (.allWindows, "ctrl+up", ["all-windows"]),
+        (.windowTop, "window-top", ["window-top"]), (.windowBottom, "window-bottom", ["window-bottom"]), (.windowTopLeft, "window-top-left", ["window-top-left"]),
+        (.windowTopRight, "window-top-right", ["window-top-right"]), (.windowBottomLeft, "window-bottom-left", ["window-bottom-left"]),
+        (.windowBottomRight, "window-bottom-right", ["window-bottom-right"]),
         (.desktopLeft, "ctrl+left", ["desktop-left"]), (.desktopRight, "ctrl+right", ["desktop-right"]), (.switchApp, "cmd+tab", ["opt+tab"]),
         (.forceQuit, "cmd+opt+escape", ["cmd+shift+escape"]), (.lockScreen, "ctrl+cmd+q", ["lock-screen"]), (.search, "cmd+space", ["search-windows"]),
         (.captureArea, "cmd+shift+4", ["capture-area"]), (.captureScreen, "cmd+shift+3", ["print-screen"]), (.emoji, "ctrl+cmd+space", ["emoji-panel"]),
@@ -24,7 +27,9 @@ struct CommonCommandTests {
         .redo: ["cmd+shift+z"], .lineStart: ["home"], .lineEnd: ["end"], .previousWord: ["cmd+left"], .nextWord: ["cmd+right"], .deleteWord: ["ctrl+delete"],
         .renameFile: ["f2"], .openItem: ["return"], .folderAround: ["opt+up"], .duplicateFile: ["cmd+c", "cmd+v"], .properties: ["opt+return"], .previewFile: ["space"],
         .deleteItem: ["forward-delete"], .eraseItem: ["cmd+opt+delete"], .hideApp: ["cmd+h"], .minimizeWindow: ["cmd+m"], .maximizeWindow: ["ctrl+fn+f"],
-        .windowLeft: ["ctrl+fn+left"], .windowRight: ["ctrl+fn+right"], .allWindows: ["start-menu"], .desktopLeft: ["ctrl+opt+left"], .desktopRight: ["ctrl+opt+right"],
+        .windowLeft: ["ctrl+fn+left"], .windowRight: ["ctrl+fn+right"], .windowTop: ["window-top"], .windowBottom: ["window-bottom"],
+        .windowTopLeft: ["window-top-left"], .windowTopRight: ["window-top-right"], .windowBottomLeft: ["window-bottom-left"], .windowBottomRight: ["window-bottom-right"],
+        .allWindows: ["start-menu"], .desktopLeft: ["ctrl+opt+left"], .desktopRight: ["ctrl+opt+right"],
         .switchApp: ["opt+tab"], .forceQuit: [], .lockScreen: [], .search: ["start-menu"], .captureArea: [], .captureScreen: ["print-screen"], .emoji: ["cmd+period"],
         .sendMail: ["cmd+return"],
     ]
@@ -100,7 +105,7 @@ struct CommonCommandTests {
 
     @Test func theNamesOfWindowsAreNoKeysOfAMac() throws {
         for command in WindowsCommand.allCases {
-            #expect(Self.key(command.rawValue, on: .mac) == nil && Self.key(command.rawValue, on: .windows) == KeyCombo(command))
+            #expect((Self.key(command.rawValue, on: .mac) != nil) == command.isOnAMac && Self.key(command.rawValue, on: .windows) == KeyCombo(command))
             for held in ["ctrl", "shift", "cmd", "opt", "fn"] { #expect(Self.key("\(held)+\(command.rawValue)", on: .windows) == nil, "\(held)+\(command)") }
             // A key of its own never hides behind one of them.
             #expect(KeyName(rawValue: command.rawValue) == nil)

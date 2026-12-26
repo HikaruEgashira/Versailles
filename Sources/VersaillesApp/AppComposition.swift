@@ -226,6 +226,7 @@ final class AppComposition {
         self.secretStore = secrets
         self.httpTransport = transport
         self.usesTestKeys = usesTestKeys
+        WindowsOnTheirWay.shared.whenNotPlaced { [weak self] place in Task { @MainActor in self?.windowNotPlaced(place) } }
     }
 
     /// The session journal's sanitized entries, oldest first.
@@ -965,7 +966,19 @@ final class AppComposition {
         if practice { return model.spokenTest.couldNotListen(message) }
         model.notice = message
         voiceTest?.failure?(message)
-        guard invocationGate.isCurrent(ticket), invocation?.isActive != true else { return }
+        guard invocationGate.isCurrent(ticket) else { return }
+        showFailurePill(message)
+    }
+
+    /// A window went nowhere, found out behind the request that asked for it. With another one open the pill is of that one, and the notice is left.
+    private func windowNotPlaced(_ place: WindowPlace) {
+        let message = SpokenMessages.windowNotPlaced(place)
+        model.notice = message
+        if !invoking { showFailurePill(message) }
+    }
+
+    private func showFailurePill(_ message: String) {
+        guard invocation?.isActive != true else { return }
         invocationWindow.showFailure(message, calledByVoice: calledByVoice) { [weak self] in self?.dismissFailure() }
         failureDismissal?.cancel()
         failureDismissal = Task { [weak self] in

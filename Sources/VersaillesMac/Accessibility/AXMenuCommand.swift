@@ -19,7 +19,7 @@ import VersaillesRuntime
 /// is `.unconfirmed`, never `.notPressed`, so no fallback key can undo it. One diagnostic line per call gives the
 /// outcome, counts and time; never a title.
 public struct AXMenuCommand: MenuCommandPressing {
-    private static let queue = DispatchQueue(label: "dev.versailles.ax.menu-command", qos: .userInitiated)
+    static let queue = DispatchQueue(label: "dev.versailles.ax.menu-command", qos: .userInitiated)
 
     public init() {}
 

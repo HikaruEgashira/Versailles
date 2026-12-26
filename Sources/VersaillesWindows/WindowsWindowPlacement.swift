@@ -2,7 +2,7 @@ import Foundation
 import WinSDK
 import VersaillesCore
 
-/// Minimize, maximize, hide and half the screen: asked of the window, never typed, and only by the name of the command (`WindowsCommand`). Ctrl+H
+/// Minimize, maximize, hide and a place on the screen: asked of the window, never typed, and only by the name of the command (`WindowsCommand`). Ctrl+H
 /// opens a browser's history, Ctrl+M is not minimize, and F11 is full screen, which is not the same as a maximized window: a key that is
 /// asked for stays that key.
 enum WindowsWindowPlacement {
@@ -20,9 +20,9 @@ enum WindowsWindowPlacement {
         return await settles { IsZoomed(window) }
     }
 
-    /// On one half of the screen it is in, without the taskbar.
-    static func place(_ window: HWND, onTheRight: Bool) async -> Bool {
-        guard GetWindowLongPtrW(window, GWL_STYLE) & LONG_PTR(WS_THICKFRAME) != 0 else { return false }
+    /// In its place on the screen it is in, without the taskbar. A window of one size goes to the same edges as it is.
+    static func place(_ window: HWND, at place: WindowPlace) async -> Bool {
+        let isResizable = GetWindowLongPtrW(window, GWL_STYLE) & LONG_PTR(WS_THICKFRAME) != 0
         var frame = frames(of: window)
         if IsIconic(window) || IsZoomed(window) {
             _ = ShowWindowAsync(window, SW_RESTORE)
@@ -32,14 +32,24 @@ enum WindowsWindowPlacement {
         var monitor = MONITORINFO()
         monitor.cbSize = DWORD(MemoryLayout<MONITORINFO>.size)
         guard GetMonitorInfoW(MonitorFromWindow(window, DWORD(MONITOR_DEFAULTTONEAREST)), &monitor) else { return false }
-        let target = half(of: monitor.rcWork, onTheRight: onTheRight, frame: frame.whole, seen: frame.seen)
-        guard SetWindowPos(window, nil, target.left, target.top, target.right - target.left, target.bottom - target.top,
-                           UINT(SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)) else { return false }
-        // One that does not get as narrow as that stays wider: it is on that side all the same.
-        return await settles {
+        func isAt(_ target: RECT) -> Bool {
             let now = frames(of: window).whole
             return abs(now.left - target.left) <= 2 && abs(now.top - target.top) <= 2
         }
+        let target = Self.target(place, in: monitor.rcWork, frame: frame.whole, seen: frame.seen, isResizable: isResizable)
+        guard move(window, to: target, resizing: isResizable), await settles({ isAt(target) }) else { return false }
+        let now = frames(of: window)
+        guard place.isPossible(for: Rect(now.seen).size, in: Rect(monitor.rcWork)) else { return false }
+        guard isResizable else { return true }
+        // One that does not get as narrow as that, or as low, stays larger, and leans on the edges it was asked for.
+        let own = Self.target(place, in: monitor.rcWork, frame: now.whole, seen: now.seen, isResizable: false)
+        guard now.whole.right - now.whole.left > target.right - target.left + 2 || now.whole.bottom - now.whole.top > target.bottom - target.top + 2 else { return true }
+        return move(window, to: own, resizing: false) ? await settles { isAt(own) } : false
+    }
+
+    private static func move(_ window: HWND, to target: RECT, resizing: Bool) -> Bool {
+        SetWindowPos(window, nil, target.left, target.top, target.right - target.left, target.bottom - target.top,
+                     UINT(SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | (resizing ? 0 : SWP_NOSIZE)))
     }
 
     private static func restoredFrame(of window: HWND) async -> (whole: RECT, seen: RECT)? {
@@ -65,11 +75,13 @@ enum WindowsWindowPlacement {
         return nil
     }
 
-    /// Where the frame goes for what is seen of it to fill the half: there is a border around it that nobody sees.
-    static func half(of area: RECT, onTheRight: Bool, frame: RECT, seen: RECT) -> RECT {
-        let middle = area.left + (area.right - area.left) / 2
-        return RECT(left: (onTheRight ? middle : area.left) - (seen.left - frame.left), top: area.top - (seen.top - frame.top),
-                    right: (onTheRight ? area.right : middle) + (frame.right - seen.right), bottom: area.bottom + (frame.bottom - seen.bottom))
+    /// Where the frame goes for what is seen of it to be in its place: there is a border around it that nobody sees.
+    static func target(_ place: WindowPlace, in area: RECT, frame: RECT, seen: RECT, isResizable: Bool) -> RECT {
+        let free = Rect(area)
+        let own = Size(width: Double(seen.right - seen.left), height: Double(seen.bottom - seen.top))
+        let shown = isResizable ? place.frame(in: free) : place.frame(in: free, keeping: own)
+        return RECT(left: LONG(shown.minX) - (seen.left - frame.left), top: LONG(shown.minY) - (seen.top - frame.top),
+                    right: LONG(shown.maxX) + (frame.right - seen.right), bottom: LONG(shown.maxY) + (frame.bottom - seen.bottom))
     }
 
     private static func frames(of window: HWND) -> (whole: RECT, seen: RECT) {
@@ -87,4 +99,8 @@ enum WindowsWindowPlacement {
         }
         return isDone()
     }
+}
+
+private extension Rect {
+    init(_ area: RECT) { self.init(x: Double(area.left), y: Double(area.top), width: Double(area.right - area.left), height: Double(area.bottom - area.top)) }
 }

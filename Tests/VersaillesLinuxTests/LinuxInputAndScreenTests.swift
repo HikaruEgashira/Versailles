@@ -48,6 +48,11 @@ struct LinuxKeysTests {
     @Test("What is written on the question is what is typed", arguments: CommonCommand.allCases)
     func writtenAsTyped(_ command: CommonCommand) throws {
         for combo in command.keys(on: .linux) {
+            // Done to the window: the keyboard has nothing to press for it, and presses nothing in its place.
+            if combo.windowsCommand?.isDoneWithoutKeys == true {
+                #expect(throws: VersaillesError.self) { try LinuxInputDriver.symbols(for: combo) }
+                continue
+            }
             let symbols = try LinuxInputDriver.symbols(for: combo), written = combo.written(on: .linux, english: true)
             #expect(symbols.contains(0xFFEB) == written.contains("Super") && symbols.contains(0xFFE3) == written.contains("Ctrl"), "\(written)")
             #expect(symbols.contains(0xFFE9) == written.contains("Alt") && symbols.contains(0xFFE1) == written.contains("Shift"), "\(written)")

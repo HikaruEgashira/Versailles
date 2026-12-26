@@ -370,7 +370,7 @@ extension TurnRouterEngine: ScreenlessRouting {
             WindowRequest.actions(for: transcript.text, front: AppRef(bundleID: front, name: "", pid: 0), applications: $0, on: fastPath.system)
         }
         guard let steps, case .openApplication? = steps.first, case let .press(keys)? = steps.last else { return false }
-        return WindowHalf(keys) != nil
+        return WindowPlace(keys) != nil
     }
 
     /// Whether the screen has the one field `transcript` asks to type into.

@@ -159,7 +159,8 @@ public struct KeyCombo: Hashable, Codable, Sendable {
         try container.encode(modifiers, forKey: .modifiers)
     }
 
-    /// Returns whether a string is one of the documented canonical key names. The ones of `WindowsCommand` are only there.
+    /// Returns whether a string is one of the documented canonical key names. The ones of `WindowsCommand` are only there, but for the
+    /// places of a window (`WindowsCommand.isOnAMac`).
     public static func isValidKeyName(_ key: String) -> Bool { isValidKeyName(key, on: .current) }
 
     static func isValidKeyName(_ key: String, on system: HostSystem) -> Bool {
@@ -318,7 +319,7 @@ public enum Action: Hashable, Codable, Sendable {
             if !KeyCombo.isValidKeyName(combo.key, on: system) { return "key is not a documented canonical key name" }
             if combo.key != combo.key.lowercased() { return "key must be normalized to lowercase" }
             if KeyName(rawValue: combo.key)?.isSystemKey == true
-                || WindowsCommand(rawValue: combo.key)?.isKnown(on: system) == true, !combo.modifiers.isEmpty {
+                || WindowsCommand(rawValue: combo.key) != nil, !combo.modifiers.isEmpty {
                 return "a media key takes no modifiers"
             }
             return nil

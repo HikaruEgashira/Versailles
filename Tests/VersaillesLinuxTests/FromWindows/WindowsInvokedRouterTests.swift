@@ -52,7 +52,7 @@ import VersaillesTestSupport
         #expect(WindowsOverlay.asCalledHere("Conecte um em Ajustes › Provedores.") == "Conecte um em Configurações › Provedores.")
         #expect(WindowsOverlay.asCalledHere("No celular, abra Ajustes › Wi-Fi.") == "No celular, abra Ajustes › Wi-Fi.")
         for language in ["pt-BR", "en-US"] {
-            for half in WindowHalf.allCases { #expect(!SpokenMessages.windowNotPlaced(half, preferredLanguages: [language]).contains("macOS")) }
+            for place in WindowPlace.allCases { #expect(!SpokenMessages.windowNotPlaced(place, preferredLanguages: [language]).contains("macOS")) }
         }
     }
 

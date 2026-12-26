@@ -20,7 +20,8 @@ public struct RoutingServices: Sendable {
                 applications: (any FastPathApplicationResolving)? = nil) {
         self.registry = registry
         citedApplications = applications.map {
-            CitedApplicationFinder(applications: $0, openBundleIDs: {
+            // With the browser of the system: "o navegador" has no name of its own.
+            CitedApplicationFinder(applications: Self.resolver(over: $0), openBundleIDs: {
                 Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
             })
         }

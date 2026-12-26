@@ -52,6 +52,7 @@ extension KeyCombo {
     }
 
     private func writtenOnAMac(english: Bool) -> String {
+        if let command = windowsCommand, command.isOnAMac { return command.told(english: english) }
         var parts: [String] = []
         if modifiers.contains(.control) { parts.append("⌃") }
         if modifiers.contains(.option) { parts.append("⌥") }

@@ -6,7 +6,7 @@ import Testing
 /// every other key there is still a key typed in a command line.
 @Suite("The window of a terminal")
 struct WindowOfATerminalTests {
-    private static let ofTheWindow: [CommonCommand] = [.hideApp, .minimizeWindow, .maximizeWindow, .windowLeft, .windowRight]
+    private static let ofTheWindow: [CommonCommand] = [.hideApp, .minimizeWindow, .maximizeWindow] + WindowPlace.allCases.map(\.command)
 
     private func verdict(
         _ action: Action, on system: HostSystem, origin: ActionOrigin = .planner, by speaker: RequestSpeaker = .person, taint: TaintState = .clean,
@@ -57,7 +57,7 @@ struct WindowOfATerminalTests {
     }
 
     /// Ctrl+M is a Return there, and the names a Mac gives these commands are keys of Ctrl.
-    @Test("On Windows the keys of the Mac are keys, not commands", arguments: ofTheWindow)
+    @Test("On Windows the keys of the Mac are keys, not commands", arguments: ofTheWindow.filter { $0.keys(on: .mac) != $0.keys(on: .windows) })
     func keysOfTheMacOnWindows(_ command: CommonCommand) throws {
         #expect(verdict(.press(try #require(command.keys(on: .mac).first)), on: .windows) != .allow)
     }

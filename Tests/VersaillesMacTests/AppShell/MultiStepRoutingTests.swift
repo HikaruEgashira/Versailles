@@ -111,4 +111,16 @@ struct MultiStepRoutingTests {
         }
         #expect(steps.isEmpty && reply == nil)
     }
+
+    /// It has no name in the catalog: only the system knows which one it is.
+    @Test(.enabled(if: DefaultBrowser.current() != nil, "this Mac has no browser")) func theBrowserIsTheOneOfTheSystemWhenItIsNotInFront() async throws {
+        let theirs = try #require(DefaultBrowser.current())
+        guard case let .local(steps, _) = try await services().makeRouter().route(
+            transcript: typed("Põe o navegador na direita"), context: RoutingContext(snapshot: browser, sessionOpen: true)
+        ) else {
+            Issue.record("expected it done")
+            return
+        }
+        #expect(steps.map(\.action) == [.openApplication(name: theirs.displayName), .press(KeyCombo(.right, [.control, .function]))])
+    }
 }

@@ -133,7 +133,7 @@ const
   SYNCHRONIZE = $00100000;
 
 var
-  ClosedTheApp, Installed, ErasesData: Boolean;
+  ClosedTheApp, Began, Installed, ErasesData: Boolean;
 
 function GetWindowThreadProcessId(Wnd: HWND; var ProcessId: DWORD): DWORD;
   external 'GetWindowThreadProcessId@user32.dll stdcall';
@@ -227,6 +227,7 @@ var
   WasOpen: Boolean;
 begin
   Result := '';
+  Began := True;
   WasOpen := CheckForMutexes(RunningMutex);
   if not AppHasLeft then
     Result := CustomMessage('StillOpen')
@@ -252,12 +253,14 @@ begin
   if CurStep = ssPostInstall then Installed := True;
 end;
 
-{ Nothing was installed after all: what was open comes back. }
+{ Nothing was installed after all: what was open, or was asked to open, comes back. An update asks for that with the app
+  already gone, and its files may be in use by another account of this computer. `Began`: before "Install" there is no
+  folder of the app yet. }
 procedure DeinitializeSetup;
 var
   Code: Integer;
 begin
-  if ClosedTheApp and not Installed then
+  if Began and ComesBackAlone and not Installed then
     Exec(ExpandConstant('{app}\{#MyAppExeName}'), '--quiet', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 

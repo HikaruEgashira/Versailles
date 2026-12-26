@@ -285,18 +285,22 @@ func aScrollIsReadInAWordAndKeptInNumbers(_ word: String, _ dy: Double) throws {
 @Test func windowsCommandValidationDependsOnSystem() throws {
     for command in WindowsCommand.allCases {
         let action = Action.press(KeyCombo(command))
-        #expect(action.canonicalValidationIssue(on: .mac) != nil, "\(command)")
-        #expect(!action.isCanonicallySerializable(on: .mac), "\(command)")
-        #expect(throws: VersaillesError.self) { try action.validate(on: .mac) }
-        #expect(throws: VersaillesError.self) { _ = try action.line(on: .mac) }
+        // The places of a window that no key of a Mac has go by the same name there.
+        #expect((action.canonicalValidationIssue(on: .mac) == nil) == command.isOnAMac, "\(command)")
+        #expect(action.isCanonicallySerializable(on: .mac) == command.isOnAMac, "\(command)")
+        #expect((Action(line: "press \(command.rawValue)", on: .mac) == action) == command.isOnAMac)
+        if !command.isOnAMac {
+            #expect(throws: VersaillesError.self) { try action.validate(on: .mac) }
+            #expect(throws: VersaillesError.self) { _ = try action.line(on: .mac) }
+        }
 
         #expect(action.canonicalValidationIssue(on: .windows) == nil, "\(command)")
         #expect(action.isCanonicallySerializable(on: .windows), "\(command)")
         try action.validate(on: .windows)
         #expect(try action.line(on: .windows) == "press \(command.rawValue)")
         #expect(Action(line: "press \(command.rawValue)", on: .windows) == action)
-        #expect(Action(line: "press \(command.rawValue)", on: .mac) == nil)
-        #expect(action.isCanonicallySerializable(on: .linux) == [.printScreen, .showDesktop, .startMenu].contains(command), "\(command)")
+        #expect((Action(line: "press \(command.rawValue)", on: .mac) != nil) == command.isOnAMac, "\(command)")
+        #expect(action.isCanonicallySerializable(on: .linux) == ([.printScreen, .showDesktop, .startMenu].contains(command) || command.isOnAMac), "\(command)")
         #expect(action.isCanonicallySerializable == action.isCanonicallySerializable(on: .current), "\(command)")
     }
 

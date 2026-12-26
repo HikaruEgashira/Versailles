@@ -304,6 +304,11 @@ try {
     Check "closed, it stays closed ($code)" ($code -eq 0 -and -not (Wait-For { Get-App } 1.5))
     $code = Install-InSilence 3 "/reopen=1"
     Check "closed, it opens when that was asked for ($code)" ($code -eq 0 -and (Wait-ForTheApp))
+    Close-App
+    # Held by somebody else, as by the app open in another account. Without the switch, Windows would end whoever holds it: this script.
+    $held = [IO.File]::Open($Exe, "Open", "Read", "Read")
+    try { $code = Install-InSilence 3 "/reopen=1 /NOCLOSEAPPLICATIONS" } finally { $held.Dispose() }
+    Check "a program in use is left as it was, and opens again ($code)" ($code -eq 5 -and (Wait-ForTheApp) -and (Get-Version) -eq "0.0.3")
 
     Say "-- the app looks for a version on this computer, and refuses what is not ours"
     Close-App

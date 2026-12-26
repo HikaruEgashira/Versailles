@@ -179,7 +179,8 @@ enum EverydayActionPolicy {
     private static func isHarmless(_ command: WindowsCommand, _ target: TargetContext, _ speaker: RequestSpeaker) -> Bool {
         switch command {
         case .printScreen, .showDesktop, .startMenu, .hideApp, .minimizeWindow, .maximizeWindow: target.sensitiveFlows.isSubset(of: [.messaging])
-        case .windowLeft, .windowRight, .allWindows, .desktopLeft, .desktopRight: [.person, .caller, .anyone].contains(speaker)
+        case .windowLeft, .windowRight, .windowTop, .windowBottom, .windowTopLeft, .windowTopRight, .windowBottomLeft, .windowBottomRight,
+             .allWindows, .desktopLeft, .desktopRight: [.person, .caller, .anyone].contains(speaker)
         case .searchWindows, .captureArea, .emojiPanel, .lockScreen: false
         }
     }

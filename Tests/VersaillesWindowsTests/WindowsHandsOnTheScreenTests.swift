@@ -339,37 +339,57 @@ extension WindowsPillTests {
     }
 
     /// What no key of Windows does: from the middle of the screen, from the whole of it and from the taskbar.
-    @Test func aWindowIsPlacedOnEachHalfAndFillsTheScreen() async throws {
+    @Test func aWindowGoesToEachPlaceAndFillsTheScreen() async throws {
         typealias Apps = WindowsWindowPlacement
         let window = TouchedWindow(isSizable: true), handle: HWND = try #require(window.window)
         defer { window.close() }
         var monitor = MONITORINFO()
         monitor.cbSize = DWORD(MemoryLayout<MONITORINFO>.size)
         #expect(GetMonitorInfoW(MonitorFromWindow(handle, DWORD(MONITOR_DEFAULTTONEAREST)), &monitor))
-        let area = monitor.rcWork, middle = area.left + (area.right - area.left) / 2
-        func seen() -> RECT {
+        let area = monitor.rcWork
+        let free = Rect(x: Double(area.left), y: Double(area.top), width: Double(area.right - area.left), height: Double(area.bottom - area.top))
+        func seen(_ handle: HWND) -> Rect {
             var frame = RECT()
             _ = DwmGetWindowAttribute(handle, DWORD(DWMWA_EXTENDED_FRAME_BOUNDS.rawValue), &frame, DWORD(MemoryLayout<RECT>.size))
-            return frame
+            return Rect(x: Double(frame.left), y: Double(frame.top), width: Double(frame.right - frame.left), height: Double(frame.bottom - frame.top))
         }
-        func covers(_ left: LONG, _ right: LONG) -> Bool {
-            let frame = seen()
-            return abs(frame.left - left) <= 2 && abs(frame.right - right) <= 2 && abs(frame.top - area.top) <= 2 && abs(frame.bottom - area.bottom) <= 2
+        func covers(_ place: Rect, _ handle: HWND) -> Bool {
+            let frame = seen(handle)
+            return abs(frame.minX - place.minX) <= 2 && abs(frame.maxX - place.maxX) <= 2 && abs(frame.minY - place.minY) <= 2 && abs(frame.maxY - place.maxY) <= 2
         }
-        #expect(await Apps.place(handle, onTheRight: false))
-        #expect(await window.settles { covers(area.left, middle) }, "\(seen()) in \(area)")
+        for place in WindowPlace.allCases {
+            #expect(await Apps.place(handle, at: place))
+            #expect(await window.settles { covers(place.frame(in: free), handle) }, "\(place): \(seen(handle)) in \(free)")
+        }
         #expect(await Apps.maximize(handle) && IsZoomed(handle))
-        #expect(await Apps.place(handle, onTheRight: true) && !IsZoomed(handle))
-        #expect(await window.settles { covers(middle, area.right) }, "\(seen()) in \(area)")
+        #expect(await Apps.place(handle, at: .right) && !IsZoomed(handle))
+        #expect(await window.settles { covers(WindowPlace.right.frame(in: free), handle) }, "\(seen(handle)) in \(free)")
         #expect(await Apps.minimize([handle]) && IsIconic(handle))
-        #expect(await Apps.place(handle, onTheRight: false) && !IsIconic(handle))
-        #expect(await window.settles { covers(area.left, middle) }, "\(seen()) in \(area)")
+        #expect(await Apps.place(handle, at: .topLeft) && !IsIconic(handle))
+        #expect(await window.settles { covers(WindowPlace.topLeft.frame(in: free), handle) }, "\(seen(handle)) in \(free)")
 
-        // One of a single size stays as it is, and whoever asked is told.
-        let fixed = TouchedWindow()
+        // One of a single size leans on the same edges, and stays as it is.
+        let fixed = TouchedWindow(), own: HWND = try #require(fixed.window)
         defer { fixed.close() }
-        #expect(await !Apps.maximize(fixed.window) && !IsZoomed(fixed.window))
-        #expect(await !Apps.place(fixed.window, onTheRight: true))
+        #expect(await !Apps.maximize(own) && !IsZoomed(own))
+        let size = seen(own).size
+        for place in WindowPlace.allCases {
+            #expect(await Apps.place(own, at: place))
+            #expect(await fixed.settles { covers(place.frame(in: free, keeping: size), own) }, "\(place): \(seen(own)) in \(free)")
+        }
+        // As large as the screen, it is in none of them.
+        #expect(SetWindowPos(own, nil, area.left, area.top, area.right - area.left + 40, area.bottom - area.top + 40, UINT(SWP_NOZORDER | SWP_NOACTIVATE)))
+        for place in WindowPlace.allCases { #expect(await !Apps.place(own, at: place), "\(place): \(seen(own)) in \(free)") }
+    }
+
+    @Test func theWindowOfThisDesktopIsTheOneInUse() {
+        typealias Apps = WindowsApplicationController
+        func chosen(_ windows: [String]) -> String? { Apps.inUse(windows, isOnTheScreen: { $0.hasPrefix("here") }, isMinimized: { $0.hasPrefix("minimized") }) }
+        #expect(chosen(["away", "here", "here too"]) == "here")
+        #expect(chosen(["minimized", "away", "here"]) == "here")
+        #expect(chosen(["minimized", "away"]) == "away")
+        #expect(chosen(["minimized", "minimized too"]) == "minimized")
+        #expect(chosen([]) == nil)
     }
 
     /// "Aperta control h" and "esconde esse app" are not the same: the first types, and the window stays where it is.

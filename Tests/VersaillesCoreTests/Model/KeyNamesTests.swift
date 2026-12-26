@@ -53,6 +53,9 @@ struct KeyNamesTests {
         (.desktopLeft, "Windows+Ctrl+←"), (.desktopRight, "Windows+Ctrl+→"), (.searchWindows, "Windows+S"), (.captureArea, "Windows+Shift+S"),
         (.emojiPanel, "Windows+."), (.hideApp, "esconder o app"), (.minimizeWindow, "minimizar a janela"), (.maximizeWindow, "maximizar a janela"),
         (.windowLeft, "pôr a janela na metade esquerda da tela"), (.windowRight, "pôr a janela na metade direita da tela"), (.lockScreen, "bloquear o computador"),
+        (.windowTop, "pôr a janela na metade de cima da tela"), (.windowBottom, "pôr a janela na metade de baixo da tela"),
+        (.windowTopLeft, "pôr a janela no canto superior esquerdo da tela"), (.windowTopRight, "pôr a janela no canto superior direito da tela"),
+        (.windowBottomLeft, "pôr a janela no canto inferior esquerdo da tela"), (.windowBottomRight, "pôr a janela no canto inferior direito da tela"),
     ] as [(WindowsCommand, String)])
     func whatOnlyWindowsHas(_ command: WindowsCommand, _ written: String) {
         #expect(KeyCombo(command).written(on: .windows, english: false) == written)

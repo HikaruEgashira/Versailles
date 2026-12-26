@@ -76,7 +76,7 @@ public struct RequestAtAPause: Sendable {
     /// Whether `text` goes on with what `order` opened: its site instead, or only the place of its window.
     public func goesOn(_ text: String, with order: String) -> Bool {
         isSiteCorrection(text, after: order) || OpeningTakenBack.application(in: order, locale, fastPath).map { app in
-            [true, false].contains { text == SpokenWindow.order(placing: app, onTheLeft: $0, isEnglish: locale.hasPrefix("en")) }
+            WindowPlace.allCases.contains { text == SpokenWindow.order(placing: app, at: $0, isEnglish: locale.hasPrefix("en")) }
         } == true
     }
 
@@ -107,7 +107,7 @@ public struct RequestAtAPause: Sendable {
         if known.starts(with: said) { return .nothing }
         // An application opened and then placed: what ran is not what was said, word by word.
         if opened, var live = coordinator(after: done.components(separatedBy: ", "), in: sentence), live.hasOpenedBeforeThePlace {
-            return rest(from: live.ingest(transcript(sentence, isFinal: true)), of: sentence)
+            return end(of: sentence, for: &live)
         }
         var live = coordinator()
         let ran = live.atThePause(transcript(done))
@@ -115,14 +115,20 @@ public struct RequestAtAPause: Sendable {
         if !opened, ran.first?.clause == .open { return .request(sentence, continues: false) }
         // From the opening on: who takes it back also says what for.
         if let taken = openingTakenBack(from: sentence, ran: ran) { return .request(taken, continues: false) }
-        return rest(from: live.ingest(transcript(sentence, isFinal: true)), of: sentence)
+        return end(of: sentence, for: &live)
     }
 
-    private func rest(from final: [LiveSpeechRequest], of sentence: String) -> Rest {
-        switch final.last?.kind {
-        case let .finalTurn(rest)?: .request(rest.text, continues: rest.continuesLastAction)
+    private func end(of sentence: String, for live: inout LiveSpeechCoordinator) -> Rest {
+        let final = live.ingest(transcript(sentence, isFinal: true))
+        // The side of a window that came with the last words. Whoever called hears them once, so what follows it goes in the same request.
+        let left = orders(final).joined(separator: locale.hasPrefix("en") ? " and " : " e ")
+        return switch final.last?.kind {
+        // From an opening on, it says again where the window goes.
+        case let .finalTurn(rest)? where left.isEmpty || final.last?.skippedClauses != live.actedCount: .request(rest.text, continues: rest.continuesLastAction)
+        case let .finalTurn(rest)?: .request(left + (LiveSpeechTokens(rest.text).words.first.map(LiveSpeechSegmenter.connectors.contains) == true ? " " : ", ") + rest.text, continues: false)
         // Read as something else now: it is asked whole, as if nothing had run.
         case .corrected?: .request(sentence, continues: false)
+        case .immediate? where !left.isEmpty, .finalHandled? where !left.isEmpty: .request(left, continues: false)
         // A stop comes with the turn of what was said after it, and has nothing left to stop.
         case .immediate?, .clauseTurn?, .deferred?, .finalHandled?, .stop?, nil: .nothing
         }

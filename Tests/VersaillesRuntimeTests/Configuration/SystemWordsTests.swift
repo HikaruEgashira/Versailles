@@ -45,7 +45,7 @@ struct SystemWordsTests {
         said += OpenCodeRefusal.allCases.map { SpokenMessages.openCodeRefusal($0, preferredLanguages: languages, on: .windows) }
         said += [SpokenMessages.NotARequestReason.nothingHeard, .incomplete, .notACommand]
             .map { SpokenMessages.notARequest($0, preferredLanguages: languages, on: .windows) }
-        said += WindowHalf.allCases.map { SpokenMessages.windowNotPlaced($0, preferredLanguages: languages, on: .windows) }
+        said += WindowPlace.allCases.map { SpokenMessages.windowNotPlaced($0, preferredLanguages: languages) }
         let failures: [any Error] = [
             VersaillesError.timeout, VersaillesError.http(status: 401, bodyPreview: ""), VersaillesError.http(status: 404, bodyPreview: ""),
             VersaillesError.http(status: 503, bodyPreview: ""), VersaillesError.providerUnavailable("teste"),

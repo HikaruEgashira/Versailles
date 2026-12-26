@@ -147,13 +147,27 @@ struct ReadInPiecesTests {
     }
 
     @Test("the side was not all", arguments: [
-        "abre o Safari na direita do Notas", "abre o Safari na direita, não, na esquerda", "abre o Safari na esquerda e o Notas na direita do Mail",
+        "abre o Safari na direita do Notas", "abre o Safari na esquerda e o Notas na direita do Mail",
         "abre o Notas, não, na direita do Safari", "open Safari on the right of Mail",
     ])
     func besideAnother(sentence: String) {
         let locale = sentence.hasPrefix("open") ? "en-US" : "pt-BR", words = LiveSpeechTokens(sentence).words.joined(separator: " ")
         for (how, texts) in Self.readings(of: sentence, locale: locale) {
             #expect(Self.outcome(of: texts, locale: locale).asked == [words], "\(how) \(texts)")
+        }
+    }
+
+    /// By then the window may be in the first place, or on its way there.
+    @Test("another side in its place: the window ends there", arguments: [
+        ("abre o Safari na direita, não, na esquerda", "Safari", "ctrl+fn+left"), ("abre o Safari na direita, aliás, em cima", "Safari", "window-top"),
+        ("abre o Notas na esquerda e o Safari na direita, não, embaixo", "Safari", "window-bottom"),
+        ("open Safari on the right, no, on the left", "Safari", "ctrl+fn+left"), ("abre o Safari na direita, não na esquerda", "Safari", "ctrl+fn+right"),
+    ])
+    func anotherSide(sentence: String, app: String, keys: String) {
+        let locale = sentence.hasPrefix("open") ? "en-US" : "pt-BR"
+        for (how, texts) in [("whole", [sentence])] + Self.readings(of: sentence, locale: locale) {
+            let outcome = Self.outcome(of: texts, locale: locale)
+            #expect(outcome.asked.isEmpty && outcome.done.last == "press \(keys) in \(app)", "\(how) \(texts) \(outcome)")
         }
     }
 
@@ -171,6 +185,31 @@ struct ReadInPiecesTests {
             let outcome = Self.outcome(of: texts, locale: locale)
             let isWhole = !outcome.asked.isEmpty && outcome.asked.allSatisfy { words.hasPrefix($0) }
             #expect(isWhole || outcome == whole, "\(how) \(texts): \(outcome) vs \(whole)")
+        }
+    }
+
+    /// "O app do X" is X, and what comes after the place is asked for once, with the window already there.
+    @Test("a place with the other ways to open and to go on", arguments: [
+        ("abre o app do Safari na direita", Outcome(open: ["Safari"], done: ["press ctrl+fn+right in Safari"])),
+        ("abre o aplicativo do Safari na esquerda e o Notas na direita",
+         Outcome(open: ["Safari", "Notas"], done: ["press ctrl+fn+left in Safari", "press ctrl+fn+right in Notas"])),
+    ])
+    func placeAfterTheAppOf(sentence: String, expected: Outcome) {
+        #expect(Self.outcome(of: [sentence], locale: "pt-BR") == expected)
+        for (how, texts) in Self.readings(of: sentence, locale: "pt-BR") {
+            let outcome = Self.outcome(of: texts, locale: "pt-BR")
+            #expect(outcome == expected, "\(how) \(texts) \(outcome)")
+        }
+    }
+
+    @Test("a place, then something else to do", arguments: [
+        ("abre o Safari na direita e pesquisa gatos", "gatos"), ("abre o Notas na direita e escreve comprar pão", "comprar"), ("abre o Safari na esquerda e entra no gmail", "gmail"),
+    ])
+    func placeThenAnotherOrder(sentence: String, rest: String) {
+        for (how, texts) in Self.readings(of: sentence, locale: "pt-BR") {
+            let outcome = Self.outcome(of: texts, locale: "pt-BR")
+            #expect(outcome.done.count(where: { $0.hasPrefix("press") }) <= 1 && outcome.open.count <= 1, "\(how) \(texts) \(outcome)")
+            #expect((outcome.done + outcome.asked).count(where: { $0.contains(rest) }) == 1, "\(how) \(texts) \(outcome)")
         }
     }
 

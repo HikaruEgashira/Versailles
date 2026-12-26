@@ -159,7 +159,7 @@ private enum TargetResolutionError: Error {
     /// The text was written, and right after it the field did not hold it (N3).
     case textNotKept(ElementID)
     /// The application, or this macOS, has no such item in the Window menu.
-    case noWindowCommand(WindowHalf)
+    case noWindowCommand(WindowPlace)
     /// The old text was typed over, and the rest of the new one could not follow, for this reason.
     case stoppedHalfway(String)
     /// The person's own text would get a line break where nothing tells that a key only breaks the line. No key was sent.
@@ -442,7 +442,7 @@ public struct ActionExecutor: Sendable {
     ///   - clock: paces the typing, the drag and the waits for the target app to come to the front.
     ///   - pointerClock: times the short wait a real click gives the visible cursor (`pointerArrivalCap`).
     ///   - typingPacing: how text is typed: blocks with no wait by default, see `TypingPacing`.
-    ///   - menuCommand: presses the menu item that stands for the keys of a window's place (`WindowHalf`). Without one the
+    ///   - menuCommand: presses the menu item that stands for the keys of a window's place (`WindowPlace`). Without one the
     ///     keys are sent, except to a terminal.
     ///   - style: the person's "Como escrever" and "Onde agir" choices; read once at the start of every step.
     ///   - logSink: where a drag given up halfway is noted ("drag cancelled"). Without one nothing is logged.
@@ -875,6 +875,18 @@ public struct ActionExecutor: Sendable {
         }
     }
 
+    /// Asked to bring forward a program that is installed and not running, it opens it. One that is asked about before it opens stays
+    /// as it was: bringing forward never asks.
+    private func openClosed(_ app: AppRef, after failure: any Error) async throws -> AppRef {
+        guard case VersaillesError.invalidInput = failure else { throw failure }
+        let identifier = try await applicationIdentifier(for: app.name)
+        let isRunning = try await applications.runningApplications().contains {
+            $0.bundleID == identifier || $0.name.caseInsensitiveCompare(app.name) == .orderedSame || app.bundleID != nil && $0.bundleID == app.bundleID
+        }
+        guard !isRunning, !RiskClassifier.isAskedAboutBeforeOpening(name: app.name, bundleIdentifier: identifier) else { throw failure }
+        return try await applications.open(application: identifier)
+    }
+
     /// The identity to open for `name`: the installed application the catalog knows by it, else the running
     /// application whose bundle identifier it is (a system app the catalog does not list is still there to be
     /// brought forward). Anything else is refused: a name is never handed to the system to guess. The folders that Windows knows by a name of
@@ -1141,6 +1153,19 @@ public struct ActionExecutor: Sendable {
                     try await confirmWritten(asked, into: written, before: field.value, typed: true))
             }
 
+        // A place for the window, on a Mac: by the menu, and never by keys (`WindowPlace.place`). On Linux the shell does the two
+        // halves that have keys, also in a terminal.
+        case let .press(combo) where (system == .mac || system == .linux && combo.windowsCommand == nil)
+            && menuCommand != nil && deletedItem == nil && WindowPlace(combo) != nil:
+            guard let menuCommand, let place = WindowPlace(combo), let app = approvedApplication ?? approvedTarget?.app else {
+                throw TargetResolutionError.noApprovedApplication
+            }
+            try await bringToFront(app)
+            try Task.checkCancellation()
+            await tracker.use(.accessibility)
+            guard await place.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(place) }
+            await tracker.markEffectApplied()
+
         // No key does it on Windows: the application is told apart by its windows, and none has to come to the front first.
         case let .press(combo) where combo.windowsCommand?.isDoneWithoutKeys == true:
             guard let command = combo.windowsCommand, let app = approvedApplication ?? approvedTarget?.app else {
@@ -1151,8 +1176,8 @@ public struct ActionExecutor: Sendable {
             do {
                 try await applications.perform(command, in: app)
             } catch let error where !(error is CancellationError) {
-                guard let half = WindowHalf(combo) else { throw error }
-                throw TargetResolutionError.noWindowCommand(half)
+                guard let place = WindowPlace(combo) else { throw error }
+                throw TargetResolutionError.noWindowCommand(place)
             }
             await tracker.markEffectApplied()
 
@@ -1163,15 +1188,9 @@ public struct ActionExecutor: Sendable {
             }
             try await bringToFront(app)
             try Task.checkCancellation()
-            if let menuCommand, let half = WindowHalf(combo) {
-                await tracker.use(.accessibility)
-                guard await half.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(half) }
-                await tracker.markEffectApplied()
-                return
-            }
             // A terminal would take the arrow for itself, and nobody was asked about writing there.
-            if let half = WindowHalf(combo), SurfaceClassifier.isShellSurface(app: app, on: system) {
-                throw TargetResolutionError.noWindowCommand(half)
+            if let place = WindowPlace(combo), SurfaceClassifier.isShellSurface(app: app, on: system) {
+                throw TargetResolutionError.noWindowCommand(place)
             }
             await focusPageBeforePageEnd(combo, in: app)
             let key = await asThisMacTakesIt(combo, in: app)
@@ -1218,8 +1237,15 @@ public struct ActionExecutor: Sendable {
             await tracker.markEffectApplied()
 
         case let .activate(app):
-            try await applications.activate(app)
+            var launched: AppRef?
+            do {
+                try await applications.activate(app)
+            } catch {
+                launched = try await openClosed(app, after: error)
+                await tracker.setOpenedApplication(launched, wasRunning: false)
+            }
             await tracker.markEffectApplied()
+            if let launched { try await awaitWindow(of: launched) }
 
         case let .performElementAction(elementID, name):
             if let deletedItem { try await requireSame(deletedItem) }
@@ -2640,8 +2666,8 @@ public struct ActionExecutor: Sendable {
     }
 
     /// The place a window could not be put in, when `reason` says that there is no command for it.
-    static func windowNotPlaced(_ reason: String) -> WindowHalf? { WindowHalf.allCases.first { noWindowCommandReason($0) == reason } }
-    private static func noWindowCommandReason(_ half: WindowHalf) -> String { "The Window menu has no command for the \(half) half of the screen" }
+    static func windowNotPlaced(_ reason: String) -> WindowPlace? { WindowPlace.allCases.first { noWindowCommandReason($0) == reason } }
+    private static func noWindowCommandReason(_ place: WindowPlace) -> String { "The window did not go to the place asked for on the screen: \(place.rawValue)" }
 
     /// Reads the field once more right after writing into it (N3): the step fails when the text is not
     /// there. From a retest: a field that loses the focus and clears itself got "Pronto" with nothing in it.
@@ -3016,8 +3042,8 @@ public struct ActionExecutor: Sendable {
                 return "The application did not answer whether \(id.rawValue) still has the focus, so nothing more was typed"
             case let .textNotKept(id):
                 return "\(textNotKeptReason): \(id.rawValue)"
-            case let .noWindowCommand(half):
-                return noWindowCommandReason(half)
+            case let .noWindowCommand(place):
+                return noWindowCommandReason(place)
             case let .stoppedHalfway(reason):
                 return "Stopped halfway through a change of text: \(reason)"
             case .lineBreakMaySend:

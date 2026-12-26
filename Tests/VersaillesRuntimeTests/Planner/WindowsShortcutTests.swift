@@ -26,14 +26,14 @@ import VersaillesProviders
         #expect(try await pressed(written, isWindows: true) == [Action(line: read)])
     }
 
-    /// Names only there: on another system the line is no action at all.
+    /// Names only there, but for the places of a window: on a Mac the line of any other is no action at all.
     @Test(arguments: WindowsCommand.allCases)
     func whatTheWindowsKeyDoesIsReadAsWritten(_ command: WindowsCommand) async throws {
         for name in [command.rawValue, command.rawValue.replacingOccurrences(of: "-", with: "_"), command.rawValue.replacingOccurrences(of: "-", with: " ")] {
             #expect(try await pressed("press \(name)", isWindows: true) == [.press(KeyCombo(command))], "\(name)")
         }
-        #expect(try await pressed("press \(command.rawValue)", isWindows: false).isEmpty)
-        #expect(Action(line: "press \(command.rawValue)", on: .mac) == nil)
+        #expect(try await pressed("press \(command.rawValue)", isWindows: false).isEmpty != command.isOnAMac)
+        #expect((Action(line: "press \(command.rawValue)", on: .mac) == nil) != command.isOnAMac)
     }
 
     /// ⌘ and fn are on no keyboard of a PC: a model that writes them still thinks of a Mac, and means what they do there.
@@ -58,10 +58,11 @@ import VersaillesProviders
         #expect(try await pressed(written, isWindows: true, on: screen) == read.map { Action(line: $0, on: .windows) })
     }
 
-    /// The keyboard of a PC there too. The names of what only Windows has are no step, but these three keys are on it.
+    /// The keyboard of a PC there too. The names of what only Windows has are no step, but these three keys are on it, and the places of a
+    /// window a Mac names too are steps.
     @Test(arguments: WindowsCommand.allCases)
     func onLinuxOnlyTheKeysThatAreThere(_ command: WindowsCommand) async throws {
-        let isThere = [.printScreen, .showDesktop, .startMenu].contains(command)
+        let isThere = [.printScreen, .showDesktop, .startMenu].contains(command) || command.isOnAMac
         #expect(try await pressed("press \(command.rawValue)", isWindows: false, isLinux: true) == (isThere ? [.press(KeyCombo(command))] : []))
     }
 
@@ -135,7 +136,8 @@ import VersaillesProviders
     @Test func theModelIsToldWhichComputerItIs() {
         #expect(prompt(isWindows: true).contains("runs Windows"))
         // Every name that only Windows has is told, and no other: one that does not exist would be no step.
-        for command in WindowsCommand.allCases { #expect(prompt(isWindows: true).contains(command.rawValue), "\(command)") }
+        for command in WindowsCommand.allCases where WindowPlace(command) == nil { #expect(prompt(isWindows: true).contains(command.rawValue), "\(command)") }
+        #expect(prompt(isWindows: true).contains("window-PLACE (left, right, top, bottom or a corner, as top-left)"))
         #expect(!prompt(isWindows: true).contains("cmd+"))
         #expect(!prompt(isWindows: false).contains("Windows"))
         #expect(prompt(isWindows: false).contains("press cmd+l"))

@@ -254,6 +254,12 @@ public enum RiskClassifier {
         "go back", "back", "cancel", "close", "disagree", "decline", "keep", "print", "save", "read license",
     ]
 
+    /// Whether opening it is something the person may be asked about.
+    public static func isAskedAboutBeforeOpening(name: String, bundleIdentifier: String?) -> Bool {
+        let (level, reasons) = classifyOpenApplication(name: name, bundleIdentifier: bundleIdentifier)
+        return level != .low || !reasons.isEmpty
+    }
+
     private static func classifyOpenApplication(
         name: String,
         bundleIdentifier: String?

@@ -1,4 +1,5 @@
-/// What Windows does by itself, named by what it does: a step says it as it says a key (`press all-windows`), and on a Mac it is no key at all.
+/// What Windows does by itself, named by what it does: a step says it as it says a key (`press all-windows`), and on a Mac it is no key at all,
+/// except the places of a window that no key of a Mac has either (`isOnAMac`).
 ///
 /// Most go with the Windows key, which cannot be written: Win+R runs a command, and what a letter does with it changes from one Windows to the
 /// next. The others have no key that every program obeys (Ctrl+H is the history of a browser, Ctrl+M another thing in each one), so nothing is
@@ -24,6 +25,13 @@ public enum WindowsCommand: String, CaseIterable, Hashable, Sendable {
     /// The window in front on one half of its screen.
     case windowLeft = "window-left"
     case windowRight = "window-right"
+    case windowTop = "window-top"
+    case windowBottom = "window-bottom"
+    /// And on one quarter of it.
+    case windowTopLeft = "window-top-left"
+    case windowTopRight = "window-top-right"
+    case windowBottomLeft = "window-bottom-left"
+    case windowBottomRight = "window-bottom-right"
     /// Nobody uses the computer until the person signs in again.
     case lockScreen = "lock-screen"
 
@@ -39,13 +47,20 @@ public enum WindowsCommand: String, CaseIterable, Hashable, Sendable {
         case .searchWindows: ("s", [])
         case .captureArea: ("s", [.shift])
         case .emojiPanel: ("period", [])
-        case .hideApp, .minimizeWindow, .maximizeWindow, .windowLeft, .windowRight, .lockScreen: nil
+        case .hideApp, .minimizeWindow, .maximizeWindow, .windowLeft, .windowRight, .windowTop, .windowBottom, .windowTopLeft, .windowTopRight,
+             .windowBottomLeft, .windowBottomRight, .lockScreen: nil
         }
     }
 
-    /// Whether a step may name it there. The shell of Linux has the first three, where the Start menu is the overview.
+    /// A step says it by this name on a Mac too.
+    package var isOnAMac: Bool {
+        [.windowTop, .windowBottom, .windowTopLeft, .windowTopRight, .windowBottomLeft, .windowBottomRight].contains(self)
+    }
+
+    /// Whether a step may name it there. The shell of Linux has the first three, where the Start menu is the overview, and the places a Mac
+    /// names too.
     package func isKnown(on system: HostSystem) -> Bool {
-        system == .windows || system == .linux && [.printScreen, .showDesktop, .startMenu].contains(self)
+        system == .windows || isOnAMac || system == .linux && [.printScreen, .showDesktop, .startMenu].contains(self)
     }
 
     /// It is done to a window or to the session, and no key goes out.
@@ -59,6 +74,12 @@ public enum WindowsCommand: String, CaseIterable, Hashable, Sendable {
         case .maximizeWindow: english ? "maximize the window" : "maximizar a janela"
         case .windowLeft: english ? "put the window on the left half of the screen" : "pôr a janela na metade esquerda da tela"
         case .windowRight: english ? "put the window on the right half of the screen" : "pôr a janela na metade direita da tela"
+        case .windowTop: english ? "put the window on the top half of the screen" : "pôr a janela na metade de cima da tela"
+        case .windowBottom: english ? "put the window on the bottom half of the screen" : "pôr a janela na metade de baixo da tela"
+        case .windowTopLeft: english ? "put the window in the top left corner of the screen" : "pôr a janela no canto superior esquerdo da tela"
+        case .windowTopRight: english ? "put the window in the top right corner of the screen" : "pôr a janela no canto superior direito da tela"
+        case .windowBottomLeft: english ? "put the window in the bottom left corner of the screen" : "pôr a janela no canto inferior esquerdo da tela"
+        case .windowBottomRight: english ? "put the window in the bottom right corner of the screen" : "pôr a janela no canto inferior direito da tela"
         case .lockScreen: english ? "lock the computer" : "bloquear o computador"
         case .printScreen, .showDesktop, .startMenu, .allWindows, .desktopLeft, .desktopRight, .searchWindows, .captureArea, .emojiPanel:
             KeyCombo(self).written(on: .windows, english: english)
