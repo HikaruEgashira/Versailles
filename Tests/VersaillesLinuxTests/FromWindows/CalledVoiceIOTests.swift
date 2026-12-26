@@ -17,6 +17,7 @@ private final class Source: WindowsRequestVoice, @unchecked Sendable {
     var beforeItOpens: (@Sendable () async -> Void)?
     func setManualEndpointing(_ manual: Bool) async { lock.withLock { asked.append("manual \(manual)") } }
     func finishUtterance() async { lock.withLock { asked.append("finish") } }
+    var isListeningNow: Bool { get async { open } }
     func startListening(locale: String, format: AudioFormat) async throws {
         await beforeItOpens?()
         lock.withLock { isOpen = true; asked.append("open") }
@@ -71,6 +72,27 @@ struct CalledVoiceIOTests {
         await shell.wasAsked("Hide")
         #expect(try shown().count == 4)
         #expect(!shell.everythingAsked.contains { $0.arguments.contains("4111") })
+    }
+
+    /// The session opens a microphone for the answer to its question only when this one is closed.
+    @Test func aRequestThatEndedWithTheShortcutLeavesNoMicrophoneOpen() async throws {
+        let source = Source(), voice = CalledVoiceIO(source)
+        var events = voice.events.makeAsyncIterator()
+        try await voice.press(held: true) { try await voice.startListening(locale: "pt-BR", format: format) }
+        // A breath in the middle: the shortcut is still held.
+        source.input.yield(.endpointReached)
+        _ = await events.next()
+        #expect(voice.isListening)
+        await voice.finishUtterance()
+        await source.stopListening()
+        source.say("clica em instalar")
+        _ = await events.next()
+        #expect(!voice.isListening, "before the session has the words")
+        // The next press opens it again, and the end of the one before closes nothing of it.
+        try await voice.press(held: true) { try await voice.startListening(locale: "pt-BR", format: format) }
+        source.input.yield(.endpointReached)
+        _ = await events.next()
+        #expect(voice.isListening)
     }
 
     /// The name is not needed here, and may be written as a word that nobody knows.

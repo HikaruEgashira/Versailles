@@ -38,6 +38,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private var called = RequestOrigin.shortcut
     private var next = Next.anybody
     private var open = false
+    /// The shortcut came up, and the microphone closed by itself.
+    private var closedItself = false
     /// How many times it opened with the person here: whoever took too long to open closes nothing of who came after.
     private var openings = 0
     /// Of the microphone of a listening that ended by itself.
@@ -133,7 +135,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         }
     }
     var isOpen: Bool { lock.withLock { open } }
-    var isListening: Bool { isOpen }
+    /// After a request made with the shortcut held it is closed, and the session opens another one for the answer to its question.
+    var isListening: Bool { lock.withLock { open && !closedItself } }
     /// Somebody is in the middle of a sentence.
     var isHearing: Bool { lock.withLock { open && talking } }
 
@@ -152,6 +155,14 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         return events
     }
 
+    /// Before the session gets the words: what it asks about them may need another microphone at once.
+    private func noteWhetherItClosed() async {
+        let before = lock.withLock { openings }
+        guard await !base.isListeningNow else { return }
+        // Not of the next one, which may be on its way.
+        lock.withLock { if openings == before { closedItself = true } }
+    }
+
     private func pass(_ event: VoiceEvent) async -> VoiceEvent? {
         switch event {
         case .userSpeechStarted:
@@ -159,9 +170,11 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             lock.withLock { (talking, heardSound) = (true, playing) }
             return event
         case .endpointReached:
+            await noteWhetherItClosed()
             lock.withLock { talking = false }
             return event
         case let .transcript(transcript):
+            if transcript.isFinal { await noteWhetherItClosed() }
             // Before they are judged, too: the request the person asks for now is still to come.
             guard recognizer?.has(transcript) != false, let heard = await judged(transcript), recognizer?.has(transcript) != false else { return nil }
             guard TextNormalizer.normalize(heard.text).isEmpty || wordsCount() else { return nil }
@@ -264,7 +277,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             // Opened by nobody else: the session itself, for the answer to what it just asked.
             opening = .answer
             called = origin ?? called
-            open = true
+            (open, closedItself) = (true, false)
             // After the name, whose words they are is only known at the end.
             isAsked = origin == .shortcut
             return isAsked
@@ -287,6 +300,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
                 if lock.withLock({ openings == mine }) { await base.stopListening() }
                 throw CancellationError()
             }
+            lock.withLock { if openings == mine { closedItself = false } }
         } catch {
             if lock.withLock({ openings == mine }) { failed() }
             throw error

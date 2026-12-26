@@ -7,12 +7,15 @@ import VersaillesRuntime
 protocol WindowsRequestVoice: VoiceIO {
     func setManualEndpointing(_ manual: Bool) async
     func finishUtterance() async
+    /// Whether the microphone is open. After `finishUtterance` it closes by itself, and only the voice knows when.
+    var isListeningNow: Bool { get async }
     func expectVoice(like level: Float?) async
     /// How many replies gave way to the person.
     var timesSpokenOver: UInt64 { get async }
 }
 
 extension WindowsRequestVoice {
+    var isListeningNow: Bool { get async { true } }
     func expectVoice(like level: Float?) async {}
     var timesSpokenOver: UInt64 { get async { 0 } }
 }
