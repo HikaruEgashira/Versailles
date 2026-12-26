@@ -212,7 +212,7 @@ public enum ConfirmationQuestion {
     }
 
     /// What a key everybody knows does: the question says it instead of the key. Only the words change. What a spoken yes
-    /// needs comes from the action (`VoiceApproval`, `SpokenApproval.terms`).
+    /// has to say comes from the action (`SpokenApproval.terms`).
     private enum KeyEffect {
         case quit, closeTab, closeWindow, moveToTrash, deleteForGood, emptyTrash, copy, cut, paste
 

@@ -264,18 +264,15 @@ public enum SpokenMessages: Sendable {
             : "Click the button, or hold \(shortcut) and say “\(words)”"
     }
 
-    /// A yes that would count after the name.
-    public static func howToConfirm(calling name: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Clique no botão ou diga “\(name), confirmar”" : "Click the button, or say “\(name), confirm”"
-    }
-
-    /// Under a question that a voice can answer: the two buttons, in the words they show, after the name when it takes one.
-    public static func answerByVoice(after name: String? = nil, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+    /// Under a question that a voice can answer: what to say, after the name when it takes one.
+    public static func answerByVoice(
+        saying words: String, after name: String? = nil, preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> String {
         let call = name.map { "\($0), " } ?? ""
-        return isPortuguese(preferredLanguages) ? "Diga “\(call)confirmar” ou “cancelar”" : "Say “\(call)confirm” or “cancel”"
+        return isPortuguese(preferredLanguages) ? "Diga “\(call)\(words)” ou “cancelar”" : "Say “\(call)\(words)” or “cancel”"
     }
 
-    /// Under a question that a voice answers only with the shortcut held.
+    /// Under a question with no microphone open for its answer.
     public static func answerWithTheShortcut(
         _ shortcut: String, saying words: String, preferredLanguages: [String] = Locale.preferredLanguages
     ) -> String {

@@ -780,12 +780,14 @@ public enum StopListeningActivity: Hashable, Sendable {
 
 /// The question on the screen, for the microphone that hears its answer.
 public struct ExpectedAnswer: Hashable, Sendable {
+    /// Which question it is: an answer goes back to it, and to no other.
+    public var id: UUID?
     /// What the assistant reads out while the question waits; nil when it says nothing.
     public var aloud: String?
     /// What it asks to do to an item, which said back answers it.
     var act: ItemAct?
 
-    public init(aloud: String? = nil) { self.aloud = aloud }
+    public init(id: UUID? = nil, aloud: String? = nil) { (self.id, self.aloud) = (id, aloud) }
 }
 
 /// An answer to the question on the screen, as the stop-only microphone heard it.
@@ -798,12 +800,15 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var began: ContinuousClock.Instant
     /// When each of its words was said, the name included, and when the last one ended (`Transcript.wordTimes`); nil when the recognizer does not say.
     public var wordTimes: [UInt64]?
+    /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
+    public var question: UUID?
 
-    public init(words: String, isByName: Bool, began: ContinuousClock.Instant, wordTimes: [UInt64]? = nil) {
+    public init(words: String, isByName: Bool, began: ContinuousClock.Instant, wordTimes: [UInt64]? = nil, question: UUID? = nil) {
         self.words = words
         self.isByName = isByName
         self.began = began
         self.wordTimes = wordTimes
+        self.question = question
     }
 }
 

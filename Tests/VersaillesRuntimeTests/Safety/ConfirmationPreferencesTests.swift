@@ -239,7 +239,7 @@ struct RequestTextAcrossConfirmationTests {
                 voiceConfirmationAllowed: true)
         }
         let router = FakeTurnRouter { _, _ in .local(steps: [first, second]) }
-        let harness = LoopTestHarness(router: router, gate: gate, overlay: LoopFakeOverlay(confirmationBehavior: .hang))
+        let harness = LoopTestHarness(router: router, gate: gate, overlay: LoopFakeOverlay(confirmationBehavior: .hang), mediaPlayback: FakeMediaPlayback())
         let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("responde a Ana e fecha a aba")) }
         _ = await waitUntil { await harness.coordinator.hasPendingConfirmation }
         var answer = LoopTestFixtures.transcript(reply)

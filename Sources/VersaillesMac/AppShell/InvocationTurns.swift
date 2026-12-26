@@ -212,6 +212,10 @@ public struct HeldSpeechOverlay: Overlay {
         await base.inviteSpokenAnswer(text, to: question)
     }
 
+    public func giveMoreTime(to question: UUID, until deadline: Date) async {
+        await base.giveMoreTime(to: question, until: deadline)
+    }
+
     /// Held, the listening pill stays the only one: it shows the answer whole, as any other words of the session.
     public func showAnswer(_ text: String, isComplete: Bool) async {
         if await !answerTakesThePlace(), await absorb(.thinking, nil) {

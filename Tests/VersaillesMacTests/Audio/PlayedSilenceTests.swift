@@ -374,12 +374,20 @@ struct OpenOutputTests {
         #expect(SystemOutput.isSilent(isMuted: isMuted, slider: slider, decibels: decibels) == isSilent)
     }
 
-    /// An app may play on another output than the one of the system. Here only the number 1 is muted.
-    @Test("muted is every output that something plays on", arguments: [
+    /// An app may play on another output than the one of the system. Here only the number 1 is muted, or in the ears.
+    @Test("nobody hears what plays when it is so on every output that something plays on", arguments: [
         ([[1]], true), ([[1], [1]], true), ([], true), ([[1], [2]], false), ([[1, 2]], false), ([[1], []], false), ([nil], false), (nil, false),
     ] as [([[AudioObjectID]?]?, Bool)])
-    func whereItPlays(devices: [[AudioObjectID]?]?, isMuted: Bool) {
-        #expect(CoreAudioPlaybackProbe.isMuted(devices, isSilent: { $0 == 1 }) == isMuted)
+    func whereItPlays(devices: [[AudioObjectID]?]?, isUnheard: Bool) {
+        #expect(CoreAudioPlaybackProbe.isUnheard(devices, by: { $0 == 1 }) == isUnheard)
+        for playing in [true, nil] as [Bool?] {
+            for isWorn in [true, false] {
+                #expect(CoreAudioPlaybackProbe.isAudible(
+                    playing, inTheEars: { isWorn && CoreAudioPlaybackProbe.isUnheard(devices, by: { $0 == 1 }) },
+                    silence: { !isWorn && CoreAudioPlaybackProbe.isUnheard(devices, by: { $0 == 1 }) ? "muted" : nil },
+                    told: MacLockedState(false), log: { _ in }) == (isUnheard ? false : playing))
+            }
+        }
     }
 
     @Test func onlyTheLoudspeakerOfTheMacIsSurelyInTime() {
@@ -398,7 +406,7 @@ struct OpenOutputTests {
     @Test("a film that has just begun may be one that the capture does not hear", arguments: [1.0, 4, 9.9])
     func aFilmThatHasJustBegun(openFor: Double) {
         let reading = PlayedSilence.Reading(verdict: .silence(loudest: 0, gap: 0), openFor: openFor, heardLately: false, heardSince: false)
-        #expect(CoreAudioPlaybackProbe.mayBeUnheard([(usesMicrophone: false, path: Self.page)], reading, displayStaysOn: { true }) != nil)
+        #expect(CoreAudioPlaybackProbe.mayBeUnheard([(isACall: false, path: Self.page)], reading, displayStaysOn: { true }) != nil)
     }
 
     @Test("a capture may be deaf to some of what plays", arguments: [
@@ -417,7 +425,7 @@ struct OpenOutputTests {
     func whatACaptureMayMiss(playing: [(Bool, String?)], openFor: Double, heardBefore: Double?, displayStaysOn: Bool, why: String?) {
         let reading = PlayedSilence.Reading(verdict: .silence(loudest: 0, gap: 0), openFor: openFor,
                                             heardLately: heardBefore.map { $0 < PlayedSilence.lately } == true, heardSince: heardBefore != nil)
-        #expect(CoreAudioPlaybackProbe.mayBeUnheard(playing.map { (usesMicrophone: $0.0, path: $0.1) }, reading,
+        #expect(CoreAudioPlaybackProbe.mayBeUnheard(playing.map { (isACall: $0.0, path: $0.1) }, reading,
                                                     displayStaysOn: { displayStaysOn }) == why)
     }
 }

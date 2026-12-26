@@ -125,7 +125,8 @@ import VersaillesTestSupport
     #expect(ConfirmationResponseEvaluator.isRejectionText("não, cancela"))
 }
 
-@Test func confirmationResponseEvaluatorNeverApprovesWhenPhysicalInputIsRequired() {
+/// Whose words they are is asked apart (`SpokenApproval`).
+@Test func confirmationResponseEvaluatorReadsOnlyTheWords() {
     let evaluation = SafetyEvaluation(
         verdict: .confirm,
         risk: .low,
@@ -136,7 +137,8 @@ import VersaillesTestSupport
         sessionRememberAllowed: false
     )
 
-    #expect(!ConfirmationResponseEvaluator.isApprovalText("confirmo", evaluation: evaluation, expectedTerms: []))
+    #expect(ConfirmationResponseEvaluator.isApprovalText("confirmo", evaluation: evaluation, expectedTerms: []))
+    #expect(!ConfirmationResponseEvaluator.isApprovalText("cancela", evaluation: evaluation, expectedTerms: []))
     #expect(ConfirmationResponseEvaluator.isRejectionText("para"))
 }
 

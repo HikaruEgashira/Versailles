@@ -259,9 +259,20 @@ public final class NotchOverlay: Overlay {
     }
 
     public func showConfirmationHint(_ text: String) async {
-        guard presentedToken != nil, case .confirmation = controls else { return }
+        guard let token = presentedToken, case .confirmation = controls else { return }
+        // The same words again: the line goes out for a moment, or nobody would see that they were heard.
+        if signals.confirmationHint == text {
+            signals.confirmationHint = " "
+            try? await Task.sleep(for: ConfirmationGate.blink)
+            guard presentedToken == token else { return }
+        }
         signals.confirmationHint = text
         signals.answerWords = nil
+    }
+
+    public func giveMoreTime(to question: UUID, until deadline: Date) async {
+        guard presentedQuestion == question, let presentedToken else { return }
+        gate.giveMoreTime(until: deadline, token: presentedToken)
     }
 
     public func inviteSpokenAnswer(_ text: String?, to question: UUID) async {
@@ -279,7 +290,7 @@ public final class NotchOverlay: Overlay {
         signals.answerWords = words
     }
 
-    /// The line under the question now (tests). An invitation is one only when the question leaves room for it.
+    /// The line under the question now (tests).
     var presentedHint: String? {
         presentedToken == nil ? nil : signals.answerWords ?? signals.confirmationHint ?? signals.invitation
     }

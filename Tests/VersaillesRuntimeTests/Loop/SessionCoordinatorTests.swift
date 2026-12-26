@@ -349,7 +349,7 @@ struct SessionCoordinatorTests {
         }
         let router = FakeTurnRouter { _, _ in .local(steps: [step]) }
         let overlay = LoopFakeOverlay(confirmationBehavior: .hang)
-        let harness = LoopTestHarness(router: router, gate: gate, overlay: overlay)
+        let harness = LoopTestHarness(router: router, gate: gate, overlay: overlay, mediaPlayback: FakeMediaPlayback())
         let collector = await EventCollector(bus: harness.eventBus)
 
         let turnTask = Task {

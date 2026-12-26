@@ -330,7 +330,7 @@ struct OwnDeletionRiskTests {
                 let asked = SafetyGate().evaluate(
                     step: ActionStep(id: UUID(), action: action, origin: .planner), context: SafetyContext(target: target, now: Date(timeIntervalSince1970: 0)),
                     taint: .clean, asksBefore: Set(ConfirmationCategory.allCases))
-                #expect(asked.verdict == .confirm && asked.voiceApproval == .withTheShortcut, "\(action)")
+                #expect(asked.verdict == .confirm, "\(action)")
             }
         }
     }

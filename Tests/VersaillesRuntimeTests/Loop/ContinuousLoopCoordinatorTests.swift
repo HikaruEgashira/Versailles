@@ -54,7 +54,7 @@ actor FakeStopListener: StopOnlyListening {
     /// The person answers, by name unless told otherwise. `since`: when they began; by default, after any question.
     func hearAnswer(_ words: String, since: ContinuousClock.Instant? = nil, isByName: Bool = true, wordTimes: [UInt64]? = nil) {
         continuation?.yield(.answer(SpokenAnswer(
-            words: words, isByName: isByName, began: since ?? .now + .seconds(1_000_000), wordTimes: wordTimes)))
+            words: words, isByName: isByName, began: since ?? .now + .seconds(1_000_000), wordTimes: wordTimes, question: expected?.id)))
     }
 
     /// The microphone dies and does not come back: the stream finishes, as `StopOnlyListener`'s does.

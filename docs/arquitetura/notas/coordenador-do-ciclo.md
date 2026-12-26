@@ -29,7 +29,7 @@ Cada passo segue o mesmo caminho: valida a ação e as referências `@eN` → `S
 
 - O canal de voz é instalado antes de publicar o pedido de confirmação; overlay, voz e tempo limite disputam, e o primeiro cancela os demais.
 - Palavras de parada têm precedência. Energia de voz durante a confirmação só cala a assistente; quem decide é a transcrição.
-- Só frases curtas de sim/não respondem. Um "sim" que a política não aceita (risco alto, confirmação física) não aprova nem abre turno novo. Uma frase composta recusa a ação pendente e vira turno novo, com a recusa registrada no diário antes.
+- Só frases curtas de sim/não respondem. Um "sim" que a política não aceita (não se sabe que veio da sala, ou não diz o ato quando ele tem de ser dito) não aprova nem abre turno novo, e a pílula diz por quê. Uma frase composta recusa a ação pendente e vira turno novo, com a recusa registrada no diário antes.
 - Eventos de entrada sintéticos (marca própria, fonte que não é HID ou PID do próprio processo) não contam como ação da pessoa.
 - O tap de entrada é único e só para quando sai o último assinante de qualquer um dos fluxos.
 

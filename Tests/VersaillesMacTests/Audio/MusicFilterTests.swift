@@ -110,6 +110,24 @@ struct MusicFilterTests {
         lane.close()
     }
 
+    /// A voice from another loudspeaker is no part of what the canceller learned, nor of a capture that is of the usual output alone.
+    @Test("with another output playing, a voice near is not proven by the sound, nor at all where the capture does not hear it", arguments: [true, false])
+    func anotherOutputPlays(hearsEveryOutput: Bool) async throws {
+        let filter = MusicFilter(environment: mac.environment(hearsEveryOutput: hearsEveryOutput))
+        let lane = filter.lane(for: .request, emit: heard.emit)
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<70 { hear(lane, filter) }
+        let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
+        let times = [1_200, 900, 600, 300].map { end - $0 * 1_000_000 }
+        let player = PlayedSpeech { _ in .init(text: "", times: []) }
+        #expect(await filter.whoSaid("abre as Notas", at: times, from: .request, comparingWith: player) == .room)
+        mac.playsElsewhere.value = true
+        #expect(filter.voiceOrigin(ofWordsAt: times, from: .request) == .unknown)
+        #expect(await filter.whoSaid("abre as Notas", at: times, from: .request, comparingWith: player) == (hearsEveryOutput ? .room : nil))
+        lane.close()
+    }
+
     /// Nothing of the video is heard, as with headphones in the jack, or the output may hold the sound back. The video said
     /// the words `ago` seconds before they were heard, and it had been playing for 6 s.
     @Test("words that come out late are still the loudspeaker's", arguments: [

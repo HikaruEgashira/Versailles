@@ -3,12 +3,12 @@ import VersaillesCore
 
 /// How a spoken utterance is classified while a confirmation request is pending.
 public enum ConfirmationUtteranceClassification: Hashable, Sendable {
-    /// User explicitly approved and policy permits voice approval.
+    /// The words approve it. Whether they count is asked of who said them (`SpokenApproval`).
     case approve
     /// User explicitly declined, cancelled, or asked to stop.
     case reject
     /// User uttered a yes-like answer that cannot approve under current safety rules
-    /// (for example physical-only confirmation or missing required terms on high risk).
+    /// (missing required terms on high risk).
     /// Must not be treated as a barge-in.
     case nonAuthorizingAffirmative
     /// Unrelated new command or request that should barge in and cancel the active turn.
@@ -30,7 +30,7 @@ public enum ConfirmationMatcher: Sendable {
     private static let buttonPhrases = theButtonsWord
     #endif
 
-    /// The word on the button. It approves whatever a voice may approve, without saying what: it is what the person
+    /// The word on the button. It approves everything but a deletion for good, without saying what: it is what the person
     /// would press. Nobody says it by chance, as they do "sim" and "pode", and the recognizer does not make it up.
     private static let theButtonsWord: Set<String> = [
         "confirmar", "confirma", "confirmo", "pode confirmar", "sim confirmar", "sim confirma", "sim confirmo",
@@ -65,17 +65,10 @@ public enum ConfirmationMatcher: Sendable {
         }
 
         if let evaluation {
-            if voiceAllowed, buttonPhrases.contains(normalized), SpokenApproval.takesTheButtonsWord(evaluation) {
-                return .approve
-            }
-            if ConfirmationResponseEvaluator.isApprovalText(
-                normalized,
-                evaluation: evaluation,
-                expectedTerms: expectedTerms
-            ) {
-                return voiceAllowed ? .approve : .nonAuthorizingAffirmative
-            }
-            return .nonAuthorizingAffirmative
+            // Only what the words say. Whether whoever said them may is `SpokenApproval.counts`, for every question.
+            if buttonPhrases.contains(normalized), SpokenApproval.takesTheButtonsWord(evaluation) { return .approve }
+            return ConfirmationResponseEvaluator.isApprovalText(normalized, evaluation: evaluation, expectedTerms: expectedTerms)
+                ? .approve : .nonAuthorizingAffirmative
         }
 
         return voiceAllowed ? .approve : .nonAuthorizingAffirmative

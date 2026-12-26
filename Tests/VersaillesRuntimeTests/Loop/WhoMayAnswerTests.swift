@@ -62,8 +62,7 @@ struct WhoMayAnswerTests {
     }
 
     @Test(arguments: [
-        ("Esvaziar Lixeira", "pode esvaziar"), ("Esvaziar Lixeira", "pode apagar"), ("Excluir conta", "pode excluir"), ("Excluir conta", "pode apagar"),
-        ("Encerrar conta", "pode"), ("Formatar disco", "pode"), ("Enviar", "sim"), ("Pagar agora", "pode"),
+        ("Esvaziar Lixeira", "confirmar"), ("Esvaziar Lixeira", "pode"), ("Excluir conta", "confirmar"), ("Encerrar conta", "pode"), ("Formatar disco", "pode"), ("Enviar", "sim"), ("Pagar agora", "pode"),
     ])
     func theQuestionStays(label: String, words: String) async {
         let bench = Bench(label)
@@ -76,6 +75,19 @@ struct WhoMayAnswerTests {
         #expect(await bench.coordinator.state == .awaitingConfirmation)
         await bench.coordinator.stop()
         await turn.value
+    }
+
+    @Test("in silence, a voice that says the act erases for good", arguments: [
+        ("Esvaziar Lixeira", "pode esvaziar"), ("Esvaziar Lixeira", "pode apagar"), ("Excluir conta", "pode excluir"), ("Excluir conta", "pode apagar"),
+    ])
+    func theActIsSaid(label: String, words: String) async {
+        let bench = Bench(label)
+        let turn = bench.ask("clica em \(label)")
+        await bench.question()
+        #expect(await bench.executor.executedSteps.isEmpty)
+        await bench.listener.hearAnswer(words)
+        #expect(await waitUntil { await !bench.executor.executedSteps.isEmpty })
+        await bench.end(turn)
     }
 
     @Test func aYesFromBeforeTheQuestionDoesNotAnswerIt() async {

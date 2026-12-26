@@ -152,7 +152,7 @@ final class AppComposition {
         acceptsInput: { [weak overlay] event, point in
             overlay?.shouldInterrupt(for: event, mouseDown: point) ?? true
         },
-        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone))
+        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), soundSilencer: listeningVolume)
 
     /// A recording needs no permission for the stop-only microphone; the device asks the system as usual.
     private static func stopMicrophoneRule(recorded: Bool) -> (@Sendable () -> Bool)? {

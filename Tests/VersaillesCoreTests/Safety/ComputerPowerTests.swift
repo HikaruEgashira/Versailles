@@ -50,7 +50,6 @@ struct ComputerPowerTests {
                 for origin in [ActionOrigin.planner, .fastPath] {
                     let found = evaluation(action, target, said: said, by: speaker, origin: origin)
                     #expect(found.verdict != .allow, "\(target.element?.title ?? "-"), \(action), \(said ?? "-")", sourceLocation: sourceLocation)
-                    #expect(found.voiceApproval <= .withTheShortcut, "\(said ?? "-")", sourceLocation: sourceLocation)
                 }
             }
         }

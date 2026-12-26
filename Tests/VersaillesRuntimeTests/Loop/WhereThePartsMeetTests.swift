@@ -235,12 +235,16 @@ actor AnswerMicrophone: StopOnlyListening {
     func hear(_ text: String, at time: ContinuousClock.Instant) {
         switch RequestStopSpotter.reading(of: text, isFinal: true, names: WakePhraseDetector(phrases: ["Versailles"]), question: question) {
         case let .command(command): commands?.yield(command)
-        case let .answer(answer, _): commands?.yield(.answer(SpokenAnswer(words: answer.words, isByName: answer.isByName, began: time)))
+        case let .answer(answer, _): commands?.yield(.answer(SpokenAnswer(words: answer.words, isByName: answer.isByName, began: time, question: question?.id)))
         case .unfinished, .nothing: break
         }
     }
 
-    func give(_ answer: SpokenAnswer) { commands?.yield(.answer(answer)) }
+    func give(_ answer: SpokenAnswer) {
+        var answer = answer
+        answer.question = question?.id
+        commands?.yield(.answer(answer))
+    }
 }
 
 @Suite("Where the parts meet: the session", .timeLimit(.minutes(5)))
@@ -271,7 +275,8 @@ struct WhereThePartsMeetTests {
                     }),
                     observer: way == .points ? PointedPosts(page) : page, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(),
                     eventBus: EventBus(), gateContextEnrichmentProvider: isCheckout ? Checkout() : nil,
-                    diagnostics: { [microphone] line in microphone.lines.update { $0.append(line) } }, stopListener: hears ? microphone : nil, recentRequest: recent,
+                    diagnostics: { [microphone] line in microphone.lines.update { $0.append(line) } }, stopListener: hears ? microphone : nil,
+                    mediaPlayback: FakeMediaPlayback(), recentRequest: recent,
                     measureVoice: { _, _ in voice }),
                 configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)), timeSource: clock ?? waits.source)
         }

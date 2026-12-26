@@ -4,7 +4,7 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
-import VersaillesRuntime
+@testable import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesWindows
 import WinSDK
@@ -249,7 +249,8 @@ extension WindowsPillTests {
         let bench = try AnswerBench(answer: "sim")
         let session = try await bench.ask()
         await bench.answerWithTheShortcut()
-        await bench.until { bench.assembly.uiOverlay?.presentedHint == SpokenMessages.howToConfirm(shortcut: nil, saying: nil) }
+        let confirm = SpokenMessages.isPortuguese() ? "confirmar" : "confirm"
+        await bench.until { bench.assembly.uiOverlay?.presentedHint == AnswerSetAside.notTheWords.line(saying: confirm, name: "Versailles") }
         #expect(await session.hasPendingConfirmation)
         #expect(await bench.hands.steps == 0)
         await bench.end()

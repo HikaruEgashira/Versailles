@@ -843,7 +843,8 @@ public actor StopOnlyListener: StopOnlyListening {
         if let times, let now = hostTime?(), now >= times[answer.first] {
             began = clock.now() - .nanoseconds(Int64(clamping: now - times[answer.first])) - Self.wordStartError
         }
-        return (SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, wordTimes: times.map { Array($0[answer.first...]) }),
+        return (SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, wordTimes: times.map { Array($0[answer.first...]) },
+                             question: question?.id),
                 AnswerID(words: WakeText.tokens(in: answer.words).map(\.normalized).joined(separator: " "), since: since))
     }
 

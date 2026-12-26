@@ -26,13 +26,20 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     public func isAnySoundPlaying() async -> Bool? { Self.anotherProcessIsAudible() }
 
+    public func isInACall() async -> Bool? { Self.isInACall() }
+
     /// Whether the microphone may hear another process of this Mac, calls and games included: one is sending sound out,
-    /// and not to headphones, to an output with no volume, or only silence. Nil when the system cannot say.
+    /// and not only to headphones, to outputs with no volume, or only silence. Every output counts, and not the usual one alone: a
+    /// call may go on in another. Nil when the system cannot say.
     /// Synchronous: about a millisecond, once the first reading of the process connected to the audio server.
     public static func anotherProcessIsAudible() -> Bool? {
-        isAudible(anotherProcessIsPlaying(), inTheEars: SystemOutput.isInTheEars,
-                  silence: { isMuted() ? "muted" : MusicFilter.shared.hearsNothing.map { "quiet \($0)" } },
-                  told: toldOfSilence, log: { ShortcutTrace.log($0, category: "music") })
+        let playing = anotherProcessIsPlaying(), outputs = playing == false ? [] : outputsInUse()
+        return isAudible(playing, inTheEars: { isUnheard(outputs, by: SystemOutput.isInTheEars) },
+                         silence: {
+                             isUnheard(outputs) { SystemOutput.isSilent($0) || SystemOutput.isInTheEars($0) } ? "muted"
+                                 : MusicFilter.shared.hearsNothing.map { "quiet \($0)" }
+                         },
+                         told: toldOfSilence, log: { ShortcutTrace.log($0, category: "music") })
     }
 
     private static let toldOfSilence = MacLockedState(false)
@@ -56,18 +63,40 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         playing != false && inTheEars() ? false : playing
     }
 
-    /// Whether everything that plays goes to outputs that say that nothing comes out of them.
-    private static func isMuted() -> Bool {
-        guard SystemOutput.isSilent() else { return false }
-        // Before that nobody can tell where each process plays, and it is there almost always.
-        guard #available(macOS 14.2, *) else { return true }
-        return isMuted(playingProcesses()?.map { objects(of: $0, address(kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput)) },
-                       isSilent: { SystemOutput.isSilent($0) })
+    /// The outputs of each process that plays. One that does not say where may be on any that runs, and before macOS 14.2 none says.
+    private static func outputsInUse() -> [[AudioObjectID]?]? {
+        guard #available(macOS 14.2, *) else { return [runningOutputs()] }
+        return playingProcesses()?.map { process in
+            let own = objects(of: process, address(kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput))
+            return own?.isEmpty == false ? own : runningOutputs()
+        }
     }
 
-    /// `devices`: the outputs of each process that plays. Not known, or none of them: it may be playing anywhere.
-    static func isMuted(_ devices: [[AudioObjectID]?]?, isSilent: (AudioObjectID) -> Bool) -> Bool {
-        devices?.allSatisfy { $0.map { !$0.isEmpty && $0.allSatisfy(isSilent) } == true } == true
+    /// The usual output, and every other that somebody sends sound to; nil when the system does not say.
+    private static func runningOutputs() -> [AudioObjectID]? {
+        guard let usual = SystemOutput.usual(),
+              let devices = objects(of: AudioObjectID(kAudioObjectSystemObject), address(kAudioHardwarePropertyDevices)) else { return nil }
+        return [usual] + devices.filter {
+            $0 != usual && objects(of: $0, address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput))?.isEmpty == false
+                && value(of: $0, kAudioDevicePropertyDeviceIsRunningSomewhere) != 0
+        }
+    }
+
+    /// Whether the microphone hears none of the outputs something plays on: each is muted, or in the person's ears.
+    /// `devices`: those of each process that plays. Not known, or none of them: it may be playing anywhere.
+    static func isUnheard(_ devices: [[AudioObjectID]?]?, by isUnheard: (AudioObjectID) -> Bool) -> Bool {
+        devices?.allSatisfy { $0.map { !$0.isEmpty && $0.allSatisfy(isUnheard) } == true } == true
+    }
+
+    /// Whether something plays on another output than the usual one, and the microphone may hear it: it may come out later than what the
+    /// canceller learned.
+    static func playsElsewhere() -> Bool {
+        guard #available(macOS 14.2, *), let usual = SystemOutput.usual() else { return false }
+        return playingProcesses()?.contains { process in
+            objects(of: process, address(kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput))?.contains {
+                $0 != usual && !SystemOutput.isSilent($0) && !SystemOutput.isInTheEars($0)
+            } == true
+        } == true
     }
 
     // MARK: What a capture may not hear
@@ -79,17 +108,15 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     /// either, and in some versions of macOS a capture may hear nothing at all.
     static func mayBeUnheard(_ reading: PlayedSilence.Reading) -> String? {
         guard #available(macOS 14.2, *), let playing = playingProcesses() else { return "unknown" }
-        return mayBeUnheard(playing.map {
-            (value(of: $0, kAudioProcessPropertyIsRunningInput) == UInt32(1), path(of: $0))
-        }, reading, displayStaysOn: displayStaysOn)
+        return mayBeUnheard(playing.map { (isACall($0), path(of: $0)) }, reading, displayStaysOn: displayStaysOn)
     }
 
     /// Browsers keep an output open for 5 s after the last sound, and alerts are short: more than this is somebody listening.
     static let longestAlert = 10.0
 
-    static func mayBeUnheard(_ playing: [(usesMicrophone: Bool, path: String?)], _ reading: PlayedSilence.Reading,
+    static func mayBeUnheard(_ playing: [(isACall: Bool, path: String?)], _ reading: PlayedSilence.Reading,
                              displayStaysOn: () -> Bool) -> String? {
-        if playing.contains(where: \.usesMicrophone) { return "call" }
+        if playing.contains(where: \.isACall) { return "call" }
         if !reading.heardLately, playing.contains(where: { !isApplication($0.path) }) { return "service" }
         // Whoever plays a film keeps the screen from going to sleep, until it is paused. With nothing heard of it, that alone tells
         // it from an alert, and what is said as it begins is said over it too.
@@ -126,6 +153,21 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     public static func anotherProcessIsPlaying() -> Bool? {
         guard #available(macOS 14.2, *) else { return nil }
         return processObjects()?.contains { counts(output(of: $0), as: .anySound) { isMedia($0) } }
+    }
+
+    /// Whether what plays is somebody on a call. Nil when the system cannot say.
+    public static func isInACall() -> Bool? {
+        guard #available(macOS 14.2, *) else { return nil }
+        return playingProcesses()?.contains(where: isACall)
+    }
+
+    @available(macOS 14.2, *)
+    private static func isACall(_ process: AudioObjectID) -> Bool {
+        isACall(bundleID: bundleID(of: process), capturing: value(of: process, kAudioProcessPropertyIsRunningInput) == UInt32(1))
+    }
+
+    static func isACall(bundleID: String?, capturing: Bool) -> Bool {
+        capturing || bundleID.map { bundle in callApps.contains { bundle.hasPrefix($0) } } == true
     }
 
     @available(macOS 14.2, *)
@@ -178,8 +220,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     /// Whether the sound of a process is something to play or pause.
     static func countsAsMedia(bundleID: String?, category: String?, path: String?, capturing: Bool) -> Bool {
-        if capturing { return false }
-        if let bundleID, callApps.contains(where: { bundleID.hasPrefix($0) }) { return false }
+        if isACall(bundleID: bundleID, capturing: capturing) { return false }
         if category?.hasSuffix("games") == true { return false }
         return path?.contains("/steamapps/") != true
     }

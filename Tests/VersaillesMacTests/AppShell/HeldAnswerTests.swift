@@ -73,8 +73,7 @@ struct HeldAnswerTests {
             let summary = reason == .possibleDataLoss ? "Clicar no botão “Fechar”?" : "Clicar no botão “Enviar”?"
             let evaluation = SafetyEvaluation(
                 verdict: .confirm, risk: reason == .possibleDataLoss ? .medium : .high, reasons: [reason], summary: summary,
-                requiresPhysicalConfirmation: false, voiceConfirmationAllowed: true, sessionRememberAllowed: false,
-                voiceApproval: reason == .possibleDataLoss ? .alone : nil)
+                requiresPhysicalConfirmation: false, voiceConfirmationAllowed: true, sessionRememberAllowed: false)
             return .confirm(
                 request: ConfirmationRequest(id: UUID(), summary: summary, risk: evaluation.risk, step: step,
                                              expiresAt: Date().addingTimeInterval(600)),
@@ -151,6 +150,7 @@ struct HeldAnswerTests {
         let playing: Bool
         func isAudioPlaying() async -> Bool? { playing }
         func isAnySoundPlaying() async -> Bool? { playing }
+        func isInACall() async -> Bool? { false }
     }
 
     /// The session's time, which only the test moves: a loaded machine never lets a question run out by itself.
@@ -360,12 +360,16 @@ struct HeldAnswerTests {
             bench.press(Voice(words)).release()
             await Self.until { bench.seen.ending != nil }
             #expect(bench.overlay.isAsking && bench.seen.closed == 0)
-            #expect(bench.overlay.presentedHint == SpokenMessages.howToConfirm(
-                shortcut: "Fn+Control", saying: SpokenMessages.isPortuguese() ? "pode mandar" : "yes, send"))
+            #expect(bench.overlay.presentedHint == (words == nil
+                ? SpokenMessages.howToConfirm(shortcut: "Fn+Control", saying: SpokenMessages.isPortuguese() ? "pode mandar" : "yes, send")
+                : Self.notTheWords))
         }
         #expect(await bench.executor.steps == 0)
         await bench.end()
     }
+
+    /// What the pill says to a "sim".
+    private static let notTheWords = AnswerSetAside.notTheWords.line(saying: SpokenMessages.isPortuguese() ? "confirmar" : "confirm", name: "Versailles")
 
     @Test("pressing again while the first microphone closes answers too, one microphone at a time")
     func pressingAgain() async {
@@ -374,7 +378,7 @@ struct HeldAnswerTests {
         let answer = bench.press(first)
         await Self.until { await first.starts == 1 }
         answer.release()
-        await Self.until { bench.overlay.presentedHint?.contains("Fn+Control") == true }
+        await Self.until { bench.overlay.presentedHint == Self.notTheWords }
         bench.press(second, after: answer).release()
         await Self.until { await bench.executor.steps == 1 }
         #expect(await bench.executor.steps == 1)

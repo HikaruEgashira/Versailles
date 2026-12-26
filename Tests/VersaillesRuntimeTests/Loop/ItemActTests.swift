@@ -14,12 +14,12 @@ struct ItemActTests {
         return nil
     }
 
-    private static func evaluation(_ approval: VoiceApproval, _ risk: RiskLevel = .medium, reasons: [SafetyReason] = [.send], byVoice: Bool = true) -> SafetyEvaluation {
+    private static func evaluation(_ risk: RiskLevel = .medium, reasons: [SafetyReason] = [.send], byVoice: Bool = true) -> SafetyEvaluation {
         SafetyEvaluation(verdict: .confirm, risk: risk, reasons: reasons, summary: "?", requiresPhysicalConfirmation: !byVoice,
-                         voiceConfirmationAllowed: byVoice, sessionRememberAllowed: false, voiceApproval: approval)
+                         voiceConfirmationAllowed: byVoice, sessionRememberAllowed: false)
     }
 
-    private static func read(_ text: String, _ act: ItemAct?, _ evaluation: SafetyEvaluation = evaluation(.alone), terms: [String] = []) -> ConfirmationUtteranceClassification {
+    private static func read(_ text: String, _ act: ItemAct?, _ evaluation: SafetyEvaluation = evaluation(), terms: [String] = []) -> ConfirmationUtteranceClassification {
         ConfirmationMatcher.classify(text, to: act, evaluation: evaluation, voiceAllowed: evaluation.voiceConfirmationAllowed, expectedTerms: terms)
     }
 
@@ -27,17 +27,17 @@ struct ItemActTests {
     @Test(arguments: [("Dá RT no post do Davi", "dá RT"), ("Dá RT no post do Davi", "Pode repostar."), ("Dá RT no post do Davi", "retweet it")])
     func fromTheSameVoiceAsBefore(_ request: String, _ answer: String) throws {
         let act = try #require(Self.act(request))
-        for approval in [VoiceApproval.byHand, .withTheShortcut, .byName, .alone] {
+        for byVoice in [true, false] {
             for (risk, terms) in [(RiskLevel.medium, []), (.medium, ["enviar"]), (.high, ["enviar"])] {
-                let evaluation = Self.evaluation(approval, risk, byVoice: approval != .byHand)
+                let evaluation = Self.evaluation(risk, byVoice: byVoice)
                 for origin in [RequestOrigin.typed, .shortcut, .wakePhrase, .openMicrophone] {
-                    for (isSilent, isInTheRoom) in [(true, false), (false, true), (false, false)] {
+                    for measured in [MeasuredVoice.silence, .room, .partly, .mixed, .loudspeaker, nil] {
                         for speaker in [RequestSpeaker.person, .caller, .anyone, .loudspeaker] {
                             func approves(_ words: String, _ act: ItemAct?) -> Bool {
                                 Self.read(words, act, evaluation, terms: terms) == .approve && SpokenApproval.counts(
-                                    origin, inSilence: isSilent, inTheRoom: isInTheRoom, requestedBy: speaker, evaluation: evaluation, words: words, act: act)
+                                    origin, measured: measured, requestedBy: speaker, evaluation: evaluation, mayBeFromACall: false, words: words, act: act)
                             }
-                            #expect(approves(answer, act) == approves("confirmar", nil), "\(approval) \(risk) \(origin) \(isSilent) \(isInTheRoom) \(speaker)")
+                            #expect(approves(answer, act) == approves("confirmar", nil), "\(byVoice) \(risk) \(origin) \(measured?.rawValue ?? "-") \(speaker)")
                         }
                     }
                 }
@@ -52,13 +52,13 @@ struct ItemActTests {
                       ("Responde o post do Davi: que lindo", "pode responder"), ("Responde o post do Davi: que lindo", "yes, reply"),
                       ("Comenta no post do Davi: que lindo", "pode comentar")])
     func whatNeedsTheNameOrTheShortcut(_ request: String, _ answer: String) throws {
-        let act = try #require(Self.act(request)), evaluation = Self.evaluation(.alone)
+        let act = try #require(Self.act(request)), evaluation = Self.evaluation()
         #expect(Self.read(answer, act) == .approve)
         // It says what it approves, which a "sim" does not: at high risk that one is not enough.
-        #expect(Self.read(answer, act, Self.evaluation(.alone, .high), terms: ["enviar"]) == .approve)
-        #expect(Self.read("sim", act, Self.evaluation(.alone, .high), terms: ["enviar"]) == .nonAuthorizingAffirmative)
+        #expect(Self.read(answer, act, Self.evaluation(.high), terms: ["enviar"]) == .approve)
+        #expect(Self.read("sim", act, Self.evaluation(.high), terms: ["enviar"]) == .nonAuthorizingAffirmative)
         for (origin, counts) in [(RequestOrigin.shortcut, true), (.wakePhrase, true), (.openMicrophone, false)] {
-            #expect(SpokenApproval.counts(origin, inSilence: true, requestedBy: .person, evaluation: evaluation, words: answer, act: act) == counts, "\(origin)")
+            #expect(SpokenApproval.counts(origin, measured: .silence, requestedBy: .person, evaluation: evaluation, mayBeFromACall: false, words: answer, act: act) == counts, "\(origin)")
         }
     }
 
@@ -98,7 +98,7 @@ struct ItemActTests {
 
     /// "Assinar por R$ 20?": to follow is not to pay. What already approved it still does.
     @Test func theActIsNoYesToAnotherQuestion() throws {
-        let act = try #require(Self.act("Se inscreve nesse canal", isAsked: false)), paying = Self.evaluation(.byName, reasons: [.payment])
+        let act = try #require(Self.act("Se inscreve nesse canal", isAsked: false)), paying = Self.evaluation(reasons: [.payment])
         for words in ["pode seguir", "yes, follow", "segue"] {
             #expect(Self.read(words, act, paying, terms: ["pagar"]) == .nonAuthorizingAffirmative, "\(words)")
             #expect(!ConfirmationMatcher.isAnswerAlone(words, to: act), "\(words)")
@@ -125,11 +125,11 @@ struct ItemActTests {
         #expect(named("Enviar") == nil)
     }
 
-    /// Whatever the words, a hand has to do it.
-    @Test func whereNoVoiceCountsTheQuestionStays() throws {
+    /// The words are read the same; who may say them there is `SpokenApproval`'s to say.
+    @Test func whereOnlyTheRoomCountsTheWordsAreTheSame() throws {
         let act = try #require(Self.act("Dá RT no post do Davi"))
-        for words in ["dá RT", "pode repostar", "reposta esse post"] {
-            #expect(Self.read(words, act, Self.evaluation(.byHand, byVoice: false)) == .nonAuthorizingAffirmative, "\(words)")
+        for words in ["dá RT", "pode repostar", "retweet it"] {
+            #expect(Self.read(words, act, Self.evaluation(byVoice: false)) == .approve, "\(words)")
         }
     }
 

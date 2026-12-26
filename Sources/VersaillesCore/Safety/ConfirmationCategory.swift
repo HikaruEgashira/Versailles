@@ -617,17 +617,6 @@ public enum ConfirmationCategoryPolicy {
         return isDiscardLabel(SafetyTextAnalysis.elementText(element))
     }
 
-    // MARK: What a voice needs (`VoiceApproval`)
-
-    /// Whether a step that may lose something only closes a window or an application, or leaves an account. "Don't Save"
-    /// throws the work away.
-    static func onlyCloses(_ action: Action, element: ScreenElement?) -> Bool {
-        closesFrontApplication(action) || isClickLike(action) && isCloseControl(element) && !isDiscardLabel(SafetyTextAnalysis.elementText(element))
-            && !SafetyTextAnalysis.containsAnyTerm(SafetyTextAnalysis.normalized(SafetyTextAnalysis.elementText(element)), [
-                "without saving", "sem guardar", "sem gravar",
-            ])
-    }
-
     /// Whether what is pressed says that it deletes, whatever else it does.
     static func deletes(_ action: Action, target: TargetContext) -> Bool {
         if case let .performElementAction(_, name) = action, ["delete", "remove"].contains(where: name.lowercased().contains) { return true }
@@ -638,11 +627,6 @@ public enum ConfirmationCategoryPolicy {
         guard presses(action, target.element), !ItemName.isName(target.element) else { return false }
         return isDeleteLabel(SafetyTextAnalysis.elementText(target.element)) || ActionVerbs.opens(target.element, with: .delete)
             || DeletionByOtherWords.isCommand(target.element)
-    }
-
-    /// Whether what is pressed accepts something: terms, an offer, a call.
-    static func accepts(_ action: Action, target: TargetContext) -> Bool {
-        presses(action, target.element) && RiskClassifier.takesSomethingOn(target)
     }
 
     static let acceptingTerms = ["aceitar", "aceito", "concordar", "concordo", "termos", "accept", "agree", "terms"]

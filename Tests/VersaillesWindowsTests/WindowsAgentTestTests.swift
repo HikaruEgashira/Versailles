@@ -3,7 +3,7 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
-import VersaillesRuntime
+@testable import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesWindows
 import WinSDK
@@ -494,7 +494,8 @@ extension WindowsPillTests {
         defer { saying.cancel() }
         if staysAsking {
             // It was heard, and the pill says what does answer.
-            await until { assembly.uiOverlay?.presentedHint == SpokenMessages.howToConfirm(shortcut: nil, saying: nil) }
+            let confirm = SpokenMessages.isPortuguese() ? "confirmar" : "confirm"
+            await until { assembly.uiOverlay?.presentedHint == AnswerSetAside.needsTheName.line(saying: confirm, name: "Versailles") }
             #expect(await session.state == .awaitingConfirmation, "a yes over sound must not approve")
             await assembly.interrupt()
         } else {
@@ -556,4 +557,5 @@ struct SoundPlaying: MediaPlaybackProbing {
     init(_ playing: Bool) { self.playing = playing }
     func isAudioPlaying() async -> Bool? { playing }
     func isAnySoundPlaying() async -> Bool? { playing }
+    func isInACall() async -> Bool? { false }
 }

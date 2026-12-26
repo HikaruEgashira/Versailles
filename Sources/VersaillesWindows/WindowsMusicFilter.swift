@@ -16,5 +16,7 @@ extension MusicFilter.Environment {
             ?? MusicFilter.cleansAtRestByDefault,
         compares: { VoiceInTheRoom.player(for: $0)?.keepReady($1) },
         wordsAhead: { 0 },
+        playsElsewhere: { CoreAudioPlaybackProbe.playsElsewhere() },
+        hearsEveryOutput: false,
         log: { ShortcutTrace.log($0, level: $1, category: "music") })
 }

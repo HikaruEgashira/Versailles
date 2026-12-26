@@ -15,6 +15,7 @@
 #include <mmreg.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <audiopolicy.h>
 #include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>
 
@@ -263,6 +264,61 @@ int versailles_win_output_current(versailles_win_output* out) {
     }
     out->running = 1;
     return 1;
+}
+
+int versailles_win_played_streams(versailles_win_played_stream* streams, int capacity) {
+    useCOM();
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IMMDeviceCollection> endpoints;
+    ComPtr<IMMDevice> usual;
+    UINT count = 0;
+    if (!streams || !enumerator(devices)
+        || FAILED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, endpoints.out())) || !endpoints
+        || FAILED(endpoints->GetCount(&count))) return -1;
+    const uint32_t usualId = defaultEndpoint(eRender, usual) ? hashId(usual.get()) : 0;
+    int found = 0;
+    for (UINT i = 0; i < count; ++i) {
+        ComPtr<IMMDevice> device;
+        ComPtr<IAudioSessionManager2> manager;
+        ComPtr<IAudioSessionEnumerator> sessions;
+        int total = 0;
+        if (FAILED(endpoints->Item(i, device.out())) || !device
+            || FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, ppv(manager))) || !manager
+            || FAILED(manager->GetSessionEnumerator(sessions.out())) || !sessions
+            || FAILED(sessions->GetCount(&total))) return -1;
+        versailles_win_played_stream stream = {};
+        stream.headphones = isHeadphones(device.get()) ? 1 : 0;
+        stream.usual = usualId != 0 && hashId(device.get()) == usualId ? 1 : 0;
+        ComPtr<IAudioEndpointVolume> volume;
+        BOOL muted = FALSE;
+        float level = -1;
+        if (SUCCEEDED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, ppv(volume))) && volume) {
+            const bool isMuted = SUCCEEDED(volume->GetMute(&muted)) && muted;
+            stream.muted = isMuted || (SUCCEEDED(volume->GetMasterVolumeLevelScalar(&level)) && level == 0) ? 1 : 0;
+        }
+        for (int s = 0; s < total; ++s) {
+            ComPtr<IAudioSessionControl> control;
+            ComPtr<IAudioSessionControl2> details;
+            AudioSessionState state = AudioSessionStateInactive;
+            DWORD pid = 0;
+            if (FAILED(sessions->GetSession(s, control.out())) || !control || FAILED(control->GetState(&state))) return -1;
+            if (state != AudioSessionStateActive) continue;
+            if (SUCCEEDED(control->QueryInterface(__uuidof(IAudioSessionControl2), ppv(details))) && details) {
+                if (details->IsSystemSoundsSession() == S_OK) continue;
+                // One that is nobody's in particular plays all the same.
+                if (FAILED(details->GetProcessId(&pid))) pid = 0;
+            }
+            if (found == capacity) return -1;
+            // As in versailles_win_audio_processes: under -60 dB nobody hears it, and one whose level cannot be read counts as heard.
+            ComPtr<IAudioMeterInformation> meter;
+            float peak = 0;
+            stream.pid = pid;
+            stream.quiet = SUCCEEDED(control->QueryInterface(__uuidof(IAudioMeterInformation), ppv(meter))) && meter
+                && SUCCEEDED(meter->GetPeakValue(&peak)) && peak < 0.001f ? 1 : 0;
+            streams[found++] = stream;
+        }
+    }
+    return found;
 }
 
 }

@@ -42,6 +42,22 @@ public protocol AudioOutput: Sendable {
     var isPlaying: Bool { get async }
 }
 
+/// Takes the sound of the computer away while a question waits: what the microphone hears then was said in the room.
+public enum SoundSilence: Hashable, Sendable {
+    case silent
+    /// Left alone: somebody is on a call.
+    case inACall
+    /// The output has no volume to lower, or the system does not say what plays.
+    case impossible
+}
+
+public protocol SoundSilencing: Sendable {
+    /// Returns once nothing comes out of it, or with the sound as it was.
+    func silence(for question: UUID) async -> SoundSilence
+    /// The sound back as it was; nothing when it was not taken for `question`.
+    func giveBack(after question: UUID) async
+}
+
 /// Whether the machine is playing sound that is not the assistant's.
 public protocol MediaPlaybackProbing: Sendable {
     /// Whether there is something to pause, the sign asked for before the system's play/pause key, which toggles: calls
@@ -51,4 +67,11 @@ public protocol MediaPlaybackProbing: Sendable {
     /// have come out of this machine. Not what is known to be silent: a muted output, or an open one measured to play
     /// nothing. Nil when the system cannot say.
     func isAnySoundPlaying() async -> Bool?
+    /// Whether what plays is somebody on a call, who hears what is asked here and may answer it. Nil when the system
+    /// cannot say.
+    func isInACall() async -> Bool?
+}
+
+public extension MediaPlaybackProbing {
+    func isInACall() async -> Bool? { nil }
 }

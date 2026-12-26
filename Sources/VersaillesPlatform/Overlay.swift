@@ -21,8 +21,10 @@ public protocol Overlay: Sendable {
     /// Adds one line to the question on the screen, if there is one: how to answer it. The question stays as it is.
     func showConfirmationHint(_ text: String) async
     /// Says under the question `question`, from its start, that it can be answered by voice; nil takes that back. Kept for
-    /// it when it is not on the screen yet. The question does not change to make room: with none, nothing is said.
+    /// it when it is not on the screen yet. A long question keeps its place and scrolls.
     func inviteSpokenAnswer(_ text: String?, to question: UUID) async
+    /// The question `question` waits for its answer until `deadline`, and not until when it was going to.
+    func giveMoreTime(to question: UUID, until deadline: Date) async
     /// Writes the answer to a question while it is being written: `text` is all of it so far. With `isComplete` nothing
     /// else comes, and it stays for as long as it takes to read. Plain text: nothing in it is a link or a command.
     func showAnswer(_ text: String, isComplete: Bool) async
@@ -35,6 +37,7 @@ public protocol Overlay: Sendable {
 extension Overlay {
     public func showConfirmationHint(_ text: String) async {}
     public func inviteSpokenAnswer(_ text: String?, to question: UUID) async {}
+    public func giveMoreTime(to question: UUID, until deadline: Date) async {}
 
     /// An overlay with no place for an answer shows it whole, as words that explain themselves.
     public func showAnswer(_ text: String, isComplete: Bool) async {

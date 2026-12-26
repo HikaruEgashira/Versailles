@@ -85,6 +85,10 @@ public struct HumanOverlay: Overlay {
         await base.inviteSpokenAnswer(text, to: question)
     }
 
+    public func giveMoreTime(to question: UUID, until deadline: Date) async {
+        await base.giveMoreTime(to: question, until: deadline)
+    }
+
     public func showAnswer(_ text: String, isComplete: Bool) async {
         await base.showAnswer(text, isComplete: isComplete)
     }

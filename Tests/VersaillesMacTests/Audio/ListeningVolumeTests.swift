@@ -2,6 +2,7 @@ import CoreAudio
 import Foundation
 import os
 import Testing
+import VersaillesPlatform
 @testable import VersaillesMac
 
 /// Outputs that remember every volume they were given.
@@ -35,9 +36,9 @@ private final class FakeOutputs: SoundOutput {
     private let waits = OSAllocatedUnfairLock(initialState: [Duration]())
 
     /// `during`: what happens in each wait, by its number from 1.
-    private func make(audible: Bool? = true, enabled: Bool = true,
+    private func make(audible: Bool? = true, enabled: Bool = true, isInACall: Bool? = false,
                       during: @escaping @Sendable (Int, Duration) async -> Void = { _, _ in }) -> ListeningVolume {
-        ListeningVolume(output: outputs, anotherAppIsAudible: { audible }, isEnabled: { enabled },
+        ListeningVolume(output: outputs, anotherAppIsAudible: { audible }, isInACall: { isInACall }, isEnabled: { enabled },
                         record: .init(load: { [written] in written.withLock { $0 } },
                                       save: { [written] all in written.withLock { $0 = all } }),
                         sleep: { [waits] time in
@@ -289,6 +290,121 @@ private final class FakeOutputs: SoundOutput {
         volume.listeningBegan()
         await volume.settled()
         #expect(near(outputs.speakers, 0.1))
+    }
+
+    // MARK: A question only the room may answer
+
+    @Test("the sound goes away whole while the question waits, also with the lowering turned off, and comes back")
+    func silentForAQuestion() async {
+        let volume = make(enabled: false), question = UUID()
+        #expect(await volume.silence(for: question) == .silent)
+        #expect(outputs.speakers == 0)
+        #expect(written.withLock { $0["speakers"] } == .init(before: 0.5, put: 0, moving: false), "written down, in case the app ends here")
+        await volume.giveBack(after: UUID())
+        await volume.settled()
+        #expect(outputs.speakers == 0, "another question's end is not this one's")
+        await volume.giveBack(after: question)
+        await volume.settled()
+        #expect(outputs.speakers == 0.5)
+        #expect(written.withLock { $0.isEmpty })
+    }
+
+    @Test("the app ends with the sound at nothing, and the next launch gives it back", arguments: [0, 1, 2, 4])
+    func theNextLaunchAfterASilence(stoppedAtStep: Int) async {
+        // The app that ends keeps nothing but what was written down; it may end halfway down.
+        let left = OSAllocatedUnfairLock<(Float?, [String: ListeningVolume.Lowered])?>(initialState: nil)
+        let outputs = outputs, written = written
+        let dying = make { count, _ in
+            if count == stoppedAtStep { left.withLock { $0 = (outputs.speakers, written.withLock { $0 }) } }
+        }
+        #expect(await dying.silence(for: UUID()) == .silent)
+        let (volume, record) = left.withLock { $0 } ?? (outputs.speakers, written.withLock { $0 })
+        outputs.change { $0.volumes["speakers"] = volume }
+        written.withLock { $0 = record }
+
+        let next = make()
+        next.recover()
+        await next.settled()
+        #expect(outputs.speakers == 0.5)
+        #expect(written.withLock { $0.isEmpty })
+    }
+
+    @Test("quitting over the question returns with the sound back")
+    func quittingOverAQuestion() async {
+        let volume = make()
+        #expect(await volume.silence(for: UUID()) == .silent)
+        volume.giveBackBeforeQuitting()
+        #expect(outputs.speakers == 0.5)
+        #expect(written.withLock { $0.isEmpty })
+    }
+
+    @Test("a volume the person chooses during the question stays, and is not touched at the next launch either")
+    func chosenDuringTheQuestion() async {
+        let volume = make(), question = UUID()
+        #expect(await volume.silence(for: question) == .silent)
+        outputs.change { $0.volumes["speakers"] = 0.3 }
+        await volume.giveBack(after: question)
+        await volume.settled()
+        #expect(outputs.speakers == 0.3)
+        #expect(written.withLock { $0.isEmpty })
+        let next = make()
+        next.recover()
+        await next.settled()
+        #expect(outputs.speakers == 0.3)
+    }
+
+    @Test("a call, or a system that does not say, is left as it is", arguments: [(true as Bool?, SoundSilence.inACall), (nil, .impossible)])
+    func aCallIsLeftAlone(isInACall: Bool?, expected: SoundSilence) async {
+        #expect(await make(isInACall: isInACall).silence(for: UUID()) == expected)
+        #expect(outputs.history.isEmpty && written.withLock { $0.isEmpty })
+    }
+
+    @Test("an output with no volume of its own is left as it is")
+    func noVolumeToLower() async {
+        outputs.change { $0.current = nil }
+        #expect(await make().silence(for: UUID()) == .impossible)
+        #expect(outputs.history.isEmpty)
+    }
+
+    @Test("a question that comes while the person speaks takes the rest away, and gives back what there was before both")
+    func overAListening() async {
+        let volume = make(), question = UUID()
+        volume.listeningBegan()
+        await volume.settled()
+        #expect(near(outputs.speakers, 0.1))
+        #expect(await volume.silence(for: question) == .silent)
+        volume.listeningEnded()
+        await volume.settled()
+        #expect(outputs.speakers == 0, "the question still waits")
+        await volume.giveBack(after: question)
+        await volume.settled()
+        #expect(outputs.speakers == 0.5)
+    }
+
+    /// `overAListening`: the volume was lowered for the person's voice; else for the question before.
+    @Test("with another output from one lowering to the next, both get back what they had, and the question is still the same", arguments: [true, false])
+    func anotherOutput(overAListening: Bool) async {
+        let volume = make(), before = UUID(), question = UUID()
+        if overAListening {
+            volume.listeningBegan()
+            await volume.settled()
+            #expect(near(outputs.speakers, 0.1))
+        } else {
+            #expect(await volume.silence(for: before) == .silent)
+        }
+        outputs.change { ($0.current, $0.volumes["screen"]) = ("screen", 0.8) }
+        #expect(await volume.silence(for: question) == .silent)
+        #expect(outputs.speakers == 0.5, "nothing is asked of it any more")
+        #expect(outputs.volume(of: "screen") == 0)
+        await volume.giveBack(after: before)
+        volume.listeningEnded()
+        await volume.settled()
+        #expect(outputs.volume(of: "screen") == 0, "the question still waits")
+        await volume.giveBack(after: question)
+        await volume.settled()
+        #expect(outputs.speakers == 0.5)
+        #expect(outputs.volume(of: "screen") == 0.8)
+        #expect(written.withLock { $0.isEmpty })
     }
 
     // MARK: What is worn

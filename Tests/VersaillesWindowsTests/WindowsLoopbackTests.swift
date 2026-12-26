@@ -7,15 +7,31 @@ import VersaillesCore
 /// for a PC that has one (`versailles-win hear-output`).
 @Suite("what this computer plays")
 struct WindowsLoopbackTests {
+    private typealias Probe = CoreAudioPlaybackProbe
+
     @Test func headphonesAndMuteAreNotSoundTheMicrophoneHears() {
-        let speakers = SystemOutput(device: 1, input: 2, isHeadphones: false, gain: 0.5)
-        let ears = SystemOutput(device: 1, input: 2, isHeadphones: true, gain: 0.5)
-        let muted = SystemOutput(device: 1, input: 2, isHeadphones: false, gain: 0)
-        #expect(CoreAudioPlaybackProbe.isAudible(true, output: speakers) == true)
-        #expect(CoreAudioPlaybackProbe.isAudible(true, output: ears) == false)
-        #expect(CoreAudioPlaybackProbe.isAudible(true, output: muted) == false)
-        #expect(CoreAudioPlaybackProbe.isAudible(false, output: speakers) == false)
-        #expect(CoreAudioPlaybackProbe.isAudible(nil, output: speakers) == nil)
+        let speakers = Probe.PlayedStream(pid: 1), ears = Probe.PlayedStream(pid: 2, isHeadphones: true), muted = Probe.PlayedStream(pid: 3, isMuted: true)
+        #expect(Probe.isAudible([speakers]) == true)
+        #expect(Probe.isAudible([ears]) == false)
+        #expect(Probe.isAudible([muted]) == false)
+        #expect(Probe.isAudible([Probe.PlayedStream(pid: 1, isQuiet: true)]) == false)
+        #expect(Probe.isAudible([]) == false)
+        #expect(Probe.isAudible(nil) == nil)
+    }
+
+    /// The usual output muted, or worn, says nothing of another loudspeaker.
+    @Test func silenceIsOfEveryOutput() {
+        let screen = Probe.PlayedStream(pid: 4, isUsual: false)
+        for usual in [Probe.PlayedStream(pid: 2, isHeadphones: true), .init(pid: 3, isMuted: true), .init(pid: 5, isQuiet: true)] {
+            #expect(Probe.isAudible([usual, screen]) == true)
+            #expect(Probe.isAudible([screen, usual]) == true)
+            #expect(!Probe.playsElsewhere([usual]))
+            #expect(Probe.playsElsewhere([usual, screen]), "and the loopback does not hear it")
+        }
+        #expect(Probe.isAudible([.init(pid: 4, isHeadphones: true, isUsual: false), .init(pid: 5, isMuted: true)]) == false)
+        #expect(!Probe.playsElsewhere([.init(pid: 4, isHeadphones: true, isUsual: false), .init(pid: 5, isMuted: true, isUsual: false)]))
+        #expect(Probe.playsElsewhere([.init(pid: 4, isQuiet: true, isUsual: false)]), "it may have spoken a moment ago")
+        #expect(Probe.playsElsewhere(nil), "nobody can tell")
     }
 
     @Test func aHoleInTheLoopbackIsFilledWithSilence() throws {

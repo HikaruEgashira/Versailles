@@ -4,7 +4,7 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 @testable import VersaillesMac
-import VersaillesRuntime
+@testable import VersaillesRuntime
 
 /// After a spoken yes that does not count, the question says how to answer it.
 @Suite("The question on the pill says how to answer it")
@@ -54,7 +54,8 @@ struct ConfirmationHintTests {
     }
 
     nonisolated private static let invitations = [["pt-BR"], ["en-US"]].flatMap {
-        [SpokenMessages.answerByVoice(preferredLanguages: $0), SpokenMessages.answerByVoice(after: "Versailles", preferredLanguages: $0),
+        [SpokenMessages.answerByVoice(saying: "pode apagar", preferredLanguages: $0),
+         SpokenMessages.answerByVoice(saying: "pode apagar", after: "Versailles", preferredLanguages: $0),
          SpokenMessages.answerWithTheShortcut("Option+Espaço", saying: "pode apagar", preferredLanguages: $0)]
     }
 
@@ -70,12 +71,26 @@ struct ConfirmationHintTests {
         }
     }
 
-    @Test("a question that needs more than one line stays as it was drawn", arguments: [
+    @Test("a question that needs more than one line says how to answer it too, under what is in sight of it", arguments: [
         "Clicar no botão “Enviar para todos os contatos da lista” em Mail, na janela “Rascunhos”?", "Enviar?\nPara Ana",
     ])
-    func noRoomForTheInvitation(question: String) throws {
+    func theInvitationUnderALongQuestion(question: String) throws {
+        let plain = try render(nil, question: question)
         for invitation in Self.invitations {
-            #expect(try render(nil, invitation: invitation, question: question).tiffRepresentation == render(nil, question: question).tiffRepresentation)
+            let inviting = try render(nil, invitation: invitation, question: question)
+            #expect(ink(inviting).upper > 0 && inviting.tiffRepresentation != plain.tiffRepresentation, "\(invitation)")
+            #expect(try inviting.tiffRepresentation != render(nil, invitation: "x", question: question).tiffRepresentation, "it is the line that is drawn")
+        }
+    }
+
+    /// The longest line there was, which the picture of `theLineGoesUnderTheQuestion` shows whole.
+    @Test("why an answer did not count fits in the line, with the longest words", arguments: ["pt-BR", "en-US"])
+    func theReasonFits(language: String) {
+        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width }
+        let longest = width("Clique no botão ou segure Option+Espaço e diga “pode mandar”")
+        for reason in AnswerSetAside.allCases {
+            let line = reason.line(saying: language == "pt-BR" ? "pode apagar" : "yes, delete", name: "Versailles", preferredLanguages: [language])
+            #expect(width(line) <= longest, "\(line)")
         }
     }
 

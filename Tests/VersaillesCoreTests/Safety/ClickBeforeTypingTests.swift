@@ -63,7 +63,7 @@ struct ClickBeforeTypingTests {
                 guard clicked.verdict == .confirm, typed.verdict == .confirm, clicked.risk >= letters.risk else { continue }
                 #expect(typed.summary == clicked.summary && typed.reasons == clicked.reasons && typed.risk == clicked.risk, "\(case_)")
                 #expect(!typed.voiceConfirmationAllowed || clicked.voiceConfirmationAllowed, "\(case_)")
-                #expect(typed.voiceApproval <= clicked.voiceApproval, "\(case_)")
+                #expect(!typed.voiceConfirmationAllowed || clicked.voiceConfirmationAllowed, "\(case_)")
             }
         }
     }

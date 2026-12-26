@@ -41,6 +41,8 @@ final class WindowsLiveSpeech {
     private var endings: Int?
     private(set) var resuming: Task<Void, Never>?
     private(set) var finalCharacters = 0
+    /// The last final that ran here. The session may still get the words that came before it, and is told again that the sentence is over.
+    private(set) var lastThatRan: UUID?
 
     /// The pill goes on listening while a part of the sentence runs.
     private var pillStays = false
@@ -200,6 +202,7 @@ final class WindowsLiveSpeech {
         }
         live.logFinal(requests, finalCharacters: final.text.count)
         endSentence()
+        lastThatRan = final.id
         await session.endUtterance()
         live.enqueue(requests)
         return true

@@ -12,12 +12,14 @@ struct SpeechStart {
     static let forgotten: Duration = .seconds(5)
 
     private(set) var began: Instant?
+    /// Without it, `began` is when the first words were written, which is after they were said.
+    private(set) var heardTheVoice = false
     private var hasWords = false
     private var last: Instant?
 
     mutating func heardVoice(at now: Instant) {
         forgetOld(at: now)
-        if !hasWords { began = now - Self.recognitionOfAVoice }
+        if !hasWords { began = now - Self.recognitionOfAVoice; heardTheVoice = true }
         last = now
     }
 

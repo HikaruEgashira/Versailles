@@ -88,6 +88,26 @@ struct MeasuredSilenceTests {
         lane.close()
     }
 
+    /// The capture of Windows is of the usual output alone: nothing in it says nothing of another loudspeaker.
+    @Test("a capture that is silent proves silence only for the outputs it hears", arguments: [
+        (true, true, VoiceOrigin.silence), (true, false, .unknown), (false, false, .silence),
+    ])
+    func anotherOutputPlays(playsElsewhere: Bool, hearsEveryOutput: Bool, origin: VoiceOrigin) async {
+        let filter = MusicFilter(environment: mac.environment(cleansAtRest: true, hearsEveryOutput: hearsEveryOutput))
+        let lane = filter.lane(for: .request, emit: { _, _ in })
+        go(5, filter, lane, captures: false)
+        let open = await pageOpens(filter, lane)
+        go(4.6, filter, lane)
+        pageCloses(filter)
+        go(1, filter, lane)
+        mac.playsElsewhere.value = playsElsewhere
+        let words = times(from: open + 0.5, to: open + 2)
+        #expect(filter.voiceOrigin(ofWordsAt: words, from: .request) == origin)
+        #expect(await filter.whoSaid("abre as Notas", at: words, from: .request, comparingWith: PlayedSpeech { _ in .init(text: "", times: []) })
+            == origin.measured)
+        lane.close()
+    }
+
     /// The same page, but it plays somebody talking, too low to follow, in one channel.
     @Test func aPageThatTalksLowIsAVideo() async throws {
         let (filter, lane) = listening()

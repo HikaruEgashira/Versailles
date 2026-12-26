@@ -207,7 +207,7 @@ struct KeyOnAButtonTests {
     func theStricter() {
         func answer(_ verdict: SafetyVerdictKind, _ risk: RiskLevel, _ name: String, _ reasons: [SafetyReason] = [.send], byVoice: Bool = true, remembers: Bool = true) -> SafetyEvaluation {
             SafetyEvaluation(verdict: verdict, risk: risk, reasons: reasons, summary: name, requiresPhysicalConfirmation: !byVoice, voiceConfirmationAllowed: byVoice,
-                             sessionRememberAllowed: remembers, voiceApproval: .needed(for: [.send]))
+                             sessionRememberAllowed: remembers)
         }
         #expect(KeyOnAButton.stricter(answer(.allow, .high, "key"), answer(.confirm, .low, "click")).summary == "click")
         #expect(KeyOnAButton.stricter(answer(.block, .low, "key"), answer(.confirm, .high, "click")).summary == "key")
@@ -217,19 +217,18 @@ struct KeyOnAButtonTests {
         // A yes has to be enough for both.
         let both = KeyOnAButton.stricter(answer(.confirm, .high, "key", byVoice: false, remembers: false), answer(.confirm, .high, "click"))
         #expect(both.summary == "click" && both.requiresPhysicalConfirmation && !both.voiceConfirmationAllowed && !both.sessionRememberAllowed)
-        #expect(both.voiceApproval == .byHand)
         // A key in a field: the question names the button, and nothing of what the key has at stake is lost.
         let named = KeyOnAButton.stricter(answer(.confirm, .high, "key", byVoice: false), answer(.confirm, .low, "click", []), namesTheButton: true)
-        #expect(named.summary == "click" && named.risk == .high && named.reasons == [.send] && named.requiresPhysicalConfirmation && named.voiceApproval == .byHand)
+        #expect(named.summary == "click" && named.risk == .high && named.reasons == [.send] && named.requiresPhysicalConfirmation && !named.voiceConfirmationAllowed)
         #expect(KeyOnAButton.stricter(answer(.confirm, .low, "key"), answer(.confirm, .high, "click", [.purchase]), namesTheButton: true).reasons == [.purchase])
         #expect(KeyOnAButton.stricter(answer(.block, .low, "key"), answer(.confirm, .high, "click"), namesTheButton: true).summary == "key")
     }
 
     @Test("the question names the button of the field, and takes the yes that both need", arguments: [
-        ("Aceitar contrato", RequestSpeaker.caller, VoiceApproval.byName), ("Aceitar contrato", .anyone, .byName), ("Excluir", .caller, .withTheShortcut), ("Excluir", .anyone, .withTheShortcut),
-        ("Enviar convite", .caller, .alone), ("Accept offer", .caller, .byName), ("Delete", .caller, .withTheShortcut),
+        ("Aceitar contrato", RequestSpeaker.caller), ("Aceitar contrato", .anyone), ("Excluir", .caller), ("Excluir", .anyone),
+        ("Enviar convite", .caller), ("Accept offer", .caller), ("Delete", .caller),
     ])
-    func itsQuestion(_ name: String, _ speaker: RequestSpeaker, _ needed: VoiceApproval) throws {
+    func itsQuestion(_ name: String, _ speaker: RequestSpeaker) throws {
         var field = Self.target(.button, "")
         field.element = ScreenElement(id: ElementID(rawValue: "f"), role: .textField, rawRole: "AXTextField", label: "Nome completo", app: Self.app)
         field.sensitiveFlows = [.messaging]
@@ -240,13 +239,13 @@ struct KeyOnAButtonTests {
         for line in ["press return", #"type "Ana Lima\n""#] {
             let key = try #require(Action(line: line), "\(line)")
             let alone = Self.judge(key, "aperta o enter", on: field, by: speaker)
-            #expect(alone.verdict == .confirm && !alone.summary.contains(name) && alone.voiceApproval == .alone, "\(line)")
+            #expect(alone.verdict == .confirm && !alone.summary.contains(name) && alone.voiceConfirmationAllowed, "\(line)")
             var beside = field
             beside.returnButton = button.element
             let asked = Self.judge(key, "aperta o enter", on: beside, by: speaker)
             #expect(asked.verdict == .confirm && asked.risk >= alone.risk, "\(line)")
             #expect(asked.summary == click && click.contains("“\(name)”") && asked.shown == nil, "\(line): \(asked.summary)")
-            #expect(asked.voiceApproval == needed && asked.voiceConfirmationAllowed && !asked.requiresPhysicalConfirmation, "\(line): \(asked.voiceApproval)")
+            #expect(asked.voiceConfirmationAllowed && !asked.requiresPhysicalConfirmation, "\(line)")
         }
     }
 

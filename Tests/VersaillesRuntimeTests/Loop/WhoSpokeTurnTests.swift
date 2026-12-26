@@ -12,6 +12,7 @@ private final class CountingPlayback: MediaPlaybackProbing, @unchecked Sendable 
     var reads: Int { lock.withLock { count } }
     func isAudioPlaying() async -> Bool? { false }
     func isAnySoundPlaying() async -> Bool? { lock.withLock { count += 1; return playing } }
+    func isInACall() async -> Bool? { false }
 }
 
 /// Where a request came from, from its arrival to the gate, the answer and the stop.
@@ -141,8 +142,9 @@ struct WhoSpokeTurnTests {
         await bench.coordinator.stop()
     }
 
-    @Test("in a conversation, 'sim' answers only with the name and in silence", arguments: [
-        (true, ConversationSound.silence, true), (true, .playing, false), (false, .silence, false), (false, .playing, false),
+    /// The request was made in silence, so over sound the name is enough.
+    @Test("in a conversation, 'sim' answers only with the name", arguments: [
+        (true, ConversationSound.silence, true), (true, .playing, true), (false, .silence, false), (false, .playing, false),
     ])
     func whoAnswersInAConversation(named: Bool, sound: ConversationSound, confirms: Bool) async {
         let bench = Bench(playing: sound == .playing, voiceMayAnswer: true)
@@ -186,8 +188,8 @@ struct WhoSpokeTurnTests {
                                     voiceConfirmationAllowed: true, sessionRememberAllowed: false)
         let answer = ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: true, expectedTerms: ["enviar"])
         #expect((answer == .approve) == approves)
-        // What was made of text on the screen still needs the button.
-        #expect(ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: false, expectedTerms: ["enviar"]) != .approve)
+        // What was made of text on the screen is approved by the same words: from whom is `SpokenApproval`'s to say.
+        #expect(ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: false, expectedTerms: ["enviar"]) == answer)
     }
 
     @Test("a conversation hears its own 'pare': its microphone is never closed for another")
@@ -217,9 +219,10 @@ struct WhoSpokeTurnTests {
     /// An accepted answer runs its step a moment after the words were handed over: long enough to see it run.
     fileprivate static let answerTime: Duration = .milliseconds(150)
 
+    /// What was asked may have been the Mac's own sound: over sound, not even the shortcut held answers it.
     @Test("a 'sim' without the name, or with it while the Mac plays, answers nothing; the button does", arguments: [
         (RequestOrigin.openMicrophone, true as Bool?, false), (.openMicrophone, nil, false), (.openMicrophone, false, false),
-        (.shortcut, true, true), (.wakePhrase, true, false), (.wakePhrase, nil, false), (.wakePhrase, false, true),
+        (.shortcut, true, false), (.shortcut, false, true), (.wakePhrase, true, false), (.wakePhrase, nil, false), (.wakePhrase, false, true),
     ])
     func whoMayAnswerTheQuestion(origin: RequestOrigin, playing: Bool?, confirms: Bool) async throws {
         let bench = Bench(playing: playing, voiceMayAnswer: true)

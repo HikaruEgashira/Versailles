@@ -14,38 +14,57 @@ public enum HeldAnswerEnding: Hashable, Sendable {
     case closed
 }
 
-/// Whose spoken yes answers a question on the screen: only one known to be the person's. A refusal needs none of this.
+/// Whose spoken yes answers a question on the screen. A refusal needs none of this.
 ///
-/// The shortcut (or the keyboard) is the person. Anything else may be a video, a call or a voice message, so it counts
-/// only when it cannot have been this Mac: with the Mac silent for the whole answer, for a request that was not itself
-/// made over sound, or over sound when the microphone shows that somebody in the room said the words. The gate says what each
-/// question takes (`VoiceApproval`): to pay, the name; to delete, the shortcut. Without the name, the words also have to be the
-/// button's or say what they approve (`ConfirmationMatcher.isAnswerAlone`). What does not count leaves the question open.
+/// What has to be proved is that somebody in the room said it, and not this computer: a video, a call or a voice message may
+/// say the same words. It is proved by a computer that played nothing during the answer, or by a microphone that shows that the
+/// words came from the room. Then the words answer any question, with no name and no hand. Whoever is near can say them too.
+///
+/// With sound and no proof, the name before the words is enough, unless the request may have come out of the computer as well,
+/// or the screen gave orders, or nobody knows what the step acts on: those wait for the proof (`QuietWatch` silences the
+/// computer to have it). On a call every question waits for it: whoever is at the other end hears what is asked, and may say
+/// the name on purpose. What does not count leaves the question open.
+///
+/// The shortcut held while they are said is as good as a click, on a call too, and only for the requests that the name is enough
+/// for.
 enum SpokenApproval {
-    /// `inSilence`: this Mac played nothing during the answer. `inTheRoom`: it did, and the words were still said by
-    /// somebody near it. False when nobody can tell.
+    /// `measured`: what is known of who said the words; nil when nobody can tell. `mayBeFromACall`: they may be of somebody at the
+    /// other end of one.
     static func counts(
-        _ origin: RequestOrigin, inSilence: Bool, inTheRoom: Bool = false, requestedBy speaker: RequestSpeaker,
-        evaluation: SafetyEvaluation?, words: String = "", act: ItemAct? = nil
+        _ origin: RequestOrigin, measured: MeasuredVoice?, requestedBy speaker: RequestSpeaker,
+        evaluation: SafetyEvaluation?, mayBeFromACall: Bool, words: String = "", act: ItemAct? = nil
     ) -> Bool {
-        let isNotThisMac = inTheRoom || inSilence && speaker != .loudspeaker
+        let isInTheRoom = measured?.isSomebodyNear == true
         return switch origin {
-        case .typed, .shortcut: true
-        case .wakePhrase: isNotThisMac && evaluation.map { $0.voiceApproval >= .byName } != false
-        case .openMicrophone: isNotThisMac && evaluation?.voiceApproval == .alone && ConfirmationMatcher.isAnswerAlone(words, to: act)
+        case .typed: !isOnlyForTheRoom(evaluation)
+        // The hand on the keys is as good as a click for what nobody doubts who asked for.
+        case .shortcut: isInTheRoom || takesTheName(evaluation, requestedBy: speaker)
+        // Some of the words were heard coming out of the computer: the name may be one of them.
+        case .wakePhrase:
+            isInTheRoom || measured != .loudspeaker && measured != .mixed && !mayBeFromACall && takesTheName(evaluation, requestedBy: speaker)
+        case .openMicrophone: isInTheRoom && evaluation != nil && ConfirmationMatcher.isAnswerAlone(words, to: act)
         }
     }
 
-    /// Whether the word on the button approves this without saying what it approves. A deletion for good is named even
-    /// with the shortcut held.
-    static func takesTheButtonsWord(_ evaluation: SafetyEvaluation) -> Bool {
-        evaluation.voiceConfirmationAllowed && !evaluation.requiresPhysicalConfirmation && !erasesForGood(evaluation)
+    /// Whether the name stands for the proof that nobody has, off a call, and the hand on the keys anywhere: nobody doubts who asked, nor
+    /// what for.
+    static func takesTheName(_ evaluation: SafetyEvaluation?, requestedBy speaker: RequestSpeaker) -> Bool {
+        speaker != .loudspeaker && speaker != .overheard && !isOnlyForTheRoom(evaluation)
     }
 
-    /// What a yes to the question needs.
-    static func needed(_ evaluation: SafetyEvaluation?, voiceAllowed: Bool) -> VoiceApproval {
-        guard let evaluation, voiceAllowed, evaluation.voiceConfirmationAllowed, !evaluation.requiresPhysicalConfirmation else { return .byHand }
-        return evaluation.voiceApproval
+    /// The screen tried to give orders, or nobody knows what the step acts on.
+    private static func isOnlyForTheRoom(_ evaluation: SafetyEvaluation?) -> Bool {
+        evaluation.map { $0.requiresPhysicalConfirmation || !$0.voiceConfirmationAllowed } ?? false
+    }
+
+    /// Whether the word on the button approves this without saying what it approves. A deletion for good is always named.
+    static func takesTheButtonsWord(_ evaluation: SafetyEvaluation?) -> Bool { !erasesForGood(evaluation) }
+
+    /// What the pill asks for: the word on the button, or the act when that is not enough.
+    static func words(evaluation: SafetyEvaluation?, terms: [String], portuguese: Bool) -> String {
+        let button = portuguese ? "confirmar" : "confirm"
+        if takesTheButtonsWord(evaluation) { return button }
+        return example(evaluation: evaluation, voiceAllowed: true, terms: terms, portuguese: portuguese) ?? button
     }
 
     /// The acts the question is about, in the words an answer may name them with. The gate's own come first; a loss that
@@ -77,44 +96,5 @@ enum SpokenApproval {
 
     private static func erasesForGood(_ evaluation: SafetyEvaluation?) -> Bool {
         evaluation.map { !Set($0.reasons).isDisjoint(with: [.permanentDelete, .catastrophicDestruction]) } ?? false
-    }
-}
-
-/// Listens for sound of this Mac while a question waits, so an answer is known to have been said in silence from its first
-/// word. Whatever cannot be read counts as sound.
-actor QuietWatch {
-    static let interval: Duration = .milliseconds(150)
-    /// Longer than "Versailles, pode mandar" takes to say and to be recognized.
-    static let answerLength: Duration = .seconds(5)
-
-    private let playback: any MediaPlaybackProbing
-    private let now: @Sendable () -> ContinuousClock.Instant
-    private var lastSound: ContinuousClock.Instant?
-    private var watching: Task<Void, Never>?
-
-    init(_ playback: any MediaPlaybackProbing, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
-        self.playback = playback
-        self.now = now
-    }
-
-    deinit { watching?.cancel() }
-
-    func start() {
-        guard watching == nil else { return }
-        watching = Task { [weak self] in
-            while !Task.isCancelled, await self?.read() != nil { try? await Task.sleep(for: Self.interval) }
-        }
-    }
-
-    /// Whether nothing played during an answer that ends now. `began`: when its first word was said, which may be longer ago
-    /// than an answer takes, when the words waited for whoever hears them.
-    func wasQuiet(since began: ContinuousClock.Instant? = nil) async -> Bool {
-        await read()
-        guard let lastSound else { return true }
-        return now() - lastSound > Self.answerLength && began.map { $0 > lastSound } != false
-    }
-
-    private func read() async {
-        if await playback.isAnySoundPlaying() != false { lastSound = now() }
     }
 }

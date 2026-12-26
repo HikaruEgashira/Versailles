@@ -120,6 +120,8 @@ extension WindowsSessionAssembly {
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         let test = stateLock.withLock { self.test }
         dependencies.mediaPlayback = test.playback ?? CoreAudioPlaybackProbe()
+        // A run of a test touches no volume.
+        dependencies.soundSilencer = test.playback == nil ? voice.volume : nil
         dependencies.voiceFailureMessage = { [weak self] error in
             guard let self else { return nil }
             guard let trouble = self.voiceTrouble(for: error) else {
@@ -130,6 +132,7 @@ extension WindowsSessionAssembly {
             self.lastVoiceTrouble.keep(trouble)
             return trouble.why
         }
+        dependencies.hostTime = { WindowsAudioInput.hostTimeNanos() }
         dependencies.measureVoice = { words, times in
             if let measured = test.measured { return measured }
             return await VoiceInTheRoom.measure(words, at: times)
@@ -397,7 +400,9 @@ extension WindowsSessionAssembly {
                 if case let .transcript(words) = event, words.isFinal, called.isConversing, StopPhrases.endsTheConversation(words.text) {
                     await self?.endConversation(by: .voice)
                 } else if case let .transcript(words) = event, words.isFinal, called.wasTaken(words) {
-                    // It ran while it was said (`WindowsLiveSpeech`).
+                    // It ran while it was said (`WindowsLiveSpeech`). What was written of it before is here only now, and a yes
+                    // said next would seem to have begun with it, before the question.
+                    if await called.live?.lastThatRan == words.id { await coordinator.endUtterance() }
                 } else if case let .transcript(words) = event, words.isFinal, let question = called.question(of: words) {
                     // The question may be gone when they get here: an answer is then nobody's, and no request.
                     await coordinator.handleAnswer(words, to: question)

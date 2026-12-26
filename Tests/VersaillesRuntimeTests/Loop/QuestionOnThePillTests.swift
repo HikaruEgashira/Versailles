@@ -210,7 +210,7 @@ struct SameAnswersTests {
                 let after = judge()
                 #expect(before.terms == after.terms, "\(before.evaluation.summary) \(after.evaluation.summary)")
                 #expect(before.evaluation.verdict == after.evaluation.verdict && before.evaluation.risk == after.evaluation.risk)
-                #expect(before.evaluation.reasons == after.evaluation.reasons && before.evaluation.voiceApproval == after.evaluation.voiceApproval)
+                #expect(before.evaluation.reasons == after.evaluation.reasons && before.evaluation.voiceConfirmationAllowed == after.evaluation.voiceConfirmationAllowed)
                 #expect(before.evaluation.voiceConfirmationAllowed == after.evaluation.voiceConfirmationAllowed)
                 #expect(before.evaluation.requiresPhysicalConfirmation == after.evaluation.requiresPhysicalConfirmation)
             }

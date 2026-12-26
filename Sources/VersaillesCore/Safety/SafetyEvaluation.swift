@@ -69,10 +69,10 @@ public struct SafetyEvaluation: Sendable, Hashable, Codable {
     public var summary: String
     /// The question with text of the screen in it, for the pill alone (`ConfirmationQuestion.shown`). Never encoded.
     public var shown: String?
+    /// Only the button, or a voice proven to be in the room (`SpokenApproval`).
     public var requiresPhysicalConfirmation: Bool
+    /// The name before the words may stand for that proof.
     public var voiceConfirmationAllowed: Bool
-    /// What a spoken yes needs here, when one is allowed.
-    public var voiceApproval: VoiceApproval
     public var sessionRememberAllowed: Bool
 
     public init(
@@ -82,8 +82,7 @@ public struct SafetyEvaluation: Sendable, Hashable, Codable {
         summary: String,
         requiresPhysicalConfirmation: Bool,
         voiceConfirmationAllowed: Bool,
-        sessionRememberAllowed: Bool,
-        voiceApproval: VoiceApproval? = nil
+        sessionRememberAllowed: Bool
     ) {
         self.verdict = verdict
         self.risk = risk
@@ -91,12 +90,11 @@ public struct SafetyEvaluation: Sendable, Hashable, Codable {
         self.summary = summary
         self.requiresPhysicalConfirmation = requiresPhysicalConfirmation
         self.voiceConfirmationAllowed = voiceConfirmationAllowed
-        self.voiceApproval = voiceConfirmationAllowed && !requiresPhysicalConfirmation ? voiceApproval ?? .needed(for: reasons) : .byHand
         self.sessionRememberAllowed = sessionRememberAllowed
     }
 
     private enum CodingKeys: String, CodingKey {
-        case verdict, risk, reasons, summary, requiresPhysicalConfirmation, voiceConfirmationAllowed, voiceApproval, sessionRememberAllowed
+        case verdict, risk, reasons, summary, requiresPhysicalConfirmation, voiceConfirmationAllowed, sessionRememberAllowed
     }
 
     static func uniqued(_ reasons: [SafetyReason]) -> [SafetyReason] {

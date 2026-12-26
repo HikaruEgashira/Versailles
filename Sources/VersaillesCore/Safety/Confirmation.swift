@@ -40,7 +40,8 @@ public enum ConfirmationResponseEvaluator {
         "para", "pare", "parar", "interrompe", "interrompa", "no", "do not", "don't", "cancel", "stop", "reject", "rejected",
     ]
 
-    /// Returns whether normalized text is an eligible approval for this evaluation.
+    /// Returns whether normalized text is an eligible approval for this evaluation, by its words alone: whether whoever said
+    /// them may approve it is asked apart.
     ///
     /// High-risk voice approval is parameterized: the text must repeat every critical term supplied
     /// by trusted caller code. Without those terms the evaluator fails closed for high risk.
@@ -50,7 +51,7 @@ public enum ConfirmationResponseEvaluator {
         expectedTerms: [String]
     ) -> Bool {
         let text = sayingTheTerms(normalized, expectedTerms)
-        guard !text.isEmpty, evaluation.voiceConfirmationAllowed, !evaluation.requiresPhysicalConfirmation else { return false }
+        guard !text.isEmpty else { return false }
         guard !isRejectionText(text) else { return false }
 
         if evaluation.risk == .high {
