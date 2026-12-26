@@ -64,6 +64,30 @@ struct WindowsVoiceModel: Equatable, Sendable {
     static let all = [parakeet, fluidPro]
 }
 
+/// The model files that passed the check since the app opened, by folder. A change is seen by the file's stamp: one that
+/// leaves the stamp as it was, as a failing disk may, is only seen when the app opens again.
+private final class PassedFiles: @unchecked Sendable {
+    struct File: Equatable {
+        let stamp: [UInt64]
+        let sha256: String
+    }
+
+    private let lock = NSLock()
+    private var folders: [String: [String: File]] = [:]
+
+    func holds(_ file: File, as name: String, in folder: URL) -> Bool {
+        lock.withLock { folders[WindowsParakeet.folderKey(folder)]?[name] == file }
+    }
+
+    func keep(_ file: File, as name: String, in folder: URL) {
+        lock.withLock { folders[WindowsParakeet.folderKey(folder), default: [:]][name] = file }
+    }
+
+    func forget(_ folder: URL) {
+        lock.withLock { folders[WindowsParakeet.folderKey(folder)] = nil }
+    }
+}
+
 /// The models on this computer, the one in use, and the download or removal under way.
 actor WindowsVoiceModels {
     /// One thing at a time. Each names its model.
@@ -234,19 +258,45 @@ actor WindowsVoiceModels {
 
     /// True when every engine DLL and model file in `folder` exists with the pinned size and SHA-256.
     /// Checked before calling sherpa-onnx because it calls `exit(-1)` on malformed tokens or swapped models.
-    static func hasValidFiles(of model: WindowsVoiceModel, in folder: URL) -> Bool {
+    /// `trusting`: a model file that already passed is not hashed again while its stamp is the same, as hundreds of MB
+    /// would be before every load. The DLLs are code: they are hashed every time.
+    static func hasValidFiles(of model: WindowsVoiceModel, in folder: URL, trusting: Bool = false,
+                              hash: (URL) -> String? = { WindowsVoiceModels.sha256($0) }) -> Bool {
         let files = FileManager.default
         for (name, sha) in WindowsVoiceModel.engineParts {
             let url = folder.appendingPathComponent(name)
-            guard files.fileExists(atPath: url.path), Self.sha256(url) == sha else { return false }
+            guard files.fileExists(atPath: url.path), hash(url) == sha else {
+                forgetPassedFiles(in: folder)
+                return false
+            }
         }
         for file in model.files {
             let url = folder.appendingPathComponent(file.name)
+            let before = stamp(url).map { PassedFiles.File(stamp: $0, sha256: file.sha256) }
+            if trusting, let before, passed.holds(before, as: file.name, in: folder) { continue }
             guard files.fileExists(atPath: url.path),
                   Self.bytes(at: url) == file.bytes,
-                  Self.sha256(url) == file.sha256 else { return false }
+                  hash(url) == file.sha256 else {
+                forgetPassedFiles(in: folder)
+                return false
+            }
+            // One that changed while it was read is read again next time.
+            if let before, stamp(url) == before.stamp { passed.keep(before, as: file.name, in: folder) }
         }
         return true
+    }
+
+    private static let passed = PassedFiles()
+
+    /// The next check of `folder` hashes every file again.
+    static func forgetPassedFiles(in folder: URL) {
+        passed.forget(folder)
+    }
+
+    /// Volume, file id, size, time of last write and of last change. Nil when the file cannot be read.
+    private static func stamp(_ file: URL) -> [UInt64]? {
+        var stamp = [UInt64](repeating: 0, count: 5)
+        return versailles_win_file_stamp(file.path, &stamp) == 1 ? stamp : nil
     }
 
     /// Deletes any engine or model file in `folder` whose size or SHA-256 does not match the manifest, so a damaged

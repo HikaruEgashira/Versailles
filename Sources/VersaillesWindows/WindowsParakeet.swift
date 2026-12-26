@@ -147,6 +147,8 @@ final class WindowsParakeet: @unchecked Sendable {
     /// Blocks new loads of `folder` and waits for any load already running to finish, so removal never races it.
     static func beginRemoval(of folder: URL) async {
         await loadGate.beginRemoval(key: folderKey(folder))
+        // After the loads under way ended, so that none of them remembers a file again.
+        WindowsVoiceModels.forgetPassedFiles(in: folder)
     }
 
     /// Allows future loads of `folder` again after removal or replacement finishes.
@@ -263,6 +265,8 @@ final class WindowsParakeet: @unchecked Sendable {
             let fault = hooks.lastFault()
             lock.withLock { failedToLoad = true }
             WindowsTrace.log(String(format: "parakeet: could not load the model fault=0x%08x", fault))
+            // A file may be damaged in a way its stamp does not show: the next try reads them all.
+            WindowsVoiceModels.forgetPassedFiles(in: folder)
             if !Self.isRemovalBlocked(key: key) { onLoadFailed?() }
             return nil
         }
