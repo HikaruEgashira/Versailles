@@ -60,6 +60,54 @@ struct ItemOpeningTests {
         return screen
     }
 
+    /// The turn over a first reading cut by its time, with the whole screen read next: the clicks, the calls to a model and the readings.
+    private func turn(_ said: String, cut: AccessibilitySnapshot, whole: AccessibilitySnapshot) async -> (clicked: [Action], calls: Int, readings: Int) {
+        let observer = FakeObserver(snapshot: cut, reobserveHandler: { _, index in ObservationUpdate(snapshot: whole, generation: UInt64(index + 2)) })
+        let executor = FakeStepExecutor(), writer = ScriptedAnswers(["done"])
+        let coordinator = SessionCoordinator(
+            dependencies: SessionCoordinator.Dependencies(
+                router: TurnRouterEngine(fastPath: FastPathEngine(appResolver: Installed(), system: .mac), generator: writer, plannerSpeculationEnabled: false),
+                gate: FakeStepGate(), executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: FakeOverlay(),
+                journal: ActionJournal(), eventBus: EventBus()),
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20)),
+            system: .mac, timeSource: ManualTimeSource().source)
+        var transcript = RoutingFixtures.transcript(said)
+        transcript.origin = .typed
+        await coordinator.runTurn(transcript: transcript)
+        await coordinator.stop()
+        // The reading that follows a step is not one before deciding.
+        let readings = await observer.reobserveActions.filter { $0 == .wait(milliseconds: 0) }.count
+        return (await executor.executedSteps.map(\.action), writer.calls, readings)
+    }
+
+    @Test("Half a screen is read whole before a model is asked", .timeLimit(.minutes(5)), arguments: [
+        ("abre o arquivo lista de compras", AppRef(bundleID: "com.apple.finder", name: "Finder", pid: 504), "lista de compras"),
+        ("abre a nota Mercado", AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 501), "Mercado"),
+    ])
+    func readWholeBeforeAsking(_ said: String, _ app: AppRef, _ name: String) async {
+        let kind: Kind = app == Self.finder ? .icons : .lines
+        let cut = Self.screen(app, ["Viagem"], as: kind, isCut: true), whole = Self.screen(app, ["Viagem", name], as: kind)
+        let run = await turn(said, cut: cut, whole: whole)
+        #expect(run.clicked == [.click(target: .element(ElementID(rawValue: "i1")), button: .left, count: kind == .icons ? 2 : 1)])
+        #expect(run.calls == 0)
+        #expect(run.readings == 1)
+    }
+
+    @Test(.timeLimit(.minutes(5))) func anItemThatIsNotThereGoesToTheModelAfterOneReading() async {
+        let cut = Self.screen(Self.finder, ["Viagem"], as: .icons, isCut: true), whole = Self.screen(Self.finder, ["Viagem", "Fotos"], as: .icons)
+        let run = await turn("abre o arquivo lista de compras", cut: cut, whole: whole)
+        #expect(run.clicked.isEmpty)
+        #expect(run.calls == 1)
+        #expect(run.readings == 1)
+    }
+
+    @Test(.timeLimit(.minutes(5))) func aWholeScreenIsNotReadAgain() async {
+        let screen = Self.screen(Self.finder, ["Viagem"], as: .icons)
+        let run = await turn("abre o arquivo lista de compras", cut: screen, whole: screen)
+        #expect(run.calls == 1)
+        #expect(run.readings == 0)
+    }
+
     /// The item that is pressed and how many times.
     private func pressed(_ said: String, _ origin: RequestOrigin = .shortcut, on screen: AccessibilitySnapshot) -> String? {
         var transcript = RoutingFixtures.transcript(said)

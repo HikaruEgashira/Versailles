@@ -1130,7 +1130,7 @@ extension WindowsSettings {
         for (sectionIndex, section) in sections.enumerated() {
             lines.append(.group(section.title))
             if sectionIndex == 0 {
-                lines.append(.button("provider.add", text("Adicionar provedor", "Add provider"), .link))
+                lines.append(.icon("provider.add", text("Adicionar provedor", "Add provider"), .add))
             }
             lines.append(.note(section.explanation))
 
@@ -1627,7 +1627,7 @@ extension WindowsSettings {
             if entry.type == .chatGPTSubscription, case let .connected(email) = chatGPT.phase {
                 return .status(.ok, status.labelPtBR(for: entry, account: .connected(email: email), preferredLanguages: languages))
             }
-            return .status(.plain, status.label(preferredLanguages: languages))
+            return .status(.key, status.label(preferredLanguages: languages))
         }
     }
 

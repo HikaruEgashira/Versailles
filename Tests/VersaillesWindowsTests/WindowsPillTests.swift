@@ -81,11 +81,21 @@ private struct ShownPill {
 /// The colours at these points of the pill, once it came in: it falls from the top and opens before it is there to be read.
 private func stillColours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x: Int, y: Int)]) async -> [UInt32] {
     var last: [UInt32] = []
+    var black = 0, unread = 0
     for _ in 0..<100 {
         try? await Task.sleep(for: .milliseconds(100))
-        let now = colours(window, points)
-        if now == last, now.contains(where: { $0 != 0 }) { break }
+        // A screen capture can exclude the pill and restore its old affinity entirely inside
+        // PrintWindow. Take our turn with it, including the change of affinity and its restoration.
+        let now = OwnWindows.leftOut([]) { _ in colours(window, points) }
+        if now.isEmpty { unread += 1 }
+        else if now.allSatisfy({ $0 == 0 }) { black += 1 }
+        else if now == last { return now }
         last = now
+    }
+    if last.allSatisfy({ $0 == 0 }) {
+        let screen = ScreenOutOfReach.now()
+        print("Pill samples: \(black) black, \(unread) unread, visible=\(IsWindowVisible(window)), "
+            + "monitors=\(GetSystemMetrics(SM_CMONITORS)), screen=\(String(describing: screen))")
     }
     return last
 }
@@ -98,17 +108,17 @@ private func colours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x
     let old = SelectObject(dc, bitmap)
     defer { SelectObject(dc, old) }
 
-    // Another screen capture can exclude the pill again while we read it. Let stillColours
-    // retry that frame without stopping the window thread or leaving the pill exposed.
-    var previousAffinity = DWORD(WDA_EXCLUDEFROMCAPTURE)
-    let hadAffinity = GetWindowDisplayAffinity(window, &previousAffinity)
-    guard SetWindowDisplayAffinity(window, DWORD(WDA_NONE)) else { return [] }
-    defer { _ = SetWindowDisplayAffinity(window, hadAffinity ? previousAffinity : DWORD(WDA_EXCLUDEFROMCAPTURE)) }
+    var previousAffinity: DWORD = 0
+    guard GetWindowDisplayAffinity(window, &previousAffinity),
+          SetWindowDisplayAffinity(window, DWORD(WDA_NONE)) else { return [] }
+    defer { _ = SetWindowDisplayAffinity(window, previousAffinity) }
     _ = DwmFlush()
     guard PrintWindow(window, dc, UINT(PW_RENDERFULLCONTENT)) else { return [] }
     var affinity = DWORD.max
     guard GetWindowDisplayAffinity(window, &affinity), affinity == DWORD(WDA_NONE) else { return [] }
-    return points(Int(r.right - r.left), Int(GetDpiForWindow(window))).map { UInt32(GetPixel(dc, Int32($0.x), Int32($0.y))) }
+    let pixels = points(Int(r.right - r.left), Int(GetDpiForWindow(window))).map { UInt32(GetPixel(dc, Int32($0.x), Int32($0.y))) }
+    // CLR_INVALID looks white if only its colour channels are read.
+    return pixels.contains(UInt32.max) ? [] : pixels
 }
 
 private func readClipboardText() -> String? {
@@ -483,7 +493,8 @@ extension WindowsPillTests {
             (width / 2 - 40 * dpi / 96...width / 2 + 40 * dpi / 96).map { ($0, 18 * dpi / 96 + 1) }
         }
         let lums = border.map { Int((($0 & 0xFF) + (($0 >> 8) & 0xFF) + (($0 >> 16) & 0xFF)) / 3) }
-        #expect(lums.contains { $0 > 0 }, "black, or not read: \(lums.count) points")
+        try #require(!border.isEmpty, "could not read the visible pill with PrintWindow and GetPixel")
+        try #require(lums.contains { $0 > 0 }, "PrintWindow returned \(lums.count) black points on the visible pill")
         let maxJump = zip(lums, lums.dropFirst()).map { abs($0 - $1) }.max() ?? 0
         #expect(maxJump < 25, "light border should blend smoothly, max step was \(maxJump)")
     }

@@ -1776,7 +1776,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     }
 
     /// Whether what is in front now, and was when the frame arrived (`frameFront`, nil when it was just taken), is
-    /// still the application of the tree, with no secure field newly in focus.
+    /// still the application of the tree, with no secure field in focus.
     ///
     /// Versailles in front changes nothing: its windows are left out of the capture. Not knowing what is in front
     /// counts as a change; a focus that cannot be read does not, the application was recognised.
@@ -1800,8 +1800,9 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
             accessibilityReader: accessibilityReader, timeout: configuration.frontmostLookupTimeout, clock: clock
         ).value()
         guard agrees(front) else { return false }
-        guard !treeIsOwn, !secureFocusKnown,
-              let focus = try? await accessibilityReader.focusedElementNow(in: app) else { return true }
+        guard !treeIsOwn else { return true }
+        if secureFocusKnown { return false }
+        guard let focus = try? await accessibilityReader.focusedElementNow(in: app) else { return true }
         return !ObservationValuePolicy.isSecureSingleElement(focus)
     }
 

@@ -87,8 +87,8 @@ struct Bench {
 extension SettingsLine {
     var id: String? {
         switch self {
-        case let .toggle(id, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _), let .secret(id, _, _),
-             let .button(id, _, _, _), let .icon(id, _, _, _), let .recorder(id, _, _), let .paragraph(id, _, _, _), let .search(id, _, _, _, _, _, _): id
+        case let .toggle(id, _, _, _, _), let .option(id, _, _, _, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _), let .secret(id, _, _),
+             let .button(id, _, _, _), let .icon(id, _, _, _), let .recorder(id, _, _, _, _), let .tabs(id, _, _), let .handle(id, _, _), let .paragraph(id, _, _, _), let .search(id, _, _, _, _, _, _): id
         default: nil
         }
     }
@@ -96,8 +96,8 @@ extension SettingsLine {
     /// What the person could change it to.
     var another: String? {
         switch self {
-        case let .toggle(_, on, enabled): enabled ? on ? "0" : "1" : nil
-        case let .option(_, value, on, _, _, _, _, _): on ? nil : value
+        case let .toggle(_, on, enabled, _, _): enabled ? on ? "0" : "1" : nil
+        case let .option(_, value, on, _, _, _, _, _, _, _, _): on ? nil : value
         case let .list(_, value, _, choices): choices.first { $0.value != value }?.value
         case .text, .paragraph: "Exemplo"
         default: nil
@@ -188,7 +188,7 @@ extension SettingsLine {
                 let isAlone = zip(lhs, rhs).allSatisfy { $0 == $1 || [id, "confirm.restore", "privacy.report", "privacy.log.delete"].contains($0.id) }
                 #expect(lhs.count == rhs.count && (isAlone || ["confirm.sendOrPublish", "wake.enabled"].contains(id)), "\(id)")
             }
-            if case let .toggle(_, on, _) = line { await bench.settings.take("\(id)\t\(on ? "1" : "0")") }
+            if case let .toggle(_, on, _, _, _) = line { await bench.settings.take("\(id)\t\(on ? "1" : "0")") }
         }
         let offered = Self.read.keys.filter { $0 != "sound.reduceNoise" || !WindowsSettings.missing.contains(.noiseReduction) }
         #expect(changed == Set(offered), "the table has what the window has")
@@ -293,13 +293,13 @@ extension SettingsLine {
         #expect(!notifyLines.contains(.row(words.automatic, words.automaticDetail)))
         if language == "pt-BR" {
             #expect(notifyLines.contains {
-                if case let .row(title, detail) = $0 {
+                if case let .row(title, detail, _, _) = $0 {
                     title == "Avisar sobre versão nova" && detail.contains("avisa") && detail.contains("baixa pela página") && !detail.contains("e a baixa")
                 } else { false }
             })
         } else {
             #expect(notifyLines.contains {
-                if case let .row(title, detail) = $0 {
+                if case let .row(title, detail, _, _) = $0 {
                     title == "Notify about new versions" && detail.contains("lets you know") && detail.contains("download it from the page") && !detail.contains("downloads it")
                 } else { false }
             })
@@ -359,7 +359,7 @@ extension SettingsLine {
         defer { bench.end() }
         try bench.voice.pretendToHave(.parakeet)
         func model(_ name: String, _ phase: WindowsVoiceModels.Phase) async -> [SettingsLine] {
-            let lines = await bench.settings.modelLines(phase), first = lines.firstIndex { if case .row(name, _) = $0 { true } else { false } }!
+            let lines = await bench.settings.modelLines(phase), first = lines.firstIndex { if case .row(name, _, _, _) = $0 { true } else { false } }!
             return Array(lines[first...].dropFirst().prefix { if case .row = $0 { false } else { true } })
         }
         let get = SettingsLine.button("voice.get:fluid-speech-pro", "Baixar"), used = [SettingsLine.status(.ok, "Em uso"), .button("voice.off", "Não usar")]
@@ -415,7 +415,7 @@ extension SettingsLine {
             text.contains("Recomendamos a Parakeet v3") && text.contains("menos de meio segundo")
                 && text.contains("1,8–3,9") && text.contains("demora mais")
         } else { false } })
-        #expect(lines.contains { if case let .row(_, detail) = $0 { detail.contains(Here.says("Valem na voz deste computador e na pela internet.")) } else { false } })
+        #expect(lines.contains { if case let .row(_, detail, _, _) = $0 { detail.contains(Here.says("Valem na voz deste computador e na pela internet.")) } else { false } })
         await bench.take("voice.alwaysReady\t1")
         #expect(VoiceModelResidency.keepVoiceModelLoaded(in: bench.defaults))
         #expect(notified.take() == ["residency"])
@@ -783,7 +783,7 @@ extension SettingsLine {
         defer { bench.end() }
         await bench.settings.show(welcome: false)
         let page = await Self.providerLines(bench)
-        let groups = page.compactMap { if case let .group(title) = $0 { title } else { nil } }
+        let groups = page.compactMap { if case let .group(title, _, _) = $0 { title } else { nil } }
         let pt = language == "pt-BR"
         #expect(groups == (pt ? ["Falta quem decide", "Decisão", "Texto", "Voz"] : ["Decision key missing", "Decision", "Text", "Voice"]))
         #expect(page.contains(.row("Jev 1.16", pt ? "Principal · jev-1.16.0" : "Primary · jev-1.16.0")))
@@ -882,7 +882,7 @@ extension SettingsLine {
 
         let before = await Self.providerLines(bench)
         #expect(before.contains(.status(.plain, "Falta a chave")), "Jev has no saved key")
-        #expect(before.contains(.status(.plain, "Chave salva")), "Anthropic has a key, not tested yet")
+        #expect(before.contains(.status(.key, "Chave salva")), "Anthropic has a key, not tested yet")
         #expect(before.contains(.status(.plain, "Ainda não testado")), "Ollama has no key and was not tested")
         #expect(before.contains(.status(.plain, "Desativado")), "LM Studio is off")
 
@@ -1036,7 +1036,7 @@ extension SettingsLine {
         let (why, way) = language == "pt-BR"
             ? ("Não deu para ler a sua escolha de modo local", "Assistente inicial") : ("Your local-mode choice could not be read", "Welcome guide")
         #expect(page.contains { if case let .status(.bad, said) = $0 { said.contains(why) && said.contains(way) } else { false } })
-        #expect(await bench.settings.generalPage.contains { if case let .row(title, _) = $0 { title == way } else { false } }, "the guide has that name")
+        #expect(await bench.settings.generalPage.contains { if case let .row(title, _, _, _) = $0 { title == way } else { false } }, "the guide has that name")
         #expect(try Data(contentsOf: store.fileURL) == broken, "it is kept until the person chooses again")
 
         await bench.take("general.welcome\t", "welcome.next\t", "welcome.next\t", "welcome.skip\t", "welcome.next\t", "welcome.next\t")
@@ -1092,7 +1092,7 @@ extension SettingsLine {
         var lines = await Self.providerLines(bench)
         #expect(lines.contains(.button("provider.new.testKey", "Testar chave", enabled: false)))
         #expect(lines.contains(.row("Plano do OpenCode", "O Versailles descobre ao testar ou salvar a chave.")))
-        #expect(lines.contains { if case let .row(title, detail) = $0 { title == "Chave de API" && detail.contains("opencode.ai") } else { false } })
+        #expect(lines.contains { if case let .row(title, detail, _, _) = $0 { title == "Chave de API" && detail.contains("opencode.ai") } else { false } })
 
         await bench.take("provider.new.key\topencode-chave-exemplo-1234", "provider.new.testKey\t")
         lines = await Self.providerLines(bench)

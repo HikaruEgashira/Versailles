@@ -281,6 +281,7 @@ public actor WindowsSettings {
             guard value != SettingsSection.voice.rawValue else { return }
             if await stopVoiceTests() { showChanges() }
             return
+        case "window.close": return outside.close() // and then the window says that it closed
         case "window.closed": return await close()
         default:
             if report.open, id.hasPrefix("report.") {
@@ -348,7 +349,10 @@ public actor WindowsSettings {
         }
         if welcome { return welcomeLines }
         return [.window(title: text("Configurações do Versailles", "Versailles Settings"), at: next)]
-            + SettingsSection.allCases.flatMap { page($0) + ownLines(of: $0) }
+            + SettingsSection.allCases.flatMap {
+                page($0) + ownLines(of: $0)
+                    + [.footerButton("window.close", text("Fechar", "Close"), .main)]
+            }
     }
 
     /// Called by whoever changed something that the person did not just ask for in the window.

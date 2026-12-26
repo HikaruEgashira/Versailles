@@ -3780,17 +3780,10 @@ public actor SessionCoordinator {
     ) async throws -> String? {
         try Task.checkCancellation()
         let history = await currentTurnHistory()
-        var observation = observation
+        var observation = observation, preparedRoute = preparedRoute
         turnChosenName = await nameOfTheChosen(for: transcript, on: observation.snapshot)
         if observationLacksPicture {
-            var words = RoutingContext(history: history, sessionOpen: true)
-            (words.chosenName, words.isChosenNameAsked) = (turnChosenName, true)
-            words.openedByThisRequest = turnOpenedApplication ?? turnOpenedWhileSpeaking
-            if PlayerControls.playsOrPauses(transcript) {
-                words.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
-            }
-            words.pointer = await pointerForItem()
-            words.chosenItem = turnChosenItem
+            let words = await screenlessContext(for: transcript, history: history)
             // Its controls did not show up: whoever looks for them needs the picture.
             let isLeftToTheModel = await videoWithoutControls(transcript, on: observation.snapshot).video != nil && VideosOnScreen.request(in: transcript)?.act != .play
             let needsNoModel = !isLeftToTheModel && (dependencies.router as? any ScreenlessRouting)?
@@ -3799,6 +3792,17 @@ public actor SessionCoordinator {
                 await takePictureIfMissing(generation: generation)
                 try Task.checkCancellation()
                 observation = currentObservation ?? observation
+            }
+        }
+        // Half a screen does not say that an item is not on it: before a model is asked, it is read once more.
+        if observation.snapshot.truncated, !turnReadItsPageAgain, transcript.goesOn != .perhaps, let router = dependencies.router as? any ScreenlessRouting {
+            let words = await screenlessContext(for: transcript, history: history)
+            if !router.needsNoModel(transcript, on: observation.snapshot, context: words),
+               let again = try? await dependencies.observer.readNow() {
+                try Task.checkCancellation()
+                (observation, currentObservation, preparedRoute) = (again, again, nil)
+                diagnose("half a screen read again before a model cut=\(again.snapshot.truncated)")
+                await dependencies.router.cancelSpeculation()
             }
         }
         await keepWhatIsAlreadySo(transcript, on: observation.snapshot)
@@ -4022,6 +4026,19 @@ public actor SessionCoordinator {
     /// A player is drawn, and starts, within a second or two of the click on its picture.
     private static let looksForAStartedPlayer = 3
 
+    /// What `needsNoModel` is told about the request, beside the screen.
+    private func screenlessContext(for transcript: Transcript, history: [JournalEntry]) async -> RoutingContext {
+        var words = RoutingContext(history: history, sessionOpen: true)
+        (words.chosenName, words.isChosenNameAsked) = (turnChosenName, true)
+        words.openedByThisRequest = turnOpenedApplication ?? turnOpenedWhileSpeaking
+        if PlayerControls.playsOrPauses(transcript) {
+            words.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
+        }
+        words.pointer = await pointerForItem()
+        words.chosenItem = turnChosenItem
+        return words
+    }
+
     /// Returns a reason when the request should be decided again (see `routeAndExecute`). `handsOff`: it already was, and
     /// what is refused once more goes to the text model instead of ending here.
     private func executeBatchRoute(
@@ -4158,16 +4175,26 @@ public actor SessionCoordinator {
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return nil
             }
-            let afterwards = playsFromThere || isTheSum ? .reobserve : playerToStop != nil || several != nil && index == steps.count - 1 ? .goOn
+            // The Esc before a sum mostly empties a display that already shows "0": a wait for a change goes to its ceiling. Keys
+            // arrive in order, so the sum goes right after. With the result already there, the emptied display is read first.
+            let goesRightToTheSum = results.map { results in
+                index == steps.count - 2 && currentObservation.map { SeenDone.displays(of: results, on: $0.snapshot) == 0 } == true
+            } == true
+            let afterwards = playsFromThere || isTheSum ? .reobserve
+                : goesRightToTheSum || playerToStop != nil || several != nil && index == steps.count - 1 ? .goOn
                 : AfterStep(after: step, next: index + 1 < steps.count ? steps[index + 1] : nil)
+            if isTheSum, await !staysOnTheCalculator(generation: generation) { return nil }
             var result = await runSingleStep(
                 step, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                 screenTextInPrompt: screenTextInPrompt, picture: false, afterwards: afterwards
             )
             // The application changed its window or focus after it looked ready: the executor saw it and sent nothing, and
             // the screen was read again after the whole wait. The step is judged and tried on that one, once.
-            if case .failure(_, _, true, _) = result, index > 0, case .readOnceReady = AfterStep(after: steps[index - 1], next: step) {
+            // So is a sum typed with nothing read after its Esc.
+            let followsAReady = if index > 0, case .readOnceReady = AfterStep(after: steps[index - 1], next: step) { true } else { false }
+            if case .failure(_, _, true, _) = result, isTheSum || followsAReady {
                 diagnose("step again action=\(LoopDiagnostics.verb(of: step.action)) reason=changedAfterReady")
+                if isTheSum, await !staysOnTheCalculator(generation: generation) { return nil }
                 result = await runSingleStep(
                     step, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                     screenTextInPrompt: screenTextInPrompt, picture: false, afterwards: afterwards
@@ -4258,7 +4285,7 @@ public actor SessionCoordinator {
             await lookAtTheDisplay()
             guard canContinueGeneration(generation) else { return false }
             // The keys go to whatever is in front, and the person may have gone elsewhere.
-            guard isTheCalculatorInFront() else {
+            guard isTheCalculator(currentObservation?.snapshot.app) else {
                 diagnose("sums stopped reason=\(FocusRefusal.appNotInFront.rawValue) typed=\(typed)")
                 await stopSinceTheyLeft(telling: SeveralSums.stopped(), generation: generation)
                 return false
@@ -4293,9 +4320,19 @@ public actor SessionCoordinator {
         return false
     }
 
-    private func isTheCalculatorInFront() -> Bool {
-        guard let app = currentObservation?.snapshot.app else { return false }
+    private func isTheCalculator(_ app: AppRef?) -> Bool {
+        guard let app else { return false }
         return TurnRouterEngine.isCalculator(app) || app.pid == turnOpenedApplication?.pid
+    }
+
+    /// Keys go to whatever is in front, which the system says with nothing asked of the application. False: the turn ended here.
+    private func staysOnTheCalculator(generation: UInt64) async -> Bool {
+        let front = await dependencies.observer.frontNow()?.snapshot.app ?? currentObservation?.snapshot.app
+        guard canContinueGeneration(generation) else { return false }
+        if isTheCalculator(front) { return true }
+        diagnose("sum not typed reason=\(FocusRefusal.appNotInFront.rawValue)")
+        await stopSinceTheyLeft(generation: generation)
+        return false
     }
 
     private func lookAtTheDisplay() async {

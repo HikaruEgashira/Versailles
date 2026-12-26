@@ -53,7 +53,6 @@ extension WindowsSettings {
         }
         return [
             .group(text("O que o Windows libera", "What Windows allows")),
-            .button("permission.check", text("Verificar novamente", "Check Again"), .link),
         ] + microphone + [
             microphoneButton,
             .row(text("Ler a tela, clicar e digitar", "Read the screen, click and type"),
@@ -61,6 +60,7 @@ extension WindowsSettings {
             allowed,
             .note(text("O Windows não deixa o Versailles mexer em programas abertos como administrador.",
                        "Windows does not let Versailles act on programs opened as administrator.")),
+            .button("permission.check", text("Verificar novamente", "Check Again"), .plain),
         ]
     }
 }

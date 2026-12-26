@@ -135,7 +135,6 @@ struct UiEngine {
     std::string pillDetail;
     std::string confirmId;
     std::string confirmSummary;
-    std::string confirmRisk;
     std::string confirmHint;
     std::string confirmInvitation;
     double confirmReady = 0;    // dobra::seconds(): nobody has read it before
@@ -231,6 +230,7 @@ struct UiEngine {
     bool invocationShown = false;
     bool invocationHears = false;     // opened to speak or type: it shows the listening, not the pill
     bool invocationListening = false; // the microphone is open for it
+    HWND invocationTips = nullptr;
     bool invocationSendPressed = false;
     bool invocationSendArmed = false;
     bool invocationHadText = false;
@@ -760,7 +760,7 @@ void drawPillFace(UiEngine* e, Graphics& g, const RectF& card, const PillLayout&
     switch (state) {
     case 2: dobra::thinkingRing(g, markX, markY, s, now); break;
     case 4:
-        dobra::shieldIcon(g, icon, s, dobra::rgb(e->confirmRisk == "high" ? inks.error : inks.confirmation));
+        dobra::shieldIcon(g, icon, s, dobra::rgb(inks.confirmation));
         break;
     case 6: dobra::pauseIcon(g, icon, s, dobra::rgb(inks.interrupted)); break;
     case 7: dobra::errorIcon(g, icon, s, dobra::rgb(inks.error)); break;
@@ -1898,7 +1898,9 @@ InvocationLayout computeInvocationLayout(UiEngine* e, HWND hwnd) {
 
     // Header: default 60 pt, or taller when status/question wraps up to 4 lines (A27).
     const int titleLeft = S(hwnd, 54);
-    const int voiceLeft = S(hwnd, 420 - 14 - 28 - 10 - 88);
+    // A circle with the microphone, as on the Mac; the seven bars of the voice while it listens.
+    const int voiceWide = e && e->invocationListening ? 39 : 28;
+    const int voiceLeft = S(hwnd, 420 - 14 - 28 - 10 - voiceWide);
     const int titleW = voiceLeft - S(hwnd, 60);
     L.headerH = S(hwnd, 60);
     L.titleRect = {titleLeft, S(hwnd, 11), titleLeft + titleW, S(hwnd, 32)};
@@ -1928,7 +1930,7 @@ InvocationLayout computeInvocationLayout(UiEngine* e, HWND hwnd) {
     }
     const int headerMid = L.headerH / 2;
     L.ribbonY = headerMid - S(hwnd, 16);
-    L.btnVoice = {voiceLeft, headerMid - S(hwnd, 16), voiceLeft + S(hwnd, 88), headerMid + S(hwnd, 16)};
+    L.btnVoice = {voiceLeft, headerMid - S(hwnd, 14), voiceLeft + S(hwnd, voiceWide), headerMid + S(hwnd, 14)};
     L.btnClose = {S(hwnd, 420 - 14 - 28), headerMid - S(hwnd, 14), S(hwnd, 420 - 14), headerMid + S(hwnd, 14)};
 
     // Multiline growing field: 26..112 pt (Mac InvocationPanel.swift:254 & 901) (A26).
@@ -1982,6 +1984,10 @@ void syncInvocationLayout(UiEngine* e) {
         RedrawWindow(e->invocationHwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
     } else {
         if (e->invocationEdit) ShowScrollBar(e->invocationEdit, SB_VERT, L.needsScroll ? TRUE : FALSE);
+        if (HWND voice = GetDlgItem(e->invocationHwnd, ID_INV_VOICE)) {
+            SetWindowPos(voice, nullptr, L.btnVoice.left, L.btnVoice.top, L.btnVoice.right - L.btnVoice.left, L.btnVoice.bottom - L.btnVoice.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         if (textToggled && !e->invocationTalkHint.empty()) {
             InvalidateRect(e->invocationHwnd, &L.talkHint, FALSE);
         }
@@ -2517,8 +2523,21 @@ void giveFocusBack(UiEngine* e) {
     }
 }
 
+// The microphone has no word beside it: its name is under the pointer.
+void nameTheMicrophone(UiEngine* e) {
+    if (e->invocationTips) return;
+    const HINSTANCE module = GetModuleHandleW(nullptr);
+    e->invocationTips = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TRANSPARENT, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                                        0, 0, 0, 0, e->invocationHwnd, nullptr, module, nullptr);
+    TTTOOLINFOW tool{static_cast<UINT>(TTTOOLINFOW_V2_SIZE), TTF_IDISHWND | TTF_SUBCLASS, e->invocationHwnd,
+                     reinterpret_cast<UINT_PTR>(GetDlgItem(e->invocationHwnd, ID_INV_VOICE))};
+    tool.lpszText = const_cast<wchar_t*>(say(L"Falar", L"Speak"));
+    SendMessageW(e->invocationTips, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+}
+
 void showInvocationBar(UiEngine* e, int focusVoice) {
     if (!e->invocationHwnd) return;
+    nameTheMicrophone(e);
     // One that is there comes to the front as it is, with what was typed, unless it is now asked to listen.
     if (!e->invocationShown || (focusVoice && !e->invocationListening)) {
         e->invocationHadText = false;
@@ -2621,20 +2640,18 @@ void drawInvocation(UiEngine* e, HWND hwnd, Graphics& g) {
 }
 
 void drawInvocationButton(Graphics& g, const RectF& r, int variant, const UiEngine::ControlState& state, REAL s) {
-    const Color ink = drawGlassButton(g, r, variant == kBtnGlassSend, state.hovered);
     const PointF middle(r.X + r.Width / 2, r.Y + r.Height / 2);
+    const bool listening = variant == kBtnGlassMic && g_engine && g_engine->invocationListening;
+    if (listening && !state.hovered && !liquid::highContrast()) { // only the voice: what a click does is seen under the pointer
+        dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), dobra::seconds());
+        return;
+    }
+    const Color ink = drawGlassButton(g, r, variant == kBtnGlassSend, state.hovered);
     if (variant == kBtnGlassSend) dobra::sendIcon(g, middle, s, ink);
     else if (variant == kBtnGlassClose) dobra::closeIcon(g, middle, s, ink);
-    else if (g_engine && g_engine->invocationListening) {
-        dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), dobra::seconds());
-    } else {
-        dobra::microphoneIcon(g, PointF(r.X + 19 * s, middle.Y), s, ink);
-        PillFonts fonts(s);
-        StringFormat line;
-        line.SetLineAlignment(StringAlignmentCenter);
-        SolidBrush brush(ink);
-        g.DrawString(say(L"Falar", L"Speak"), -1, &fonts.button, RectF(r.X + 29 * s, r.Y, r.Width - 30 * s, r.Height), &line, &brush);
-    }
+    else if (listening) dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), dobra::seconds());
+    else if (liquid::highContrast()) dobra::microphoneIcon(g, middle, s, ink);
+    else dobra::microphoneMark(g, middle.X - 10 * s, middle.Y - 10 * s, 20 * s);
 }
 
 void createInvocationBar(UiEngine* e) {
@@ -3558,15 +3575,13 @@ void versailles_win_ui_pointer_update(void* handle, double x, double y, int mode
     });
 }
 
-void versailles_win_ui_overlay_confirm(void* handle, const char* request_id_utf8, const char* summary_utf8, const char* risk_utf8, int timeout_seconds) {
+void versailles_win_ui_overlay_confirm(void* handle, const char* request_id_utf8, const char* summary_utf8, const char* /* the same drawing for every risk, as on the Mac */, int timeout_seconds) {
     UiEngine* e = static_cast<UiEngine*>(handle);
     if (!e) return;
     postCommand(e, [e, id = std::string(request_id_utf8 ? request_id_utf8 : ""),
-                    summary = std::string(summary_utf8 ? summary_utf8 : ""),
-                    risk = std::string(risk_utf8 ? risk_utf8 : ""), timeout_seconds] {
+                    summary = std::string(summary_utf8 ? summary_utf8 : ""), timeout_seconds] {
         e->confirmId = id;
         e->confirmSummary = summary;
-        e->confirmRisk = risk;
         e->confirmHint.clear();
         e->confirmInvitation.clear();
         stopWaiting(e);

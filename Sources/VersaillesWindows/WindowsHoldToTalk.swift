@@ -163,6 +163,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
     private func letGoOfTheMicrophone() {
         guard let opening else { return }
         self.opening = nil
+        opening.cancel()
         closing = Task { [microphone] in
             await opening.value
             await microphone.closeIfUnused()

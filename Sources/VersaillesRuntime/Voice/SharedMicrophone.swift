@@ -241,7 +241,8 @@ public actor SharedMicrophone {
     // MARK: - Open, with nobody listening yet
 
     public func openAhead(_ configuration: AudioInputConfiguration) async {
-        guard mayOpen(), ahead == nil, !isOpening else { return }
+        // Called off before its turn came: the shortcut is up, and it would open with nobody holding it.
+        guard !Task.isCancelled, mayOpen(), ahead == nil, !isOpening else { return }
         if let capture {
             // Left open a moment ago: the same one goes on.
             if !capture.hasListener, capture.configuration == configuration { wait(limits.ahead, for: capture) }

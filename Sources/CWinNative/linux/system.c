@@ -11,6 +11,7 @@
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <pwd.h>
 
 void versailles_win_free(void *memory) { free(memory); }
 
@@ -193,4 +194,13 @@ int versailles_win_sapi_synthesize(const char *text, const char *locale, int16_t
     }
     if (sound) g_bytes_unref(sound);
     return result;
+}
+
+/// In the place of the one of the system, whose answer is one for every thread. Foundation asks it whose settings they are each time one is
+/// read or saved: with two threads asking at once it got half a name, and a setting just saved was read as one never chosen.
+struct passwd *getpwuid(uid_t user) {
+    static _Thread_local struct passwd entry;
+    static _Thread_local char words[16384];
+    struct passwd *found = NULL;
+    return getpwuid_r(user, &entry, words, sizeof words, &found) == 0 ? found : NULL;
 }

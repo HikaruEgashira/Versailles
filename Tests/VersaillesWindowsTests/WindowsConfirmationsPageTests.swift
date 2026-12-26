@@ -18,9 +18,9 @@ import VersaillesRuntime
         defer { bench.end() }
         let ids = await bench.settings.confirmationsPage.compactMap(\.id), place = try #require(ids.firstIndex(of: "confirm.sendOrPublish"))
         #expect(ids[place + 1] == "confirm.withoutShortcut")
-        #expect(await Self.line("confirm.withoutShortcut", bench) == .toggle("confirm.withoutShortcut", true))
+        #expect(await Self.line("confirm.withoutShortcut", bench) == .toggle("confirm.withoutShortcut", true, word: "Perguntar antes"))
         await bench.take("confirm.withoutShortcut\t0")
-        #expect(await Self.line("confirm.withoutShortcut", bench) == .toggle("confirm.withoutShortcut", false))
+        #expect(await Self.line("confirm.withoutShortcut", bench) == .toggle("confirm.withoutShortcut", false, word: "Perguntar antes"))
         #expect(!UserDefaultsConfirmationPreferencesStore(defaults: bench.defaults).load().asksWhenSaidWithoutShortcut, "what the gate reads")
     }
 
@@ -30,7 +30,7 @@ import VersaillesRuntime
         await bench.take("confirm.withoutShortcut\t\(chosen ? 1 : 0)")
         let before = await bench.settings.confirmationsPage
         await bench.take("confirm.sendOrPublish\t1")
-        #expect(await Self.line("confirm.withoutShortcut", bench) == .toggle("confirm.withoutShortcut", true, enabled: false))
+        #expect(await Self.line("confirm.withoutShortcut", bench) == .toggle("confirm.withoutShortcut", true, enabled: false, word: "Perguntar antes"))
         let words = OnboardingLocale.ptBR
         #expect(await bench.settings.confirmationsPage.contains(
             .row(ConfirmationPreferencesStrings.withoutShortcutTitle(locale: words), ConfirmationPreferencesStrings.withoutShortcutDetails(isCovered: true, locale: words))),
@@ -43,8 +43,8 @@ import VersaillesRuntime
     @Test func thereIsSomethingToRestoreOnlyWhenAChoiceIsNotTheFactoryOne() async throws {
         let bench = try Bench()
         defer { bench.end() }
-        func canRestore() async -> Bool { await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .link) }
-        #expect(await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .link, enabled: false))
+        func canRestore() async -> Bool { await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .plain) }
+        #expect(await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .plain, enabled: false))
         for change in ["confirm.payOrBuy\t1", "confirm.deletePermanently\t0", "confirm.withoutShortcut\t0"] {
             await bench.take(change)
             #expect(await canRestore(), "\(change)")

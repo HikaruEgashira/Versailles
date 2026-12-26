@@ -30,7 +30,9 @@ struct DesktopEntry: Equatable, Sendable {
 
     /// `pt_BR`, once the C library knows it too.
     private static let sessionLanguage: String? = {
-        setlocale(LC_ALL, "")
+        // Only the words. With the numbers of the person too, Foundation writes a setting of 0.25 as "0,25", which it cannot read back: it then
+        // takes the whole file for an empty one, and the next setting saved erases all the others.
+        for part in [LC_CTYPE, LC_MESSAGES] { setlocale(part, "") }
         let language = Locale.windowsLanguages[0].replacingOccurrences(of: "-", with: "_")
         return language == "en" ? nil : language
     }()

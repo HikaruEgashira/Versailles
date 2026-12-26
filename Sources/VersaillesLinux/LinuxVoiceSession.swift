@@ -487,7 +487,7 @@ extension WindowsSessionAssembly {
                 await voice.stopListening(listening)
             }),
             window: { [weak self] in
-                let settings = WakeSettings.load()
+                let settings = SavedSettings.conversation()
                 return voice.isUntilTold && self?.hearsHere == true ? settings.listeningDuration : self?.openWindow(settings)
             },
             volume: { [listeningVolume] in

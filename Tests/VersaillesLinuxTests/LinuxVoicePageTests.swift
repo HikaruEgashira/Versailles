@@ -51,7 +51,7 @@ import VersaillesTestSupport
         defer { bench.end() }
         await bench.settings.show(welcome: false)
         #expect(await bench.settings.lines.contains(.status(.plain, language == "pt-BR" ? "Nenhum microfone encontrado" : "No microphone found")))
-        #expect(await !bench.settings.lines.contains { if case let .row(_, detail) = $0 { detail.contains("permissões") || detail.contains("permissions") } else { false } })
+        #expect(await !bench.settings.lines.contains { if case let .row(_, detail, _, _) = $0 { detail.contains("permissões") || detail.contains("permissions") } else { false } })
     }
 
     @Test(arguments: ["0", "1"]) func theSilentModeIsTheSameWhenTheAppOpensAgain(_ silent: String) async throws {

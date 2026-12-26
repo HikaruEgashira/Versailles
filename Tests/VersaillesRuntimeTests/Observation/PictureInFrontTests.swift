@@ -67,6 +67,18 @@ struct PictureInFrontTests {
         #expect(try await observer.currentObservation().image == nil)
     }
 
+    @Test func aSecureFieldAlreadyInFocusLeavesThePictureOut() async throws {
+        let reader = FakeAccessibilityReader(snapshots: [Self.page(secureFocus: true)], frontmost: Self.safari)
+        let observer = Self.observer(reader)
+        let update = try await observer.currentObservation()
+        #expect(update.image == nil)
+        #expect(update.snapshot.app == Self.safari, "the tree is still used")
+        #expect(await observer.mayStillSendPicture(
+            of: ObservationUpdate(snapshot: update.snapshot, image: Self.picture, generation: 1,
+                                  metadata: update.metadata)) == false
+        )
+    }
+
     @Test func aPasswordManagerInFrontAllAlongIsNeverPictured() async throws {
         let observer = Self.observer(FakeAccessibilityReader(snapshots: [Self.page(Self.vault)], frontmost: Self.vault))
         #expect(try await observer.currentObservation().image == nil)
@@ -162,6 +174,21 @@ struct PictureInFrontTests {
                                    context: Self.context(false))
         try await Task.sleep(for: .milliseconds(100))
         #expect(generator.recordedRequests().isEmpty)
+    }
+
+    /// The request still reaches the model, with the tree and no picture when a password field has the focus.
+    @Test func aRequestWithASecureFieldInFocusStillReachesTheModelWithoutThePicture() async throws {
+        let reader = FakeAccessibilityReader(snapshots: [Self.page(secureFocus: true)], frontmost: Self.safari)
+        let observer = Self.observer(reader)
+        let generator = Self.generator()
+        let engine = TurnRouterEngine(generator: generator, plannerSpeculationEnabled: false)
+        let coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
+            router: engine,
+            gate: FakeStepGate(), executor: FakeStepExecutor(), observer: observer, voice: FakeVoiceIO(),
+            overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
+        await coordinator.runTurn(transcript: LoopTestFixtures.transcript("Versailles, organiza os próximos compromissos"))
+        #expect(generator.recordedRequests().count == 1)
+        #expect(Self.pictures(generator.recordedRequests()) == 0)
     }
 
     /// The loop asks its observer: the whole way, with the application changing after the picture was taken.

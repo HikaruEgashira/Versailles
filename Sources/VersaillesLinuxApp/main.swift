@@ -16,6 +16,7 @@ if !ShellChannel.isOpen, ShellChannel.openTheOther() { exit(0) }
 let instance = ShellChannel.isOpen ? nil : SingleInstance()
 if !ShellChannel.isOpen, instance == nil { exit(0) }
 
+SavedSettings.check()
 let host = LinuxUIHost(enableShell: true)
 let assembly = WindowsSessionAssembly(uiHost: host, includeConsoleHostsAsOwn: false)
 let settings = WindowsSettings(assembly: assembly, host: host)

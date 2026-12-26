@@ -6,6 +6,30 @@ import VersaillesRuntime
 
 @Suite("Programs installed on Linux")
 struct LinuxApplicationsTests {
+    /// In a process of its own, for the language of the C library is one for all the tests.
+    @Test("Reading the programs in Portuguese leaves the settings readable: a number with a comma lost them all",
+          .enabled(if: newlocale(1 << LC_NUMERIC, "pt_BR.UTF-8", nil) != nil, "This computer does not have the Portuguese of Brazil"))
+    func settingsAfterThePrograms() async {
+        await #expect(processExitsWith: .success) {
+            setenv("LC_ALL", "pt_BR.UTF-8", 1)
+            let contents = "[Desktop Entry]\nType=Application\nName=Files\nX-Ubuntu-Gettext-Domain=nautilus\n"
+            _ = try #require(DesktopEntry(id: "a.desktop", path: "/x", contents: contents))
+            #expect(setlocale(LC_MESSAGES, nil).map { String(cString: $0) } == "pt_BR.UTF-8")
+
+            let name = "versailles-test-\(UUID().uuidString)"
+            let settings = try #require(UserDefaults(suiteName: name))
+            defer { settings.removePersistentDomain(forName: name) }
+            settings.set(false, forKey: "conversation")
+            settings.set(0.25, forKey: "level")
+            settings.synchronize()
+            settings.set("later", forKey: "another")
+            settings.synchronize()
+            #expect(settings.object(forKey: "conversation") as? Bool == false)
+            #expect(settings.double(forKey: "level") == 0.25)
+            #expect(settings.string(forKey: "another") == "later")
+        }
+    }
+
     static let calculator = """
         # a comment
         [Desktop Entry]

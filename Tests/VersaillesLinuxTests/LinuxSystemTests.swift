@@ -71,6 +71,42 @@ struct LinuxSystemTests {
         #expect(LinuxHardwareProfileProvider.read(cpu: nil, release: nil).osName == "Linux")
     }
 
+    @Test("Settings that cannot be read are kept aside and leave the microphone closed after a request", arguments: [
+        ("<plist version=\"1.0\"><dict><key>a</key><real>0,25</real></dict></plist>", false), ("", false),
+        ("<plist version=\"1.0\"><dict><key>a</key><real>0.25</real></dict></plist>", true), (nil, true),
+    ])
+    func unreadableSettings(contents: String?, isOpen: Bool) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = folder.lastPathComponent, file = folder.appendingPathComponent("App.plist")
+        let settings = try #require(UserDefaults(suiteName: name))
+        defer {
+            settings.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try contents.map { try Data($0.utf8).write(to: file) }
+        SavedSettings.check(file, settings, now: Date(timeIntervalSince1970: 7))
+        #expect(SavedSettings.conversation(from: settings, areChecked: true).followUpEnabled == isOpen)
+        #expect(FileManager.default.contents(atPath: folder.path + "/App-unreadable-7.plist") == (isOpen ? nil : contents.map { Data($0.utf8) }))
+        #expect(FileManager.default.fileExists(atPath: file.path) == (isOpen && contents != nil))
+    }
+
+    @Test("What the person chose of the conversation stays, and one that is gone while the app runs does not open the microphone")
+    func chosenConversation() throws {
+        let name = "versailles-test-\(UUID().uuidString)"
+        let settings = try #require(UserDefaults(suiteName: name))
+        defer { settings.removePersistentDomain(forName: name) }
+        let nowhere = URL(fileURLWithPath: "/nonexistent/App.plist")
+        settings.set(false, forKey: WakeSettings.followUpEnabledKey)
+        SavedSettings.check(nowhere, settings)
+        #expect(!SavedSettings.conversation(from: settings, areChecked: true).followUpEnabled)
+        settings.set(true, forKey: WakeSettings.followUpEnabledKey)
+        SavedSettings.check(nowhere, settings)
+        #expect(SavedSettings.conversation(from: settings, areChecked: true).followUpEnabled)
+        settings.removeObject(forKey: WakeSettings.followUpEnabledKey)
+        #expect(!SavedSettings.conversation(from: settings, areChecked: true).followUpEnabled)
+    }
+
     @Test("The languages of the person come from the environment, and the plain one of the machine is English", arguments: [
         (["LANG": "pt_BR.UTF-8"], ["pt-BR"]),
         (["LANG": "en_US.UTF-8", "LANGUAGE": "pt_BR:pt:en"], ["pt-BR", "pt", "en", "en-US"]),
@@ -131,6 +167,30 @@ struct LinuxSystemTests {
         #expect(overview.front == nil)
     }
 
+    @Test("A setting just saved is there, whoever else asks for the name of the person at the same time", .timeLimit(.minutes(1)))
+    func settingsAmongThreads() throws {
+        let name = "versailles-test-\(UUID().uuidString)"
+        let settings = try #require(UserDefaults(suiteName: name))
+        let isOver = OSAllocatedUnfairLock(initialState: false), others = DispatchGroup()
+        defer {
+            isOver.withLock { $0 = true }
+            others.wait()
+            settings.removePersistentDomain(forName: name)
+        }
+        for _ in 0..<8 {
+            others.enter()
+            Thread.detachNewThread {
+                while !isOver.withLock({ $0 }) { _ = NSUserName() }
+                others.leave()
+            }
+        }
+        let lost = (1...2_000).filter { turn in
+            settings.set(turn, forKey: "turn")
+            return settings.integer(forKey: "turn") != turn
+        }
+        #expect(lost.isEmpty)
+    }
+
     @Test("A program that counts from the shadow of its window is told by the size it gives, so a password is covered where it is")
     func shadow() throws {
         var window = try JSONDecoder().decode(ShellWindow.self, from: Data("""
@@ -171,18 +231,48 @@ struct LinuxSystemTests {
     func permissions() async throws {
         let bench = try Bench()
         defer { bench.end() }
-        let off = await bench.settings.permissionsPage(.unknown, reads: false), on = await bench.settings.permissionsPage(.granted, reads: true)
-        #expect(off.contains(.status(.bad, "Desligada")) && off.contains(.status(.plain, "Nenhum microfone encontrado")))
+        let off = await bench.settings.permissions(.unknown, reads: false).page, on = await bench.settings.permissions(.granted, reads: true).page
+        #expect(off.contains(.status(.bad, "Desligada")) && off.contains(.status(.plain, "Sem microfone")))
         #expect(off.contains { if case let .note(text) = $0 { text.contains("Saia da sua conta") } else { false } })
-        #expect(on.filter { $0 == .status(.ok, "Liberado") }.count == 2)
+        #expect(on.filter { $0 == .status(.ok, "Concedida") }.count == 2)
         #expect(!on.contains { if case .note = $0 { true } else { false } })
+    }
+
+    @Test("The system is opened only for what is missing, and only what one can do without is optional", arguments: ["pt-BR", "en-US"])
+    func whatIsMissing(_ language: String) async throws {
+        let isPortuguese = language == "pt-BR", bench = try Bench(languages: [language])
+        defer { bench.end() }
+        for hears in [true, false] {
+            for reads in [true, false] {
+                let (page, step) = await bench.settings.permissions(hears ? .granted : .unknown, reads: reads)
+                for lines in [page, step] {
+                    #expect(lines.contains { $0.id == "permission.microphone" } == !hears)
+                    let details = lines.compactMap { if case let .row(_, detail, _, _) = $0 { detail } else { nil } }
+                    #expect(details.map { $0.hasPrefix(isPortuguese ? "Opcional · " : "Optional · ") } == [false, true])
+                    #expect(lines.filter { $0.id == "permission.check" }.count == 1)
+                }
+                // Of them all, and so after the rows but not in the last one.
+                #expect(page.last?.id == "permission.check")
+                switch page.dropLast().last {
+                case .note: #expect(!reads)
+                case let .group(title, _, _): #expect(reads && title.isEmpty)
+                default: Issue.record("the button is of the last row")
+                }
+                // In the guide it is under the story, with how many there are.
+                let done = (hears ? 1 : 0) + (reads ? 1 : 0)
+                #expect(Array(step.prefix(4)) == [
+                    .column(.left), .ring(done, of: 2, label: isPortuguese ? "\(done) de 2 permissões concedidas" : "\(done) of 2 permissions granted"),
+                    .button("permission.check", isPortuguese ? "Verificar novamente" : "Check Again"), .column(.right),
+                ])
+            }
+        }
     }
 }
 
 private extension WindowsSettings {
-    /// The page as it is once this was seen.
-    func permissionsPage(_ microphone: PermissionStatus, reads: Bool) -> [SettingsLine] {
+    /// The page, and the step of the guide, as they are once this was seen.
+    func permissions(_ microphone: PermissionStatus, reads: Bool) -> (page: [SettingsLine], step: [SettingsLine]) {
         permissions = .init(microphone: microphone, readsTheScreen: reads)
-        return permissionsPage
+        return (permissionsPage, permissionsContentLines)
     }
 }

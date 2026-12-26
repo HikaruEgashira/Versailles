@@ -83,7 +83,7 @@ import VersaillesTestSupport
         try bench.voice.pretendToHave(.parakeet)
         if !inUse { await bench.take("voice.off") }
         func last(_ phase: WindowsVoiceModels.Phase) async -> String? {
-            await bench.settings.modelLines(phase).prefix { if case .row("Fluid Speech Pro", _) = $0 { false } else { true } }.compactMap(\.id).last
+            await bench.settings.modelLines(phase).prefix { if case .row("Fluid Speech Pro", _, _, _) = $0 { false } else { true } }.compactMap(\.id).last
         }
         #expect(await last(.downloading("parakeet-v3", percent: 99)) == "voice.cancel")
         #expect(await last(.idle) == (inUse ? "voice.off" : "voice.use:parakeet-v3"))
@@ -93,7 +93,7 @@ import VersaillesTestSupport
         let opened = Asked(), bench = try Bench { $0.openPage = { opened.note($0.absoluteString) } }
         defer { bench.end() }
         let page = await bench.settings.voicePage, credit = try #require(page.firstIndex { $0.id == "voice.credit" })
-        guard case let .row(_, who) = page[credit - 1] else { Issue.record("no words"); return }
+        guard case let .row(_, who, _, _) = page[credit - 1] else { Issue.record("no words"); return }
         for name in ["NVIDIA", "sherpa-onnx", "FluidVoice"] { #expect(who.contains(name)) }
         await bench.take("voice.credit")
         #expect(opened.take() == ["https://creativecommons.org/licenses/by/4.0/"])

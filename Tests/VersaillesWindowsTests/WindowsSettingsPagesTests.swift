@@ -141,8 +141,30 @@ extension WindowsPillTests {
                 return !isOption || SendMessageW(control, UINT(BM_GETCHECK), 0, 0) == LRESULT(BST_CHECKED)
             }
             #expect(!expected.isEmpty)
-            #expect(Set(expected).isSubset(of: reached) && reached.count == expected.count + 1, "\(section.rawValue), and its name in the bar")
+            #expect(Set(expected).isSubset(of: reached) && reached.count == expected.count + 2, "\(section.rawValue), its name in the bar, and Fechar")
         }
+    }
+
+    /// It is at the foot of every page, and it is the only `.main` button of many: Enter in a field saves what was typed, and nothing else.
+    @Test func closeClosesTheWindowAndEnterInAFieldDoesNot() async throws {
+        let settings = HiddenSettings([.page(.general, title: "Geral"), .row("Nome"), .text("name", value: "", width: 200),
+                                       .footerButton("window.close", "Fechar", .main)])
+        defer { settings.host.stop() }
+        let field = try #require(settings.controls("EDIT").first)
+        settings.enter(field)
+        settings.type("Ana", in: field)
+        settings.press(VK_RETURN)
+        settings.settle()
+        #expect(settings.heard() == ["name=Ana"])
+        let close = try #require(settings.tabs.first { settings.text($0) == "Fechar" })
+        SendMessageW(close, UINT(BM_CLICK), 0, 0)
+        #expect(settings.heard() == ["window.close="])
+
+        let asked = Asked()
+        let bench = try Bench { $0.close = { asked.note("closed") } }
+        defer { bench.end() }
+        await bench.take("window.close\t")
+        #expect(asked.take() == ["closed"])
     }
 
     @Test(arguments: ["pt-BR", "en-US"]) func providerEditorsAndModelSearchFitAndAreAccessible(_ language: String) async throws {

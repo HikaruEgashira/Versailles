@@ -496,6 +496,17 @@ struct SharedMicrophoneTests {
         #expect(device.opens == ["open", "close"])
     }
 
+    @Test func calledOffBeforeItsTurnItDoesNotOpen() async {
+        let shared = shared()
+        let ahead = Task {
+            try? await Task.sleep(for: .seconds(60))
+            await shared.openAhead(configuration)
+        }
+        ahead.cancel()
+        await ahead.value
+        #expect(device.opens.isEmpty)
+    }
+
     @Test func withoutPermissionNothingOpensAhead() async {
         await shared(mayOpen: false).openAhead(configuration)
         #expect(device.opens.isEmpty)

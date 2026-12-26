@@ -196,6 +196,26 @@ import WinSDK
     }
 }
 
+/// A microphone that hears nothing, and closes only when the test lets it.
+private final class SlowToClose: AudioInput, @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts = (opens: 0, closes: 0)
+    private let (allowed, allow) = AsyncStream<Void>.makeStream()
+    let level = AsyncStream<Float> { $0.finish() }, latency = Duration.zero
+    var opens: Int { lock.withLock { counts.opens } }
+    var closes: Int { lock.withLock { counts.closes } }
+    func letItClose() { allow.finish() }
+
+    func start(_ configuration: AudioInputConfiguration) async throws -> AsyncThrowingStream<AudioChunk, Error> {
+        lock.withLock { counts.opens += 1 }
+        return AsyncThrowingStream { _ in }
+    }
+    func stop() async {
+        lock.withLock { counts.closes += 1 }
+        for await _ in allowed {}
+    }
+}
+
 private final class PrewarmingSpeechToText: SpeechToTextProvider, SpeechPrewarming, @unchecked Sendable {
     let id = ProviderID(rawValue: "prewarming-test")
     let kind = ProviderKind.speechToText
@@ -213,6 +233,30 @@ private final class PrewarmingSpeechToText: SpeechToTextProvider, SpeechPrewarmi
 }
 
 extension WindowsHoldToTalkTests {
+    /// The microphone of the first press is still closing as the second one goes down and is called off.
+    @Test func aPressCalledOffBeforeItsMicrophoneOpensNeverOpensIt() async throws {
+        let device = SlowToClose(), tail = MicrophoneTail(now: { WindowsAudioInput.hostTimeNanos() })
+        defer { device.letItClose() }
+        let hold = WindowsHoldToTalk(microphone: SharedMicrophone(device, tail: tail), tail: tail, situation: { .init(canHold: true) }, act: { _ in })
+        let start = WindowsAudioInput.hostTimeNanos()
+        func pressAndCallOff(at moment: UInt64, meanwhile: () async -> Void = {}) async {
+            hold.shortcut(.pressed, at: moment)
+            await meanwhile()
+            hold.shortcut(.cancelled, at: moment + 100_000_000)
+            hold.closed()
+            hold.shortcut(.released, at: moment + 200_000_000)
+        }
+        func eventually(_ isDone: () -> Bool) async {
+            for _ in 0..<500 where !isDone() { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        await pressAndCallOff(at: start) { await eventually { device.opens == 1 } }
+        await eventually { device.closes == 1 }
+        await pressAndCallOff(at: start + 1_000_000_000)
+        device.letItClose()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(device.opens == 1)
+    }
+
     @Test func theFirstPressPreparesTheRecognizerBeforeTheSessionExists() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-win-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

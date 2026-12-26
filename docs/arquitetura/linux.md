@@ -177,7 +177,7 @@ Quem monta usa `scripts/package-linux.sh`; os passos de uma versão estão em `d
 gnome-shell --headless --wayland-display versailles-0 --virtual-monitor 1600x900
 ```
 
-Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz a uma compilação de depuração onde está o `settings.js`.
+Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz a uma compilação de depuração onde está o `settings.js`. `gjs -m scripts/tests/linux-settings.js` testa essa janela a partir do clone; `scripts/tests/package-linux-test.sh` faz isso também com os arquivos do pacote.
 
 O mesmo arquivo desenha a pílula para uma foto, sem o app e sem mostrar a área de trabalho: `Draw` recebe a cena, a cor da parede e onde gravar o PNG, e responde onde ficou cada peça. A foto que vai para o modelo continua sem a pílula.
 

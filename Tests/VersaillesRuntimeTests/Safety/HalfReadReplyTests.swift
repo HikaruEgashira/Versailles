@@ -120,7 +120,7 @@ struct HalfReadReplyTests {
         })
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: FakeTurnRouter(routeHandler: { try await engine.route(transcript: $0, context: $1) }),
+                router: engine,
                 gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: executor, observer: page, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 mediaPlayback: Quiet()),

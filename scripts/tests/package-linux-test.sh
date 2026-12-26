@@ -46,6 +46,17 @@ check "only the administrator writes it" test "$(stat -c %a "$WORK/open/usr/lib/
 check "the extension says which package it came in" python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["version-name"] != "9.8.7")' \
     "$WORK/open/usr/share/gnome-shell/extensions/versailles@versailles.dev/metadata.json"
 check "a package to try takes what is left of the last build" test -e "$OLD_BUILD"
+# The window of Settings, with the files as they are in a clone and as the package puts them.
+if gjs -c 'imports.gi.versions.Gtk = "4.0"; imports.gi.versions.Adw = "1"; imports.gi.Adw; if (!imports.gi.Gtk.init_check()) throw new Error("no display");' >/dev/null 2>&1; then
+    window_draws() { gjs -m "$1/scripts/tests/linux-settings.js" > "$WORK/log" 2>&1; }
+    mkdir -p "$WORK/open/Resources" "$WORK/open/scripts/tests"
+    ln -s ../usr/lib/versailles "$WORK/open/Resources/linux"
+    cp "$ROOT/scripts/tests/linux-settings.js" "$WORK/open/scripts/tests/"
+    check "the window draws its pages from a clone" window_draws "$ROOT"
+    check "and from the package" window_draws "$WORK/open"
+else
+    echo "  SKIP: the window of Settings needs gjs, GTK 4, libadwaita and a display"
+fi
 ADDRESS="$good" package --for-release 9.8.7
 check "the address may come from who packages" address_is "$good"
 check "a package to publish is built from nothing" test ! -e "$OLD_BUILD"

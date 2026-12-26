@@ -29,15 +29,16 @@ extension WindowsSettings {
         return [
             .page(.confirmations, title: Shared.tabTitle(locale: locale), detail: Shared.sectionFooter(locale: locale)),
             .group(Shared.sectionTitle(locale: locale)),
-            .button("confirm.restore", Shared.restore(locale: locale), .link, enabled: model.preferences != .default),
+            .button("confirm.restore", Shared.restore(locale: locale), .plain, enabled: model.preferences != .default),
         ] + ConfirmationSettingsModel.lines.flatMap { line -> [SettingsLine] in
             switch line {
             case let .category(category):
                 [.row(Shared.title(category, locale: locale), Shared.example(category, locale: locale)),
-                 .toggle("confirm.\(category.rawValue)", model.preferences.asks(before: category))]
+                 .toggle("confirm.\(category.rawValue)", model.preferences.asks(before: category), word: Shared.ask(locale: locale))]
             case .withoutShortcut:
                 [.row(Shared.withoutShortcutTitle(locale: locale), Shared.withoutShortcutDetails(isCovered: model.coversWithoutShortcut, locale: locale)),
-                 .toggle("confirm.withoutShortcut", model.preferences.asksWhenSaidWithoutShortcut, enabled: !model.coversWithoutShortcut)]
+                 .toggle("confirm.withoutShortcut", model.preferences.asksWhenSaidWithoutShortcut, enabled: !model.coversWithoutShortcut,
+                         word: Shared.ask(locale: locale))]
             }
         } + [
             .group(Shared.blockedTitle(locale: locale)),

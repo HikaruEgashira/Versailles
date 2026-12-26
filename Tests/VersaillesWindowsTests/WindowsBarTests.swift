@@ -446,6 +446,35 @@ extension WindowsPillTests {
         #expect(listening < hHint, "no TalkHint while the bar listens")
     }
 
+    /// A circle with the microphone, and the wider voice in its place while the open bar listens: the close button never moves.
+    @Test func theMicrophoneIsACircleThatGivesItsPlaceToTheVoice() async throws {
+        let bar = HiddenBar()
+        defer {
+            bar.host.hideInvocation()
+            bar.host.stop()
+        }
+        let window = try #require(ownWindow("VersaillesInvocationBar"))
+        func place(_ name: String) throws -> RECT {
+            var r = RECT()
+            GetWindowRect(try #require(bar.controls("BUTTON").first { bar.text($0) == name }), &r)
+            return r
+        }
+        bar.host.showInvocation(focusVoice: false)
+        for _ in 0..<100 where !IsWindowVisible(window) { try? await Task.sleep(for: .milliseconds(20)) }
+        let circle = try place("Falar"), close = try place("Fechar")
+        #expect(circle.right - circle.left == circle.bottom - circle.top)
+        #expect(circle.right < close.left)
+
+        bar.host.showInvocation(focusVoice: true)
+        var voice = circle
+        for _ in 0..<40 where voice.left == circle.left {
+            try? await Task.sleep(for: .milliseconds(25))
+            voice = try place("Falar")
+        }
+        #expect(voice.left < circle.left && voice.right == circle.right)
+        #expect(try place("Fechar").left == close.left)
+    }
+
     @Test @MainActor func aWakeCallLeavesTypedTextAloneAndGivesUpTheCall() async throws {
         final class RecordingRouter: TurnRouter, @unchecked Sendable {
             private let lock = NSLock()

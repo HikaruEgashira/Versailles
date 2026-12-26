@@ -68,24 +68,40 @@ extension WindowsSettings {
 
     var microphoneButton: SettingsLine { .button("permission.microphone", text("Abrir no sistema", "Open in the system")) }
 
+    private var checkButton: SettingsLine { .button("permission.check", text("Verificar novamente", "Check Again")) }
+
     var permissionsPage: [SettingsLine] {
-        [.page(.permissions, title: text("Permissões", "Permissions"))] + permissionsContentLines
+        // Right after a row the button would be of that row. It is of them all.
+        [.page(.permissions, title: text("Permissões", "Permissions"))] + permissionRows
+            + (permissions.readsTheScreen ? [.group("")] : [extensionNote]) + [checkButton]
     }
 
+    /// The second step of the guide, with how many are allowed under its story.
     var permissionsContentLines: [SettingsLine] {
-        let allowed = SettingsLine.status(.ok, text("Liberado", "Allowed")), reads = permissions.readsTheScreen
+        let all = [permissions.microphone == .granted, permissions.readsTheScreen], done = all.count { $0 }
         return [
-            .group(text("O que o sistema libera", "What the system allows")),
-            .button("permission.check", text("Verificar novamente", "Check Again"), .link),
-            .row(text("Microfone", "Microphone"), text("Para ouvir seus pedidos.", "To hear your requests.")),
-            permissions.microphone == .granted ? allowed : .status(.plain, text("Nenhum microfone encontrado", "No microphone found")),
-            microphoneButton,
+            .column(.left),
+            .ring(done, of: all.count, label: text("\(done) de \(all.count) permissões concedidas", "\(done) of \(all.count) permissions granted")),
+            checkButton,
+            .column(.right),
+        ] + permissionRows + (permissions.readsTheScreen ? [] : [extensionNote])
+    }
+
+    private var permissionRows: [SettingsLine] {
+        let allowed = SettingsLine.status(.ok, text("Concedida", "Granted")), hears = permissions.microphone == .granted, reads = permissions.readsTheScreen
+        return [
             .row(text("Ler a tela, clicar e digitar", "Read the screen, click and type"),
-                 text("Pela extensão do GNOME que vem com o Versailles.", "Through the GNOME extension that comes with Versailles.")),
+                 text("Pela extensão do GNOME que vem com o Versailles.", "Through the GNOME extension that comes with Versailles."),
+                 mark: reads ? .check : .none, on: .line),
             reads ? allowed : .status(.bad, text("Desligada", "Off")),
-        ] + (reads ? [] : [
-            .note(text("Saia da sua conta e entre de novo para o GNOME ligar a extensão. Se continuar desligada, ligue-a no app Extensões.",
-                       "Log out and in again for GNOME to turn the extension on. If it stays off, turn it on in the Extensions app.")),
-        ])
+            // Whoever types needs no microphone.
+            .row(text("Microfone", "Microphone"), text("Opcional · Para ouvir seus pedidos.", "Optional · To hear your requests."),
+                 mark: hears ? .check : .none, on: .line),
+        ] + (hears ? [allowed] : [.status(.plain, text("Sem microfone", "No microphone")), microphoneButton])
+    }
+
+    private var extensionNote: SettingsLine {
+        .note(text("Saia da sua conta e entre de novo para o GNOME ligar a extensão. Se continuar desligada, ligue-a no app Extensões.",
+                   "Log out and in again for GNOME to turn the extension on. If it stays off, turn it on in the Extensions app."))
     }
 }

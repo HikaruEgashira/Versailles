@@ -97,6 +97,45 @@ struct CalculatorRequestTests {
         #expect(run.errors.isEmpty)
     }
 
+    /// The display already shows "0" after the Esc: a wait for a change would go to its ceiling.
+    @Test func theSumGoesRightAfterTheEsc() async {
+        var mac = MacInFront(answers: ["done"], show: Self.screens("96", "0"))
+        let time = mac.time, pressed = Box(Duration.zero), typed = Box(Duration.zero)
+        mac.reading = { if case .press = $0 { .milliseconds(455) } else { .zero } }
+        mac.during = { action, _ in
+            if case .press = action { pressed.value = time.elapsed }
+            if case .typeText = action { typed.value = time.elapsed }
+        }
+        let run = await mac.run("abre a Calculadora e faz 12 vezes 8")
+        #expect(run.verbs == ["open", "press", "type"])
+        #expect(run.calls == 0, "\(run.log)")
+        #expect(typed.value - pressed.value == .zero)
+    }
+
+    @Test func nothingIsTypedOnceAnotherApplicationCameForward() async {
+        var mac = MacInFront(answers: ["done"], show: Self.screens("96", "0"))
+        mac.systemFront = MacInFront.mail
+        let run = await mac.run("abre a Calculadora e faz 12 vezes 8")
+        #expect(run.verbs == ["open", "press"])
+        #expect(run.typed.isEmpty)
+        #expect(run.calls == 0, "\(run.log)")
+    }
+
+    /// The element the Esc was judged on is gone: the screen is read and the sum tried once more.
+    @Test func aDisplayThatChangedWithTheEscIsReadAndTheSumTypedOnce() async {
+        var mac = MacInFront(answers: ["done"], show: Self.screens("96", "0"))
+        let tries = Box(0)
+        mac.isGone = { action in
+            guard case .typeText = action else { return false }
+            tries.value += 1
+            return tries.value == 1
+        }
+        let run = await mac.run("abre a Calculadora e faz 12 vezes 8")
+        #expect(run.typed == ["12*8=", "12*8="])
+        #expect(run.calls == 0, "\(run.log)")
+        #expect(run.errors.isEmpty)
+    }
+
     @Test("Another number, or none, on the display: it is not told as done, and the model goes on from there", arguments: [
         ("abre a Calculadora e faz 12 vezes 8", "8", "72"), ("abre a Calculadora e faz 12 vezes 8", "12 × 8", "0"), ("open Calculator and do 12 times 8", "Error", "0"),
         ("abre a calculadora e calcula 12 vezes 8", "160", "0"),

@@ -28,7 +28,7 @@ import WinSDK
         let (bench, opened) = try Self.bench(status)
         defer { bench.end() }
         await bench.settings.show()
-        let page = await bench.settings.permissionsPage, first = try #require(page.firstIndex { if case .row("Microfone", _) = $0 { true } else { false } })
+        let page = await bench.settings.permissionsPage, first = try #require(page.firstIndex { if case .row("Microfone", _, _, _) = $0 { true } else { false } })
         #expect(page[first + 1] == says)
         let button = try #require(page[first + 2].id)
         await bench.take(button)

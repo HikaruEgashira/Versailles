@@ -52,9 +52,33 @@ private extension HiddenSettings {
     }
 
     @Test func whatIsOffSaysSo() {
-        #expect(SettingsLine.encode([.toggle("a", true), .toggle("a", true, enabled: false)]) == "switch\ta\t1\t\nswitch\ta\t1\toff")
+        #expect(SettingsLine.encode([.toggle("a", true, word: "Perguntar"), .toggle("a", true, enabled: false)])
+            == "switch\ta\t1\t\tPerguntar\nswitch\ta\t1\toff\t")
         #expect(SettingsLine.encode([.button("a", "B", enabled: false), .icon("a", "B", .up)]) == "button\ta\tB\tplain\toff\nbutton\ta\tB\ticon\t\t\u{E74A}")
     }
+
+    /// The Linux window reads these too: what is written here is what it draws.
+    @Test(arguments: [
+        (SettingsLine.tabs("provider.tab", value: "text", [.init(value: "decision", title: "Decisão"), .init(value: "text", title: "Texto")]),
+         "tabs\tprovider.tab\ttext\tdecision\tDecisão\ttext\tTexto"),
+        (.group("Tema da barra"), "group\tTema da barra"),
+        (.group("Tema da barra", detail: "Vale já."), "group\tTema da barra\tVale já."),
+        (.group("Palavras", mark: .words), "group\tPalavras\t\twords"),
+        (.row("Microfone", "Ouve"), "row\tMicrofone\tOuve"),
+        (.row("Microfone", "Ouve", mark: .check, on: .line), "row\tMicrofone\tOuve\tcheck\tline"),
+        (.row("Modo silencioso", on: .bare), "row\tModo silencioso\t\t\tbare"),
+        (.handle("provider.move:jev", up: "Mover para cima", down: "Mover para baixo"), "handle\tprovider.move:jev\tMover para cima\tMover para baixo"),
+        (.toggle("a", true, side: .left), "switch\ta\t1\t\t\tleft"),
+        (.option("v", value: "x", on: true, title: "T", detail: "D"), "option\tv\tx\t1\tT\tD\t\t\t"),
+        (.option("v", value: "x", on: true, title: "T", detail: "D", mark: .computer, surface: .bare, aside: "recomendado"),
+         "option\tv\tx\t1\tT\tD\t\t\t\tcomputer\tbare\trecomendado"),
+        (.status(.accent, "recomendado"), "status\taccent\trecomendado"),
+        (.recorder("r", "Clique", recording: "Pressione"), "recorder\tr\tClique\tPressione"),
+        (.recorder("r", "Clique", recording: "Pressione", wide: true, hint: "A mudança é imediata."), "recorder\tr\tClique\tPressione\twide\tA mudança é imediata."),
+        (.column(.left), "column\tleft"),
+        (.ring(1, of: 2, label: "1 de 2 permissões"), "ring\t1\t2\t1 de 2 permissões"),
+    ])
+    func whatTheMacPagesHaveIsWritten(_ line: SettingsLine, _ text: String) { #expect(SettingsLine.encode([line]) == text) }
 }
 
 extension WindowsPillTests {
