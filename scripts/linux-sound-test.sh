@@ -11,7 +11,10 @@ export XDG_RUNTIME_DIR=$folder/run PIPEWIRE_RUNTIME_DIR=$folder/run PULSE_SERVER
 export XDG_STATE_HOME=$folder/state XDG_CONFIG_HOME=$folder/config VERSAILLES_SOUND_SERVER_TEST=1
 unset DISPLAY WAYLAND_DISPLAY
 timeout "${1:-120}" dbus-run-session -- bash -c '
-    pipewire > "$0/pipewire.log" 2>&1 & wireplumber > "$0/wireplumber.log" 2>&1 & pipewire-pulse > "$0/pulse.log" 2>&1 &
+    pipewire > "$0/pipewire.log" 2>&1 &
+    # The other two give up when it is not there yet, as on a busy computer.
+    for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep 0.1; done
+    wireplumber > "$0/wireplumber.log" 2>&1 & pipewire-pulse > "$0/pulse.log" 2>&1 &
     export VERSAILLES_SOUND_SERVER_PID=$!
     trap "kill $(jobs -p | tr "\n" " ")" EXIT
     for _ in $(seq 50); do pactl info > /dev/null 2>&1 && break; sleep 0.1; done
