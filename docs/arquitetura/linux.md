@@ -35,7 +35,7 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 | `LinuxAgentTest` | O teste do microfone, com as palavras que o modelo deste computador ouve, e o que o teste falado do Assistente inicial pede daqui. O resto desse teste é o arquivo do Windows (`WindowsSessionAssembly+SpokenTest`) |
 | `LinuxPresence` | Se a pessoa está no computador (`confirmPresent`). Ainda vazio: só o aviso de bloqueio da extensão conta |
 | `LinuxScreenSession` | A leitura da tela, os programas instalados e abertos e quem executa cada passo |
-| `LinuxMenuCommand`, `LinuxItems`, `LinuxMedia` | Menus e tela cheia, item novo, e o que está tocando |
+| `LinuxMenuCommand`, `LinuxItems`, `LinuxMedia` | Menus e tela cheia, item novo, e o que está tocando ou é uma chamada |
 | `LinuxTabSearch` | A busca de abas. Ainda não encontra nenhuma e não está ligada |
 | `LinuxProviderSession` | Os serviços escolhidos, ou nenhum, e o motivo quando ninguém decide |
 
@@ -109,7 +109,12 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **Trocar ou tirar o microfone** no meio de uma frase não a encerra: `audio.c` abre o novo e ouve o antigo até ele entregar tudo. Se o que estava em uso some, segue com o que houver. Desligado no sistema (mudo), o pedido diz isso logo; a escuta do nome espera ele voltar.
 - **O que vem antes da voz** não é lido (`ParakeetOpening.beforeTheVoice`): numa conversa aberta eram até 13 s de resto de filme junto com o pedido.
 - **Sem segunda leitura.** O `SecondReader` do Mac relê com o modelo escolhido o que o reconhecedor da Apple escreveu. Aqui é o próprio modelo que ouve desde o nome.
-- **Durante um pedido** feito pela voz, `StopOnlyListener` escuta só o que o interrompe e a resposta de uma pergunta.
+- **Durante um pedido** feito pela voz, `StopOnlyListener` escuta só o que o interrompe e a resposta de uma pergunta. Ao soltar o atalho o microfone fecha, e outro só abre se o pedido perguntar algo.
+- **Há som?** (`LinuxMedia`, `audio.c`) O servidor de som lista o que cada programa toca e grava. Conta o que chega à sala: uma saída muda, no zero ou num fone (pela porta em uso ou pelo que o aparelho diz ser) vale como silêncio, e cada programa vale pela saída em que toca, não pela padrão. Um kit viva-voz não é fone. Quem deixa a saída aberta sem tocar nada, como o Discord, só se conhece ouvindo: `audio.c` mede o volume de cada um enquanto alguém pergunta e até 2 s depois. Até ter medido 1 s, conta como som.
+- **É uma chamada?** Um programa com o microfone e a saída abertos ao mesmo tempo, ou um app de chamada que está tocando. Quem grava o próprio som do computador, como um programa de efeitos, não usa o microfone. O mesmo programa pode usar dois processos: valem o executável, a unidade em que o GNOME o abriu e o nome. Num Flatpak o número do processo é o de dentro da caixa e se repete entre elas, então vale o nome da caixa. Se o servidor não responde, ninguém sabe, e conta como chamada.
+- **Som por outra saída.** O microfone é comparado com a saída padrão. Enquanto algo toca na sala por outra, o som não prova quem falou (`PlayedSound`).
+- **Calar para ouvir.** `ListeningVolume` é o do Mac. O volume vai a 1/256, que é inaudível: no zero de verdade o servidor esqueceria a diferença entre os lados. O que ele guarda é a saída e a porta, porque a caixa e o fone de um notebook são uma saída só, com um volume para cada.
+- **Sem “Reduzir ruído”.** O módulo de eco e ruído do PipeWire (WebRTC) não ajuda a entender. Palavras certas em 60 frases por caso, lidas pelo Parakeet, sem e com ele: voz limpa 96,5% e 96,0%; ventilador 85,0% e 84,2%; rua 87,6% e 84,5%; música do próprio computador 96,3% e 71,4%. E o primeiro som passa de 18 para 46 ms.
 
 ## Versão nova
 
@@ -183,7 +188,7 @@ gdbus call --session -d org.gnome.Shell -o /dev/versailles/Development -m dev.ve
 
 Um teste do `VersaillesRuntimeTests` que grava um ajuste e o lê em seguida pode falhar ao acaso, cada vez um. É um defeito do Foundation no Linux: com muitos `UserDefaults(suiteName:)` criados ao mesmo tempo, 2 a 3% das gravações se perdem. O app usa um só e não perdeu nenhuma em 40 mil. Sozinho, o teste passa.
 
-O microfone tem um teste próprio, num servidor de som à parte, sem aparelho nenhum: não toca nada e não abre o microfone do computador. Precisa de `pipewire`, `wireplumber`, `pipewire-pulse` e `pactl`.
+O microfone, as chamadas e o volume têm um teste próprio, num servidor de som à parte, sem aparelho nenhum: não toca nada e não abre o microfone do computador. Precisa de `pipewire`, `wireplumber`, `pipewire-pulse`, `pactl` e `pw-play`.
 
 ```sh
 swift build --build-tests && scripts/linux-sound-test.sh
@@ -195,5 +200,6 @@ swift build --build-tests && scripts/linux-sound-test.sh
 - O que o Mac e o Windows têm e aqui ainda não:
   - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
-  - nos Ajustes: o teste de chamar pelo nome e “Reduzir ruído”.
+  - nos Ajustes: o teste de chamar pelo nome.
+- Chamadas: um programa que toca com um atraso maior que meio segundo, como numa caixa de som da rede, e um que põe efeitos também no microfone, que conta como chamada enquanto estiver aberto.
 - Outras versões do GNOME, KDE e outras distribuições.
