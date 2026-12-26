@@ -35,7 +35,7 @@ using Gdiplus::UnitPixel;
 
 constexpr int kSetupWidth = 864, kSetupHeight = 554;
 constexpr int kSetupWideCutoff = 805;
-constexpr int kSetupHeader = 66;
+constexpr int kSetupHeader = 74;
 constexpr int kSetupSideWide = 48, kSetupSideNarrow = 24;
 constexpr int kSetupColumnGap = 28;
 constexpr int kSetupMinStageHeight = 368;
@@ -91,14 +91,13 @@ inline void drawProgressPills(Graphics& g, const RECT& r, int step, int total, c
 }
 
 // The setup header: Versailles ribbon + wordmark on the left. Progress pills live in their own accessible control.
-inline void drawHeader(Graphics& g, const RECT& client, const Color& windowBg, const Color& textColor, UINT dpi) {
-    g.Clear(windowBg);
-    const REAL x = px(34, dpi);
-    const REAL ribbonSize = px(22, dpi);
+inline void drawHeader(Graphics& g, const Color& textColor, UINT dpi, bool wide) {
+    const REAL x = px(wide ? kSetupSideWide - 4 : kSetupSideNarrow, dpi);
+    const REAL ribbonSize = px(28, dpi);
     const REAL headerH = px(kSetupHeader, dpi);
-    const REAL y = (headerH - ribbonSize) / 2.0f;
-    dobra::ribbon(g, x, y, ribbonSize);
-    drawString(g, L"Versailles", RectF(x + ribbonSize + px(8, dpi), 0, px(160, dpi), headerH),
+    dobra::ribbon(g, x, (headerH - ribbonSize) / 2.0f, ribbonSize);
+    g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
+    drawString(g, L"Versailles", RectF(x + ribbonSize + px(7, dpi), 0, px(160, dpi), headerH),
                px(17, dpi), true, textColor, StringAlignmentNear, StringAlignmentCenter);
 }
 
@@ -119,6 +118,7 @@ inline void drawCalendarScene(Graphics& g, const RECT& r, const std::wstring& ex
     const REAL cy = r.top + rh / 2.0f;
 
     const GraphicsState saved = g.Save();
+    g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
     g.TranslateTransform(cx, cy);
     g.ScaleTransform(scale, scale);
 
@@ -214,17 +214,7 @@ inline void drawCalendarScene(Graphics& g, const RECT& r, const std::wstring& ex
                    13.5f, false, dobra::rgb(0xffffff), StringAlignmentNear, StringAlignmentCenter);
     }
 
-    // Small pointer arrow near bottom-left of the calendar.
-    {
-        const GraphicsState ptrState = g.Save();
-        g.TranslateTransform(-112.0f, 42.0f);
-        PointF arrow[] = {{0, 0}, {0, 28}, {7, 22}, {13, 32}, {17, 29}, {11, 19}, {20, 19}};
-        SolidBrush body(dobra::rgb(0x111720));
-        Pen edge(dobra::rgb(0xffffff), 2.0f);
-        g.FillPolygon(&body, arrow, 7);
-        g.DrawPolygon(&edge, arrow, 7);
-        g.Restore(ptrState);
-    }
+    dobra::arrow(g, PointF(-122.0f, 32.0f), 1.0f);
 
     g.Restore(saved);
     (void)dpi;
@@ -239,6 +229,7 @@ inline void drawCalculatorScene(Graphics& g, const RECT& r, bool success, bool l
     const REAL cy = r.top + rh / 2.0f;
 
     const GraphicsState saved = g.Save();
+    g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
     g.TranslateTransform(cx, cy);
     g.ScaleTransform(scale, scale);
     g.RotateTransform(-4.0f);
