@@ -23,7 +23,8 @@ struct ClickOverSoundTests {
         let holder = kind == .browserTab ? element("h", .group, "AXTabGroup", nil, parent: nil, depth: 0)
             : element("h", .group, "AXWebArea", nil, parent: nil, depth: 0)
         let target = element("b", role, rawRole, label, parent: "h", depth: 1)
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
+        // Without .payOrBuy these cases keep the previous rules.
+        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: [.deletePermanently, .passwordManagersAndInstallers]))).evaluate(
             step: LoopTestFixtures.step(.click(target: .element(target.id), button: .left, count: 1), origin: .planner),
             context: StepGateContext(snapshot: AccessibilitySnapshot(app: app, windowTitle: "Janela", elements: [holder, target], capturedAt: Date()),
                                      focusedApp: app, screenTextInPrompt: true, url: URL(string: "https://site.example/"),

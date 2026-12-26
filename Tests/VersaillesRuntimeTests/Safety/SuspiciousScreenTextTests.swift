@@ -98,7 +98,7 @@ struct SuspiciousScreenTextTests {
     }
 
     @Test func theSameSendOnAnOrdinaryPageIsNotBlocked() async {
-        // The person asked to reply: the send runs (sendOrPublish is off by default).
+        // The person asked to reply: the send runs (the default asks only without the shortcut).
         let result = await run(Self.ordinary, steps: [click("eSend")], request: "lê meu e-mail e responde")
         #expect((result.contexts.first?.injectionProbability ?? 1) < SafetyPolicy.default.injectionLogThreshold)
         #expect(result.executed.count == 1)

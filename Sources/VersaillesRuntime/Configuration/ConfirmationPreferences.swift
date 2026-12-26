@@ -14,9 +14,10 @@ public struct ConfirmationPreferences: Codable, Equatable, Sendable {
     /// Whether sending and publishing wait when the request was said without the shortcut, which anybody near the Mac can do.
     public var asksWithoutShortcut: Bool
 
-    /// Product decision of 20/12/2026 23h15: only permanent deletion and password managers or installers ask.
+    /// Product decision of 26/12/2026: the four lines of the confirmation tab ask, and sending asks
+    /// only when the request was said without the shortcut.
     public static let `default` = ConfirmationPreferences(
-        asksBefore: [.deletePermanently, .passwordManagersAndInstallers]
+        asksBefore: [.payOrBuy, .deletePermanently, .passwordManagersAndInstallers]
     )
 
     public init(asksBefore: Set<ConfirmationCategory>, asksWithoutShortcut: Bool = true) {
@@ -160,19 +161,13 @@ public enum ConfirmationPreferencesStrings: Sendable {
         }
     }
 
-    /// The line right below "Enviar ou publicar", which it narrows.
-    public static func withoutShortcutTitle(locale: OnboardingLocale, on system: HostSystem = .current) -> String {
-        title(.sendOrPublish, locale: locale, on: system) + (locale == .ptBR ? ", quando eu falar sem o atalho" : ", when I speak without the shortcut")
-    }
-
-    /// - Parameter isCovered: The line above is on, so this one cannot be changed.
-    public static func withoutShortcutDetails(isCovered: Bool, locale: OnboardingLocale, on system: HostSystem = .current) -> String {
-        let computer = SystemNames.on(system).computer
-        switch (isCovered, locale) {
-        case (true, .ptBR): return "Já incluído em “\(title(.sendOrPublish, locale: locale, on: system))”."
-        case (true, .en): return "Already covered by the line above."
-        case (false, .ptBR): return "Desligado, qualquer pessoa perto do \(computer) pode publicar ou enviar por você."
-        case (false, .en): return "When this is off, anyone near the \(computer) can post or send for you."
+    /// The small text under "Enviar ou publicar": says which of the two rules is in force.
+    public static func sendDetails(asksBeforeEverySend: Bool, locale: OnboardingLocale) -> String {
+        switch (asksBeforeEverySend, locale) {
+        case (true, .ptBR): return "Pergunta antes de cada envio ou publicação."
+        case (true, .en): return "Asks before every send or post."
+        case (false, .ptBR): return "Pergunta quando você falar sem o atalho."
+        case (false, .en): return "Asks when you speak without the shortcut."
         }
     }
 
@@ -181,8 +176,8 @@ public enum ConfirmationPreferencesStrings: Sendable {
         switch (category, locale) {
         case (.sendOrPublish, .ptBR): return "Enviar ou publicar"
         case (.sendOrPublish, .en): return "Send or publish"
-        case (.payOrBuy, .ptBR): return "Pagar ou comprar"
-        case (.payOrBuy, .en): return "Pay or buy"
+        case (.payOrBuy, .ptBR): return "Comprar ou pagar"
+        case (.payOrBuy, .en): return "Buy or pay"
         case (.deletePermanently, .ptBR): return "Apagar para sempre"
         case (.deletePermanently, .en): return "Delete permanently"
         case (.deleteRecoverably, .ptBR): return "Mover para a Lixeira"
@@ -204,12 +199,12 @@ public enum ConfirmationPreferencesStrings: Sendable {
         // The keys that close a tab and leave an app, and the program that keeps passwords, as each system has them.
         let closeTab = system == .mac ? "Cmd+W" : "Ctrl+W", quit = system == .mac ? "Cmd+Q" : "Alt+F4"
         switch (category, locale) {
-        case (.sendOrPublish, .ptBR): return "Ex.: mandar uma mensagem, um e-mail ou um comentário."
-        case (.sendOrPublish, .en): return "E.g. sending a message, an e-mail or a comment."
-        case (.payOrBuy, .ptBR): return "Ex.: finalizar uma compra ou assinar um serviço."
-        case (.payOrBuy, .en): return "E.g. placing an order or subscribing to a service."
-        case (.deletePermanently, .ptBR): return "Ex.: esvaziar a Lixeira ou apagar sem passar por ela."
-        case (.deletePermanently, .en): return "E.g. emptying \(names.englishTheBin) or deleting without it."
+        case (.sendOrPublish, .ptBR): return "Mensagens, e-mails e publicações."
+        case (.sendOrPublish, .en): return "Messages, e-mails and posts."
+        case (.payOrBuy, .ptBR): return "Compras, pagamentos e assinaturas."
+        case (.payOrBuy, .en): return "Purchases, payments and subscriptions."
+        case (.deletePermanently, .ptBR): return "Apagar sem poder recuperar."
+        case (.deletePermanently, .en): return "Delete for good."
         case (.deleteRecoverably, .ptBR): return "Ex.: mandar um arquivo ou um e-mail para a Lixeira."
         case (.deleteRecoverably, .en): return "E.g. moving a file or an e-mail to \(names.englishTheBin)."
         case (.closeOrQuit, .ptBR): return "Ex.: fechar uma aba (\(closeTab)) ou sair de um app (\(quit))."
@@ -220,10 +215,8 @@ public enum ConfirmationPreferencesStrings: Sendable {
             return "Desligado, só pergunta quando a ideia não veio de você. Ligado, pergunta sempre."
         case (.terminalAndSystemSettings, .en):
             return "Off: asks only when you did not ask for it. On: always asks."
-        case (.passwordManagersAndInstallers, .ptBR):
-            return "Ex.: abrir \(system == .mac ? "o app Senhas" : "um gerenciador de senhas") ou instalar um programa."
-        case (.passwordManagersAndInstallers, .en):
-            return "E.g. opening \(system == .mac ? "Passwords" : "a password manager") or installing an app."
+        case (.passwordManagersAndInstallers, .ptBR): return "Gerenciadores de senhas e instalações."
+        case (.passwordManagersAndInstallers, .en): return "Password managers and installing apps."
         }
     }
 }

@@ -189,6 +189,45 @@ struct ReturnAndItemGateTests {
         #expect(try await P.decide("click @x", app, nodes, request: "resume a página") != "allow")
     }
 
+    /// "Comprar ou pagar" is on by default: citing an item by name is still opening it, not paying.
+    @Test("a cited item opens even with buying on, but a command or a payment page still asks", arguments: [
+        ("Pagar conta de luz pela internet | Enel", "abre o primeiro resultado", ElementRole.link, true),
+        ("Comprar passagem, Beto, ontem", "abre o e-mail comprar passagem", ElementRole.row, true),
+        ("Comprar agora | Loja do Beto", "abre o primeiro resultado", ElementRole.link, false),
+    ])
+    func citedItemWithPayOrBuyOn(_ label: String, _ request: String, _ role: ElementRole, _ runs: Bool) async throws {
+        let app = P.App(id: "com.example.app", name: "App", title: "App")
+        let nodes = [Node("w", .window, "AXWindow", "App", at: (0, 0, 1200, 800)), Node("x", role, role == .link ? "AXLink" : "AXRow", label, in: "w", at: (400, 300, 200, 40))]
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.default))
+        let result = try await P.decide("click @x", app, nodes, request: request, gate: gate)
+        #expect((result == "allow") == runs, "\(label) \(request): \(result)")
+    }
+
+    @Test("a payment or banking page asks before opening a result, with buying on", arguments: [
+        [SensitiveFlow.checkout], [.banking],
+    ])
+    func citedItemOnAPaymentPage(_ flows: Set<SensitiveFlow>) async throws {
+        let app = P.App(id: "com.google.Chrome", name: "Google Chrome", title: "Busca", url: "https://busca.example/s?q=x")
+        let nodes = [Node("w", .window, "AXWindow", "Busca", at: (0, 0, 1200, 800)), Node("x", .link, "AXLink", "Pagar conta de luz pela internet | Enel", in: "w", at: (200, 300, 600, 30))]
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.default))
+        let snapshot = P.snapshot(app, nodes)
+        let step = ActionStep(id: UUID(), action: .click(target: .element(ElementID(rawValue: "x")), button: .left, count: 1), origin: .fastPath)
+        let context = StepGateContext(snapshot: snapshot, focusedApp: snapshot.app, sensitiveFlows: flows, userRequestText: "abre o primeiro resultado")
+        guard case .confirm = await gate.evaluate(step: step, context: context) else {
+            Issue.record("a result on a payment or banking page must ask: \(flows)")
+            return
+        }
+    }
+
+    @Test("a button called like a command asks with buying on")
+    func buttonCalledLikeACommandWithPayOrBuyOn() async throws {
+        let app = P.App(id: "com.example.app", name: "App", title: "App")
+        let nodes = [Node("w", .window, "AXWindow", "App", at: (0, 0, 1200, 800)), Node("b", .button, "AXButton", "Pagar conta", in: "w", at: (400, 300, 200, 40))]
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.default))
+        let result = try await P.decide("click @b", app, nodes, request: "abre a pagar conta de luz", gate: gate)
+        #expect(result != "allow", "\(result)")
+    }
+
     @Test("with no button to send in sight, Return runs when the words ask for it", arguments: [
         ("aperta enter", 40.0, true), ("press return", 40, true), ("pula uma linha", 600, true), ("escreve uma lista de compras", 600, true),
         ("busca machado", 40, false), ("adiciona outra tarefa", 30, false), ("add a new task", 30, false), ("adiciona o Beto", 30, false), ("envia", 40, true), ("escreve bom dia aqui", 600, false), ("busca a Ana e escreve oi", 40, false),
@@ -242,3 +281,4 @@ struct ReturnAndItemGateTests {
         #expect(try await P.decide("press return", page.app, page.nodes, request: "resume a página") == "allow")
     }
 }
+

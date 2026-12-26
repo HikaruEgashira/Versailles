@@ -84,7 +84,8 @@ struct PaidFollowTests {
                     case let .continuous(request, _): return .continuous(request)
                     }
                 }),
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
+                // Without .payOrBuy these cases keep the previous rules.
+                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: [.deletePermanently, .passwordManagersAndInstallers]))),
                 executor: executor, observer: page, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 mediaPlayback: Silence()),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)),

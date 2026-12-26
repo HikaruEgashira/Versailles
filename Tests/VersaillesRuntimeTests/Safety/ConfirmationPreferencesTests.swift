@@ -16,7 +16,7 @@ struct ConfirmationPreferencesTests {
     // MARK: Model and store
 
     @Test func defaultAsksOnlyBeforePermanentDeletionAndPasswordsOrInstallers() {
-        #expect(ConfirmationPreferences.default.asksBefore == [.deletePermanently, .passwordManagersAndInstallers])
+        #expect(ConfirmationPreferences.default.asksBefore == [.payOrBuy, .deletePermanently, .passwordManagersAndInstallers])
     }
 
     @Test func missingOrUnreadableValueReadsAsTheDefault() {
@@ -88,18 +88,16 @@ struct ConfirmationPreferencesTests {
 
     // MARK: Texts
 
-    @Test func theLineAboutTheShortcutIsNamedAfterTheOneAboveIt() {
+    @Test func theSmallTextSaysWhichRuleOfSendIsInForce() {
         typealias Strings = ConfirmationPreferencesStrings
         for locale in OnboardingLocale.allCases {
-            #expect(Strings.withoutShortcutTitle(locale: locale).hasPrefix(Strings.title(.sendOrPublish, locale: locale) + ", "))
+            #expect(!Strings.sendDetails(asksBeforeEverySend: true, locale: locale).isEmpty)
+            #expect(!Strings.sendDetails(asksBeforeEverySend: false, locale: locale).isEmpty)
         }
-        #expect(Strings.withoutShortcutTitle(locale: .ptBR) == "Enviar ou publicar, quando eu falar sem o atalho")
-        #expect(Strings.withoutShortcutTitle(locale: .en) == "Send or publish, when I speak without the shortcut")
-        #expect(Strings.withoutShortcutDetails(isCovered: false, locale: .ptBR, on: .mac)
-            == "Desligado, qualquer pessoa perto do Mac pode publicar ou enviar por você.")
-        #expect(Strings.withoutShortcutDetails(isCovered: false, locale: .en, on: .mac) == "When this is off, anyone near the Mac can post or send for you.")
-        #expect(Strings.withoutShortcutDetails(isCovered: true, locale: .ptBR) == "Já incluído em “Enviar ou publicar”.")
-        #expect(Strings.withoutShortcutDetails(isCovered: true, locale: .en) == "Already covered by the line above.")
+        #expect(Strings.sendDetails(asksBeforeEverySend: true, locale: .ptBR) == "Pergunta antes de cada envio ou publicação.")
+        #expect(Strings.sendDetails(asksBeforeEverySend: false, locale: .ptBR) == "Pergunta quando você falar sem o atalho.")
+        #expect(Strings.sendDetails(asksBeforeEverySend: true, locale: .en) == "Asks before every send or post.")
+        #expect(Strings.sendDetails(asksBeforeEverySend: false, locale: .en) == "Asks when you speak without the shortcut.")
     }
 
     @Test func everyCategoryHasATitleAndAnExampleInBothLanguages() {

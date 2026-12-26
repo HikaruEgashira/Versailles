@@ -7,7 +7,8 @@ import VersaillesCore
 @Suite("One action per request")
 struct OneActionPerRequestTests {
     private let mail = AppRef(bundleID: "com.apple.mail", name: "Mail", pid: 41)
-    private let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+    // Without .payOrBuy these cases keep the previous rules.
+    private let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: [.deletePermanently, .passwordManagersAndInstallers])))
 
     /// Runs `titles` as clicks (or a line such as "press cmd+w") in one turn; true for each that ran unasked.
     private func run(_ steps: [String], _ request: String, turn: UUID? = UUID(), typing: String? = nil, flows: Set<SensitiveFlow> = []) async throws -> [Bool] {

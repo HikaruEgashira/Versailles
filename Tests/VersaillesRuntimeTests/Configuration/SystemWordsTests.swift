@@ -90,8 +90,7 @@ struct SystemWordsTests {
         shown.append(ConfiguredProviderType.apple.defaultDisplayName(on: .windows))
         shown.append(ConfiguredProvider.appleSpeech(on: .windows).displayName ?? "")
         for locale in OnboardingLocale.allCases {
-            shown.append(ConfirmationPreferencesStrings.withoutShortcutTitle(locale: locale, on: .windows))
-            shown += [true, false].map { ConfirmationPreferencesStrings.withoutShortcutDetails(isCovered: $0, locale: locale, on: .windows) }
+            shown += [true, false].map { ConfirmationPreferencesStrings.sendDetails(asksBeforeEverySend: $0, locale: locale) }
             for category in ConfirmationCategory.allCases {
                 shown.append(ConfirmationPreferencesStrings.title(category, locale: locale, on: .windows))
                 shown.append(ConfirmationPreferencesStrings.example(category, locale: locale, on: .windows))

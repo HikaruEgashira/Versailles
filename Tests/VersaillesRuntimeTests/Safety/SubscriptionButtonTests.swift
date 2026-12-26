@@ -54,7 +54,9 @@ struct SubscriptionButtonTests {
             screen.elements[index].help = page.help
             screen.elements[index].value = page.value
         }
-        let preferences = InMemoryConfirmationPreferencesStore(page.asksBefore.map { ConfirmationPreferences(asksBefore: $0) } ?? .default)
+        // Without .payOrBuy a plan button that only opens its page runs, as before the new default.
+        let preferences = InMemoryConfirmationPreferencesStore(page.asksBefore.map { ConfirmationPreferences(asksBefore: $0) }
+            ?? ConfirmationPreferences(asksBefore: [.deletePermanently, .passwordManagersAndInstallers]))
         let decision = await SafetyStepGate(preferencesStore: preferences).evaluate(
             step: LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: origin),
             context: StepGateContext(

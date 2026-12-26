@@ -18,7 +18,8 @@ struct WhoSpokeGateTests {
         let snapshot = AccessibilitySnapshot(app: mail, windowTitle: "Entrada", elements: [button], capturedAt: Date(),
                                              focusedElement: isLine ? button.id : nil)
         let action = try #require(Action(line: isLine ? step : "click @b"))
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        // Without .payOrBuy these cases keep the previous rules.
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: [.deletePermanently, .passwordManagersAndInstallers])))
         return await gate.evaluate(
             step: ActionStep(id: UUID(), action: action, origin: origin),
             context: StepGateContext(snapshot: snapshot, focusedApp: mail, screenTextInPrompt: origin == .planner,

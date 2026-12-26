@@ -7,7 +7,8 @@ import VersaillesCore
 @Suite("Money by other names than buying")
 struct MoneyByOtherNamesTests {
     private func runs(_ label: String, _ said: String, _ speaker: RequestSpeaker, origin: ActionOrigin = .fastPath) async -> Bool {
-        let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.default))
+        // Without .payOrBuy these cases keep the previous rules.
+        let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: [.deletePermanently, .passwordManagersAndInstallers])))
         let context = StepGateContext(
             snapshot: PostScreens.screen("Início", [PostScreens.button("b", label, at: 20, 300)]), focusedApp: PostScreens.app, screenTextInPrompt: origin == .planner,
             url: URL(string: "https://site.example/inicio"), userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: true)
