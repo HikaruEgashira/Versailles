@@ -22,6 +22,11 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
         "org.gnome.settings": ["System Settings", "Settings", "Ajustes", "Configurações", "Definições", "gnome-control-center"],
         "org.gnome.nautilus": ["Files", "Arquivos", "Ficheiros", "Gerenciador de arquivos", "File manager"],
         "org.gnome.texteditor": ["Text Editor", "Editor de texto", "gedit", "Bloco de notas", "Notepad"],
+        // In Portuguese too: a session in English knows them only by the English name, whatever language the person speaks.
+        "org.gnome.calculator": ["Calculator", "Calculadora"], "org.gnome.calendar": ["Calendar", "Calendário"],
+        "org.gnome.clocks": ["Clocks", "Relógios"], "org.gnome.contacts": ["Contacts", "Contatos"],
+        "org.gnome.loupe": ["Image Viewer", "Visualizador de imagens"], "org.gnome.papers": ["Document Viewer", "Visualizador de documentos"],
+        "org.gnome.diskutility": ["Disks", "Discos"],
         "org.gnome.ptyxis": ["Terminal"], "org.gnome.console": ["Terminal"], "org.gnome.terminal": ["Terminal"],
         "google-chrome": ["Google Chrome", "Chrome"], "com.google.chrome": ["Google Chrome", "Chrome"],
         "firefox_firefox": ["Firefox"], "firefox": ["Firefox"], "org.mozilla.firefox": ["Firefox"],

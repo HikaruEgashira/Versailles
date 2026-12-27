@@ -126,6 +126,17 @@ struct LinuxApplicationsTests {
         #expect(who("Word") == "libreoffice-writer")
     }
 
+    @Test("A program is opened by its Portuguese name in a session in English, exactly and with no guess",
+          arguments: [("Calculadora", "org.gnome.Calculator", "Calculator"), ("Calendário", "org.gnome.Calendar", "Calendar"),
+                      ("Relógios", "org.gnome.clocks", "Clocks"), ("Arquivos", "org.gnome.Nautilus", "Files")])
+    func portugueseNamesInEnglish(_ said: String, _ id: String, _ name: String) {
+        let apps = LinuxApplicationController.applications([entry(id, "Name=\(name)")].reduce(into: [:]) { $0[$1.0] = $1.1 }, languages: ["en"])
+        // A sum "na calculadora", and a step of the model, carry the name that was said: it is taken as it is, unlike in "abre a Calculadora".
+        let resolver = InstalledAppResolver(apps: apps, aliases: LinuxApplicationController.aliases)
+        #expect(resolver.resolveExact(name: said)?.bundleID == id)
+        #expect(resolver.resolveExact(name: name)?.bundleID == id)
+    }
+
     @Test("An installed program keeps its name from its likeness")
     func realOnesFirst() {
         let apps = LinuxApplicationController.applications(Dictionary(uniqueKeysWithValues: [

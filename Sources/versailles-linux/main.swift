@@ -12,6 +12,7 @@ let help = """
       probe [--app <name>]         what the program in front (or another) shows, as Versailles reads it
       windows                      the programs with a window
       screenshot <file> [--png]    the picture a provider would receive, password fields painted over
+                 [--times <n>]     n of them in a row, <file>-1.jpg and on, as small as a request sends them, with the time of each part
       run "<request>" [--quiet]    does what is asked, as the app does; --quiet shows nothing on the screen
       open <name>                  opens a program, or brings it to the front
       say "<text>"                 speaks with the voice of the system
@@ -65,7 +66,18 @@ func main() async throws {
         for app in try await LinuxApplicationController().runningApplications() { print("\(app.pid)\t\(app.bundleID ?? "-")\t\(app.name)") }
     case "screenshot":
         let format: CaptureFormat = flag("--png", in: &arguments) ? .png : .jpeg(quality: 0.85)
+        let times = option("--times", in: &arguments).flatMap(Int.init)
         guard let file = arguments.first else { throw Refused(words: help) }
+        if let times {
+            let source = LinuxScreenSource(reader: reader)
+            for number in 1...max(1, times) {
+                let frame = try await source.capture(CaptureConfiguration(
+                    maxDimension: 768, format: .jpeg(quality: 0.55), idleFPS: 1, activeFPS: 1, changeThreshold: 0, excludeOwnWindows: true, showsCursor: false))
+                try frame.image.data.write(to: URL(fileURLWithPath: "\(file)-\(number).jpg"))
+                try await Task.sleep(for: .milliseconds(300))
+            }
+            return
+        }
         let began = ContinuousClock.now
         let frame = try await LinuxScreenSource(reader: reader).capture(CaptureConfiguration(
             maxDimension: 1600, format: format, idleFPS: 1, activeFPS: 1, changeThreshold: 0, excludeOwnWindows: true, showsCursor: true))

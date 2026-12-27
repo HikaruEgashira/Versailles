@@ -54,12 +54,16 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
     }
 
     private func take(_ config: CaptureConfiguration) async throws -> (frame: ScreenFrame, pixels: Pixels) {
+        var times = StageTimes()
         let state = try await shell.state()
+        times.end("state")
         // One reading ends before the picture and the other starts after it: a field that moved in between is in different places in them.
         let before = await reader.hidden(in: state)
-        guard var whole = Self.decode(try await shell.picture(cursor: config.showsCursor)) else {
-            throw VersaillesError.system(operation: "capture.decode", code: 0)
-        }
+        times.end("read")
+        let png = try await shell.picture(cursor: config.showsCursor)
+        times.end("picture")
+        guard var whole = Self.decode(png) else { throw VersaillesError.system(operation: "capture.decode", code: 0) }
+        times.end("decode")
         let asked = config.display.map { Int($0.rawValue) - 1 }
         guard let index = asked.flatMap({ state.screens.indices.contains($0) ? $0 : nil })
             ?? state.screens.firstIndex(where: \.primary) ?? state.screens.indices.first else {
@@ -70,19 +74,41 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
         let origin = Point(x: screens.map(\.minX).min()!, y: screens.map(\.minY).min()!)
         let scale = Double(whole.width) / max(1, screens.map(\.maxX).max()! - origin.x)
         // What moved while the picture was taken, with its window or inside it, is covered where it was and where it is.
-        let secrets = await LinuxAccessibilityReader.Hidden.paint(before: before, after: reader.hidden(in: try await shell.state()))
+        let now = try await shell.state()
+        times.end("state again")
+        let secrets = await LinuxAccessibilityReader.Hidden.paint(before: before, after: reader.hidden(in: now))
+        times.end("read again")
         func inPixels(_ rect: Rect) -> Rect {
             Rect(x: (rect.minX - origin.x) * scale, y: (rect.minY - origin.y) * scale, width: rect.size.width * scale, height: rect.size.height * scale)
         }
         Self.cover(secrets.map(inPixels), in: &whole)
         let area = screens[index]
         let pixels = Self.scaled(Self.cropped(whole, to: inPixels(area)), maxDimension: config.maxDimension)
+        times.end("paint and scale")
         guard let (data, type) = Self.encode(pixels, config.format) else { throw VersaillesError.system(operation: "capture.encode", code: 0) }
+        times.end("encode")
+        WindowsTrace.log("picture \(times.line)")
         let id = lock.withLock { () -> UInt64 in defer { nextFrameID += 1 }; return nextFrameID }
         return (ScreenFrame(
             id: id, display: DisplayID(rawValue: UInt32(index + 1)), capturedAt: Date(), frameInPoints: area,
             scale: Double(pixels.width) / max(1, area.size.width),
             image: ImagePayload(data: data, mimeType: type, pixelWidth: pixels.width, pixelHeight: pixels.height), changeRatio: nil), pixels)
+    }
+
+    /// How long each part of a picture took, for the diagnostic log: times only.
+    struct StageTimes {
+        private let began = ContinuousClock.now
+        private var last = ContinuousClock.now
+        private var parts: [String] = []
+
+        mutating func end(_ stage: String) {
+            let now = ContinuousClock.now
+            parts.append("\(stage)=\(Self.milliseconds(last.duration(to: now)))")
+            last = now
+        }
+
+        var line: String { "ms=\(Self.milliseconds(began.duration(to: last))) " + parts.joined(separator: ", ") }
+        private static func milliseconds(_ time: Duration) -> Int { Int((time / .milliseconds(1)).rounded()) }
     }
 
     // MARK: Pictures

@@ -25,6 +25,12 @@ final class AccessibilityBus: Sendable {
         func leave(_ window: Accessible) { empty.insert(window) }
         /// The names on the bus whose process is known.
         var processes: [String: Int32] = [:]
+        /// What the programs are made with, by their name on the bus, which no other gets after them.
+        var toolkits: [String: String] = [:]
+        func learn(_ toolkit: String, of name: String) { toolkits[name] = toolkit }
+        /// The windows of GTK 4 that had a password at some time, or something of another program.
+        var secretive: Set<Accessible> = []
+        func keep(_ window: Accessible) { secretive.insert(window) }
 
         func bus() async throws -> SessionBus {
             if let opening { return try await opening.value }
@@ -409,8 +415,19 @@ final class AccessibilityBus: Sendable {
 
     /// What a program is made with.
     func toolkit(of object: Accessible) async -> String {
+        if let known = await connection.toolkits[object.program] { return known }
         let program = Accessible(program: object.program, path: "/org/a11y/atspi/accessible/root")
-        return await property(program, "org.a11y.atspi.Application", "ToolkitName")?.text ?? ""
+        guard let told = await property(program, "org.a11y.atspi.Application", "ToolkitName")?.text, !told.isEmpty else { return "" }
+        await connection.learn(told, of: object.program)
+        return told
+    }
+
+    /// What a few questions tell of the passwords in a window of GTK 4. Of the other programs, some leave things out of the list.
+    private func verdict(on window: Accessible, toolkit: String) async -> AccessibleListing.Verdict {
+        guard toolkit == "GTK" else { return .unsure(passwords: [], unread: []) }
+        let cache = Accessible(program: window.program, path: "/org/a11y/atspi/cache")
+        return await AccessibleListing.verdict(on: window, list: { try? await ask(cache, "org.a11y.atspi.Cache", "GetItems", timeout: .seconds(2)) },
+                                               children: { await together($0) { ($0, await self.childrenTold(by: $0)) } })
     }
 
     func process(of object: Accessible) async -> Int32? {
@@ -464,8 +481,7 @@ final class AccessibilityBus: Sendable {
         let windows = await siblings(of: menu), shown = windows.filter(\.mayShow)
         guard let one = shown.first, Self.isToldWithItsWindow(menu, among: windows, toolkit: await toolkit(of: one.object)) else { return false }
         return await together(shown) {
-            let tree = await self.tree(from: $0.object, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true, pastItsEdges: true)
-            return Self.passwords(in: tree) == []
+            await self.passwords(in: $0.object, toolkit: self.toolkit(of: $0.object), isEnlarged: isEnlarged, pastItsEdges: true) == []
         }.allSatisfy { $0 }
     }
 
@@ -674,10 +690,32 @@ final class AccessibilityBus: Sendable {
             // With no page that shows, a dialog or a menu of the browser, there is no telling whether it looked: read as any other window.
             if found.sawAPage { return found.fields }
         }
-        let tree = await tree(from: window, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true)
-        // A window of Chrome is there for a page: one that names none did not tell it yet.
-        if isNormal, toolkit == "Chromium", !tree.nodes.contains(where: { $0.role == AccessibleKind.webDocument }) { return nil }
-        return Self.passwords(in: tree)
+        return await passwords(in: window, toolkit: toolkit, isEnlarged: isEnlarged, hasAPage: isNormal && toolkit == "Chromium")
+    }
+
+    /// The places of the passwords in a window, read object by object when a few questions do not tell that it has none.
+    /// - Parameter hasAPage: a window of Chrome is there for a page: one that names none did not tell it yet.
+    private func passwords(in window: Accessible, toolkit: String, isEnlarged: Bool, hasAPage: Bool = false, pastItsEdges: Bool = false) async -> [Rect]? {
+        var passwords: [Accessible] = [], unread: [Accessible] = []
+        // Where a password is matters as soon as the picture is taken: with one there, no question goes before the ones about its place.
+        if await !connection.secretive.contains(window) {
+            switch await verdict(on: window, toolkit: toolkit) {
+            case .clear: return []
+            case .lost: return nil
+            case let .unsure(had, untold): (passwords, unread) = (had, untold)
+            }
+        }
+        let tree = await tree(from: window, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true, pastItsEdges: pastItsEdges)
+        if hasAPage, !tree.nodes.contains(where: { $0.role == AccessibleKind.webDocument }) { return nil }
+        let fields = Self.passwords(in: tree)
+        if toolkit == "GTK", !passwords.isEmpty || !unread.isEmpty || fields?.isEmpty == false { await connection.keep(window) }
+        return Self.missing(from: tree, passwords: passwords, unread: unread).isEmpty ? fields : nil
+    }
+
+    /// What was in a window a moment ago, and so may be in the picture, and is not in what was read of it: gone, out of sight, or a password no longer one.
+    static func missing(from tree: Tree, passwords: [Accessible], unread: [Accessible]) -> [Accessible] {
+        let read = Set(tree.nodes.map(\.object)), secret = Set(tree.nodes.filter(\.isSecret).map(\.object))
+        return passwords.filter { !secret.contains($0) } + unread.filter { !read.contains($0) }
     }
 
     /// A password field, a page or a frame of one, as a browser tells it. Without `role`, `isEmpty` or `place` it did not say.
