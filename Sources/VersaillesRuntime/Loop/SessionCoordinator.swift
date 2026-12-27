@@ -580,6 +580,8 @@ public actor SessionCoordinator {
     private var requestStop: (generation: UInt64, transcript: Transcript, activity: StopListeningActivity, task: Task<Void, Never>)?
     /// What is being heard was said long ago, and is asked about before it is done (``LateRequest``). Then, the turn that asks.
     private var isHearingLate = false, lateTurn: UInt64?
+    /// What an interruption still closes, and how many microphones opened: it closes none that opened after it.
+    private var microphoneClosing: Task<Void, Never>?, microphonesOpened = 0
     /// Who waits in ``whenTheRequestEnds()``.
     private(set) var nextInLine = 0
     /// What the assistant is saying aloud now, so a stop word of its own is not taken for the person's.
@@ -1057,6 +1059,14 @@ public actor SessionCoordinator {
     /// ``stop()`` closes only a microphone that is open: one on its way would open after it, with nobody left to close it.
     private func openMicrophone(locale: String) async throws {
         guard !hasStopped else { throw CancellationError() }
+        let generation = activeTurnGeneration
+        while let closing = microphoneClosing {
+            await closing.value
+            if microphoneClosing == closing { microphoneClosing = nil }
+            // Stopped again meanwhile, with nothing open yet to close.
+            guard activeTurnGeneration == generation, !hasStopped else { throw CancellationError() }
+        }
+        microphonesOpened &+= 1
         try await dependencies.voice.startListening(locale: locale, format: configuration.defaultAudioFormat)
         if hasStopped { await dependencies.voice.stopListening() }
     }
@@ -1269,7 +1279,7 @@ public actor SessionCoordinator {
             || state == .thinking
             || state == .acting
             || state == .awaitingConfirmation
-        let closesStopListener = continuousRun != nil
+        let closesStopListener = continuousRun != nil, openedBefore = microphonesOpened
 
         interruptedResetTask?.cancel()
         interruptedResetTask = nil
@@ -1323,8 +1333,11 @@ public actor SessionCoordinator {
         let stopVoiceTask = Task {
             await self.dependencies.voice.stopSpeaking()
         }
-        if !keepsMicrophone, state == .listening || wasActive {
-            await dependencies.voice.stopListening()
+        // Whoever pressed the shortcut as this was told has a microphone of their own by now, or waits for this one to close.
+        if !keepsMicrophone, microphonesOpened == openedBefore, state == .listening || wasActive {
+            let closing = Task { [voice = dependencies.voice] in await voice.stopListening() }
+            microphoneClosing = closing
+            await closing.value
         }
         if let stopping {
             await stopping.value

@@ -63,6 +63,7 @@ private func makeR8Coordinator(
     router: any TurnRouter,
     observer: any Observer = FakeObserver(),
     voice: any VoiceIO = FakeVoiceIO(),
+    overlay: any Overlay = LoopFakeOverlay(),
     configuration: SessionCoordinatorConfiguration = SessionCoordinatorConfiguration(
         turnTimeLimit: .milliseconds(120),
         interruptedDisplayDuration: .milliseconds(60)
@@ -79,7 +80,7 @@ private func makeR8Coordinator(
             executor: FakeStepExecutor(),
             observer: observer,
             voice: voice,
-            overlay: LoopFakeOverlay(),
+            overlay: overlay,
             journal: journal,
             eventBus: bus,
             confirmPresent: confirmPresent
@@ -257,6 +258,59 @@ struct SessionCoordinatorR8Tests {
         _ = await listening.value
         #expect(await !voice.isOpen)
     }
+
+    /// A key stops the request, and right after it the shortcut goes down.
+    @Test("a microphone opened while an interruption is still being shown stays open")
+    func anInterruptionLeavesTheNextMicrophoneAlone() async {
+        let voice = ClosesLate(), overlay = LoopFakeOverlay(), shown = LoopLatch()
+        await voice.closing.open()
+        await overlay.onShow { if $0 == .interrupted { await shown.enterAndWait() } }
+        let harness = makeR8Coordinator(router: FakeTurnRouter { _, _ in .ignore }, voice: voice, overlay: overlay)
+        #expect(await harness.coordinator.beginListening())
+        let stopping = Task { await harness.coordinator.interrupt(source: .userKeyboard) }
+        #expect(await shown.waitUntilEntered())
+        #expect(await harness.coordinator.beginListening())
+        await shown.open()
+        await stopping.value
+        #expect(await voice.isOpen)
+        #expect(await harness.coordinator.state == .listening)
+        await harness.coordinator.stop()
+    }
+
+    @Test("and one that comes while the last one closes waits for it", arguments: [false, true])
+    func theNextMicrophoneWaitsForTheOneThatCloses(isStoppedAgain: Bool) async {
+        let voice = ClosesLate()
+        let harness = makeR8Coordinator(router: FakeTurnRouter { _, _ in .ignore }, voice: voice)
+        #expect(await harness.coordinator.beginListening())
+        let stopping = Task { await harness.coordinator.interrupt(source: .userKeyboard) }
+        #expect(await voice.closing.waitUntilEntered())
+        let next = Task { await harness.coordinator.beginListening() }
+        #expect(await waitUntil { await harness.coordinator.state == .listening })
+        let again = isStoppedAgain ? Task { await harness.coordinator.interrupt(source: .userKeyboard) } : nil
+        if isStoppedAgain { #expect(await waitUntil { await harness.coordinator.wasStopped }) }
+        #expect(await voice.opens == 1)
+        await voice.closing.open()
+        await stopping.value
+        await again?.value
+        #expect(await next.value)
+        #expect(await voice.isOpen == !isStoppedAgain)
+        await harness.coordinator.stop()
+    }
+}
+
+/// What it takes to close is felt by whoever opens it meanwhile.
+private actor ClosesLate: VoiceIO {
+    nonisolated let events = AsyncStream<VoiceEvent> { _ in }
+    nonisolated let errors = AsyncStream<VersaillesError> { _ in }
+    let closing = LoopLatch()
+    private(set) var isOpen = false, opens = 0
+    func startListening(locale: String, format: AudioFormat) async throws { (isOpen, opens) = (true, opens + 1) }
+    func stopListening() async {
+        await closing.enterAndWait()
+        isOpen = false
+    }
+    func speak(_ text: String, voice: String?, locale: String) async throws {}
+    func stopSpeaking() async {}
 }
 
 /// A voice told to close before its microphone is open has nothing to close, and opens it after.
