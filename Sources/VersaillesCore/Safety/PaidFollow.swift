@@ -19,6 +19,9 @@ public enum PaidFollow {
         texts(of: element).contains { firstWord(of: $0).map { $0 == "subscribe" || $0.hasPrefix("inscrev") } == true } && sells(dialog)
     }
 
+    /// Whether `element` says that it follows somebody, for free or not.
+    public static func mayFollow(_ element: ScreenElement?) -> Bool { element.map(isToFollow) == true }
+
     /// Whether pressing `target` may pay, for whoever asked only to follow ("se inscreve", "subscribe"). The gate already reads
     /// it as paying or buying, so only a button that opens with the verb that follows, and charges nothing, says otherwise.
     static func pays(_ target: TargetContext) -> Bool {
@@ -45,7 +48,7 @@ public enum PaidFollow {
     private static let leadingIn: Set<String> = ["clique", "clica", "click", "aqui", "here", "para", "pra", "to", "se"]
 
     /// A price by the month, or a payment going on. Money off for whoever signs up ("R$ 20 na primeira compra") is no price.
-    private static func sells(_ dialog: String) -> Bool {
+    public static func sells(_ dialog: String) -> Bool {
         SecretPatternMatcher.containsMatch(regex: byTheMonth, in: SafetyTextAnalysis.normalized(dialog)) || SubscriptionButton.tellsOfAPayment(dialog)
     }
 

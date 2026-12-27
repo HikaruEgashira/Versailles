@@ -8,6 +8,9 @@ import VersaillesCore
 struct WhoSpokeGateTests {
     private let mail = AppRef(bundleID: "com.apple.mail", name: "Mail", pid: 41)
 
+    /// These take money, and "Comprar ou pagar" asks whoever it was.
+    private static let spends: Set<String> = ["Comprar", "Pagar", "Apostar"]
+
     /// `step` is a line of the action grammar, or the title of a button to click.
     private func allows(_ step: String, _ request: String, _ speaker: RequestSpeaker, origin: ActionOrigin = .planner) async throws -> Bool {
         let isLine = Action(line: step) != nil
@@ -31,7 +34,7 @@ struct WhoSpokeGateTests {
         ("Pagar", "paga a conta"), ("Apagar", "apaga essa mensagem"), ("press cmd+q", "fecha o Mail"),
     ])
     func asksWhenItMayBeAVideo(_ step: String, _ request: String) async throws {
-        #expect(try await allows(step, request, .person), "the person's own request runs as before")
+        #expect(try await allows(step, request, .person) == !Self.spends.contains(step), "the person's own request runs, but for a purchase")
         for speaker in [RequestSpeaker.anyone, .overheard] { #expect(try await !allows(step, request, speaker), "\(speaker)") }
     }
 
@@ -75,7 +78,7 @@ struct WhoSpokeGateTests {
     ])
     func buttonsThatCommit(_ button: String) async throws {
         #expect(try await !allows(button, "clica em \(button)", .loudspeaker))
-        #expect(try await allows(button, "clica em \(button)", .person))
+        #expect(try await allows(button, "clica em \(button)", .person) == !Self.spends.contains(button))
     }
 
     @Test("an installer or an archive waits too", arguments: ["dmg", "pkg", "zip"])
@@ -103,7 +106,7 @@ struct WhoSpokeGateTests {
     ])
     func aCallInSilence(_ step: String, _ request: String, runs: Bool) async throws {
         #expect(try await allows(step, request, .caller) == runs)
-        #expect(try await allows(step, request, .person))
+        #expect(try await allows(step, request, .person) == !Self.spends.contains(step))
     }
 
     @Test func whoMayHaveSpoken() {

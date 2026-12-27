@@ -116,12 +116,27 @@ enum ItemName {
         return parts.contains(where: isSaid) && !parts.contains { saysCommand($0, hasPrice: hasPrice) && !isSaid($0) }
     }
 
+    /// Whether `element` is a line of a list with more about the item in it ("Comprar passagem, Beto, ontem"), or an event drawn as a button
+    /// outside a page, and the words are not to buy it. A price makes it a thing for sale.
+    static func isAnItem(_ element: ScreenElement, onAPage: Bool, in intent: RequestIntent) -> Bool {
+        let parts = parts(of: element)
+        guard parts.count > 1, !isUrgent(element), !intent.asksToPay, !intent.asksToPress(parts) else { return false }
+        if [.row, .cell, .list].contains(element.role) { return true }
+        return !onAPage && parts.dropFirst().contains(where: saysWhen) && isCited(element, in: intent)
+    }
+
+    /// "Agora" and "clique" are of a button, whatever else its name says.
+    static func isUrgent(_ element: ScreenElement) -> Bool {
+        !Set(parts(of: element).flatMap { RequestIntent.words($0) }).isDisjoint(with: urgent)
+    }
+    private static let urgent: Set<String> = ["agora", "ja", "now", "clique", "click", "pix"]
+
     /// The title of a page in a list of results, long and followed by the name of its site: "Pagar conta de luz pela
     /// internet | Enel". With a price or "agora" in it, it is a button.
     private static func isPageOfThatName(_ element: ScreenElement, parts: [String]) -> Bool {
         guard element.role == .link, parts.count > 1, !SafetyTextAnalysis.namesAnAmount(element) else { return false }
         let words = parts.flatMap { RequestIntent.words($0) }
-        return words.count >= 6 && Set(words).isDisjoint(with: ["agora", "ja", "now", "clique", "click", "pix"])
+        return words.count >= 6 && Set(words).isDisjoint(with: urgent)
     }
 
     private static func parts(of element: ScreenElement, apart separators: String = ",|:;()–—•·") -> [String] {

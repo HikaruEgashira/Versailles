@@ -77,6 +77,7 @@ public struct SafetyGate: Sendable {
             || context.injectionProbability.map({ !($0 < policy.injectionLogThreshold) }) == true
         if isSuspected || speaker == .loudspeaker {
             context.target.opensAnotherPage = false
+            context.target.leadsToAnotherPage = false
             // Nor is what a thing is called taken for a name because of the application it is in (`ItemName.isTheirs`).
             context.target.element?.app = nil
         }

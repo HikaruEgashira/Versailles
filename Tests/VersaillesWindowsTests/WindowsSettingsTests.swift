@@ -145,9 +145,16 @@ extension SettingsLine {
             "privacy.history": { PrivacySettings.isUsingBrowserHistory(in: $0.defaults) ? "1" : "0" },
             "privacy.log": { $0.defaults.bool(forKey: FailureLogStore.defaultsKey) ? "1" : "0" },
         ]
-        read["confirm.withoutShortcut"] = { UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asksWithoutShortcut ? "1" : "0" }
-        for category in ConfirmationCategory.allCases {
-            read["confirm.\(category.rawValue)"] = { UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asks(before: category) ? "1" : "0" }
+        for category in ConfirmationCategory.visible {
+            if category == .sendOrPublish {
+                read["confirm.\(category.rawValue)"] = {
+                    UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asksWhenSaidWithoutShortcut ? "1" : "0"
+                }
+            } else {
+                read["confirm.\(category.rawValue)"] = {
+                    UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asks(before: category) ? "1" : "0"
+                }
+            }
         }
         return read
     }()
@@ -220,7 +227,7 @@ extension SettingsLine {
         let bench = try Bench()
         defer { bench.end() }
         let factory = await bench.settings.lines
-        await bench.settings.take("confirm.payOrBuy\t1")
+        await bench.settings.take("confirm.payOrBuy\t0")
         await bench.settings.take("confirm.deletePermanently\t0")
         #expect(await bench.settings.lines != factory)
         await bench.settings.take("confirm.restore\t")

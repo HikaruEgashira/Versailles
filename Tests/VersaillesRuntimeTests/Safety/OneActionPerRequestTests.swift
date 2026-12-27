@@ -9,8 +9,12 @@ struct OneActionPerRequestTests {
     private let mail = AppRef(bundleID: "com.apple.mail", name: "Mail", pid: 41)
     private let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
 
+    /// Buying asks at each press by itself: what a second one does shows with that line off.
+    private let runsUnasked = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(
+        .init(asksBefore: [.deletePermanently, .passwordManagersAndInstallers])))
+
     /// Runs `titles` as clicks (or a line such as "press cmd+w") in one turn; true for each that ran unasked.
-    private func run(_ steps: [String], _ request: String, turn: UUID? = UUID(), typing: String? = nil, flows: Set<SensitiveFlow> = []) async throws -> [Bool] {
+    private func run(_ steps: [String], _ request: String, turn: UUID? = UUID(), typing: String? = nil, flows: Set<SensitiveFlow> = [], gate other: SafetyStepGate? = nil) async throws -> [Bool] {
         var result: [Bool] = []
         for step in steps {
             let isKey = step.hasPrefix("press ")
@@ -21,7 +25,7 @@ struct OneActionPerRequestTests {
             let snapshot = AccessibilitySnapshot(app: mail, windowTitle: "Entrada", elements: [button], capturedAt: Date(),
                                                  focusedElement: isKey ? button.id : nil)
             let action = try #require(Action(line: isKey ? step : typing.map { "type \"\($0)\" @b" } ?? "click @b"))
-            let decision = await gate.evaluate(
+            let decision = await (other ?? gate).evaluate(
                 step: ActionStep(id: UUID(), action: action, origin: .planner),
                 context: StepGateContext(snapshot: snapshot, focusedApp: mail, screenTextInPrompt: true,
                                          clipboard: ClipboardAssessment(isEmpty: false, textLength: 4),
@@ -36,7 +40,8 @@ struct OneActionPerRequestTests {
         (["Comprar", "Comprar"], "compra esse livro"), (["press cmd+v", "press cmd+v"], "cola aqui"),
     ])
     func secondAsks(_ steps: [String], _ request: String) async throws {
-        #expect(try await run(steps, request) == [true, false])
+        #expect(try await run(steps, request) == (steps == ["Comprar", "Comprar"] ? [false, false] : [true, false]))
+        #expect(try await run(steps, request, gate: runsUnasked) == [true, false])
     }
 
     @Test("the words may ask for more than one", arguments: [
@@ -64,7 +69,8 @@ struct OneActionPerRequestTests {
     @Test("a text sent to a button counts as the click on it", arguments: ["oi", "oi, tudo bem"])
     func typedOnAButton(_ text: String) async throws {
         #expect(try await run(["Enviar", "Enviar"], "manda oi pra Ana", typing: text) == [true, false])
-        #expect(try await run(["Comprar", "Comprar"], "compra esse livro", typing: text) == [true, false])
+        #expect(try await run(["Comprar", "Comprar"], "compra esse livro", typing: text) == [false, false])
+        #expect(try await run(["Comprar", "Comprar"], "compra esse livro", typing: text, gate: runsUnasked) == [true, false])
         #expect(try await run(["Enviar", "Enviar", "Enviar"], "manda oi pra Ana e pro Beto", typing: text) == [true, true, false])
         #expect(try await run(["Próximo", "Próximo"], "manda oi pra Ana", typing: text) == [true, true])
         // With a Return of its own, nobody asked for all that it may do.

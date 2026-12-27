@@ -35,19 +35,22 @@ enum GateScreen {
     static func gate() -> SafetyStepGate { SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()) }
 
     static func decide(_ line: String, _ app: App, _ nodes: [Node], request: String, gate: SafetyStepGate = gate(),
-                       turn: UUID = UUID(), clipboard: String? = "texto comum") async throws -> String {
+                       turn: UUID = UUID(), clipboard: String? = "texto comum", address: String? = nil) async throws -> String {
         let snapshot = snapshot(app, nodes)
         let step = ActionStep(id: UUID(), action: try #require(Action(line: line), "\(line)"), origin: .planner)
         let page = WebPageFacts(url: app.url.flatMap(URL.init(string:)))
         let extra = await SessionGateEnrichment(
             readClipboard: { clipboard }, readPage: { _ in page },
-            readDeclaration: { _ in ApplicationDeclaration(category: app.category, editsDocuments: app.edits) }
+            readDeclaration: { _ in ApplicationDeclaration(category: app.category, editsDocuments: app.edits) },
+            readAddress: { _ in address.flatMap(URL.init(string:)) }
         ).enrichment(for: step, snapshot: snapshot)
-        let decision = await gate.evaluate(step: step, input: SafetyStepGateInput(
+        var input = SafetyStepGateInput(
             snapshot: snapshot, focusedApp: snapshot.app, clipboard: extra.clipboard, screenTextInPrompt: true, url: extra.url,
             sensitiveFlows: extra.sensitiveFlows, userRequestText: request,
             turnID: turn,
-            isWebPage: extra.isWebPage))
+            isWebPage: extra.isWebPage)
+        input.linkAddress = extra.linkAddress
+        let decision = await gate.evaluate(step: step, input: input)
         switch decision {
         case .allow: return "allow"
         case let .confirm(request, _, _, _): return "ASK[\(request.summary)]"

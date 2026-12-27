@@ -23,19 +23,16 @@ struct ConfirmationSettingsView: View {
                         .buttonStyle(SetupButtonStyle())
                         .disabled(model.preferences == .default)
                 }
-                ForEach(ConfirmationSettingsModel.lines, id: \.self) { line in
+                ForEach(model.lines, id: \.self) { line in
                     switch line {
                     case let .category(category):
-                        row(Strings.title(category, locale: locale), Strings.example(category, locale: locale), Binding(
-                            get: { model.preferences.asks(before: category) },
+                        let detail = category == .sendOrPublish
+                            ? Strings.sendDetails(asksBeforeEverySend: model.coversWithoutShortcut, locale: locale)
+                            : Strings.example(category, locale: locale)
+                        row(Strings.title(category, locale: locale), detail, Binding(
+                            get: { isOn(for: category) },
                             set: { model.set($0, for: category) }
                         ))
-                    case .withoutShortcut:
-                        let isCovered = model.coversWithoutShortcut
-                        row(Strings.withoutShortcutTitle(locale: locale), Strings.withoutShortcutDetails(isCovered: isCovered, locale: locale), Binding(
-                            get: { model.preferences.asksWhenSaidWithoutShortcut },
-                            set: { model.setAsksWithoutShortcut($0) }
-                        ), isLocked: isCovered)
                     }
                 }
                 Text(Strings.sectionFooter(locale: locale)).font(.caption).foregroundStyle(.secondary)
@@ -49,7 +46,11 @@ struct ConfirmationSettingsView: View {
         .onAppear { model.load() }
     }
 
-    private func row(_ title: String, _ example: String, _ isOn: Binding<Bool>, isLocked: Bool = false) -> some View {
+    private func isOn(for category: ConfirmationCategory) -> Bool {
+        category == .sendOrPublish ? model.preferences.asksWhenSaidWithoutShortcut : model.preferences.asks(before: category)
+    }
+
+    private func row(_ title: String, _ example: String, _ isOn: Binding<Bool>) -> some View {
         let selected = isOn.wrappedValue
         let ask = Strings.ask(locale: locale)
         return HStack(spacing: 12) {
@@ -62,7 +63,6 @@ struct ConfirmationSettingsView: View {
             Spacer(minLength: 10)
             Toggle(ask, isOn: isOn)
             .toggleStyle(SetupSwitch())
-            .disabled(isLocked)
             .fixedSize()
             .accessibilityLabel("\(title), \(ask)")
             .accessibilityHint(Text(example))

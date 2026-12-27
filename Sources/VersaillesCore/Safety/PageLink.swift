@@ -51,6 +51,25 @@ public enum PageLink {
         return RiskClassifier.classifyClickLike(context: SafetyContext(target: TargetContext(element: element), now: .distantPast)).1 == [.send]
     }
 
+    /// The same for a link whose name pays or buys: the address tells a result to read from a way to pay.
+    public static func saysItPays(_ element: ScreenElement?) -> Bool {
+        guard let element, element.role == .link else { return false }
+        let reasons = RiskClassifier.classifyClickLike(context: SafetyContext(target: TargetContext(element: element), now: .distantPast)).1
+        return reasons.contains(.payment) || reasons.contains(.purchase)
+    }
+
+    /// Whether a whole piece of the address is where one pays: "/checkout", "?action=buy". "/comprar-passagens" is a page to read.
+    public static func leadsToAPayment(_ address: URL?) -> Bool {
+        guard let address else { return false }
+        var pieces = (address.host?.split(separator: ".") ?? []).map(String.init)
+        pieces += address.path.split(separator: "/").map(String.init)
+        for item in URLComponents(url: address, resolvingAgainstBaseURL: false)?.queryItems ?? [] { pieces += [item.name, item.value ?? ""] }
+        return pieces.contains { paying.contains(SafetyTextAnalysis.normalized($0).filter(\.isLetter)) }
+    }
+    private static let paying: Set<String> = [
+        "checkout", "pay", "paynow", "payment", "buy", "buynow", "purchase", "placeorder", "pagar", "pagamento", "comprar", "compraragora", "finalizarcompra", "finalizarpedido",
+    ]
+
     /// The site and the page in it, of an ordinary web address.
     private static func place(_ url: URL) -> [String]? {
         guard ["http", "https"].contains(url.scheme?.lowercased()), var host = url.host?.lowercased(), !host.isEmpty else { return nil }

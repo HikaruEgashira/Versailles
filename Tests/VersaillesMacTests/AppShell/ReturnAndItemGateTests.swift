@@ -164,7 +164,10 @@ struct ReturnAndItemGateTests {
     func resultByPlace(_ label: String, _ request: String, _ runs: Bool) async throws {
         let app = P.App(id: "com.google.Chrome", name: "Google Chrome", title: "Busca", url: "https://busca.example/s?q=x")
         let nodes = [Node("w", .window, "AXWindow", "Busca", at: (0, 0, 1200, 800)), Node("x", .link, "AXLink", label, in: "w", at: (200, 300, 600, 30))]
-        #expect((try await P.decide("click @x", app, nodes, request: request) == "allow") == runs)
+        #expect((try await P.decide("click @x", app, nodes, request: request, address: "https://outro.example/conta-de-luz") == "allow") == runs)
+        // Without its own address nobody knows that it only opens a page: "Comprar ou pagar" asks.
+        #expect(try await P.decide("click @x", app, nodes, request: request) != "allow")
+        #expect(try await P.decide("click @x", app, nodes, request: request, address: "https://outro.example/checkout") != "allow")
     }
 
     @Test("a link or a row that pays asks on any page of a shop", arguments: [

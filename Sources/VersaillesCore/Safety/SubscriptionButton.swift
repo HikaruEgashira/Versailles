@@ -105,7 +105,7 @@ public enum SubscriptionButton {
 
     /// Whether `text` is only the card that will be charged: "Visa •••• 4242", "Mastercard final 4242". People tell of a card in
     /// longer sentences, and "Final 2026" is a match.
-    static func isACard(_ text: String) -> Bool {
+    public static func isACard(_ text: String) -> Bool {
         let name = SafetyTextAnalysis.normalized(text), words = RequestIntent.words(name)
         guard words.count <= cardWords else { return false }
         return matches(text, hiddenNumber) || matches(name, endOfACard) && (isAWayToPay(text) || !words.contains { matches($0, #"^(19|20)\d\d$"#) })

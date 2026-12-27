@@ -95,6 +95,10 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var mayTakeAPayment = true
     /// The target is a link whose own address is another page (`PageLink`): pressing it goes there and sends nothing.
     public var opensAnotherPage = false
+    /// The target is a link to another page, which is not where one pays, whatever its name says. Only `PurchaseClick` looks at it.
+    public var leadsToAnotherPage = false
+    /// The screen shows a card or what is charged by the month beside a button that follows somebody. Only `PurchaseClick` looks at it.
+    public var showsAPayment = false
     /// What is around the target may make sending pay, erase or accept something (`SendingPlace`). True when nobody looked.
     public var mayDoMoreThanSend = true
     /// What the screen shows around the target. Text of the screen is in it, so it is not encoded.

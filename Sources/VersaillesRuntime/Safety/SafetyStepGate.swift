@@ -286,6 +286,13 @@ public struct SafetyStepGate: StepGate {
         }
     }
 
+    /// Whether what was read of the screen has a card or a price by the month in it. A long profile is never read whole, and is no reason to ask.
+    private static func showsAPayment(_ snapshot: AccessibilitySnapshot?) -> Bool {
+        snapshot?.elements.contains { element in
+            [element.title, element.label, element.value].contains { $0.map { PaidFollow.sells($0) || SubscriptionButton.isACard($0) } == true }
+        } == true
+    }
+
     /// `target` with what is around it that may decide about `step`: the button its key stands for and, where the person chose not to be
     /// asked, whether sending may do something else too.
     private func lookingAround(
@@ -293,7 +300,7 @@ public struct SafetyStepGate: StepGate {
     ) async -> TargetContext {
         var target = target
         // The address of the page is the outer one's: a link of a page inside it may lead to that same page.
-        if (Self.pages(around: target.element, in: snapshot) ?? 1) > 1 { target.opensAnotherPage = false }
+        if (Self.pages(around: target.element, in: snapshot) ?? 1) > 1 { (target.opensAnotherPage, target.leadsToAnotherPage) = (false, false) }
         func reasons(_ step: ActionStep, _ target: TargetContext) -> [SafetyReason] {
             RiskClassifier.classify(step: step, context: SafetyContext(target: target, now: .distantPast)).reasons
         }
@@ -509,6 +516,7 @@ public struct SafetyStepGate: StepGate {
         target.dialogText = input.snapshot.flatMap { DialogText.around(element, in: $0) }
         target.mayShowADialog = input.snapshot.map { $0.truncated || $0.elements.contains(where: DialogText.isDialog) } ?? true
         target.opensAnotherPage = input.isWebPage && element?.role == .link && PageLink.opensAnotherPage(input.linkAddress, from: input.url)
+        target.leadsToAnotherPage = target.opensAnotherPage && !PageLink.leadsToAPayment(input.linkAddress)
         target.system = system
         // What is looked for around a key is what the key does there.
         let known = step.read(at: target)
@@ -522,6 +530,7 @@ public struct SafetyStepGate: StepGate {
         target.surroundings = StepSurroundingsReader.read(
             known, target: element, focus: focusedSnapshotElement, flows: input.sensitiveFlows, again: input.again, in: input.snapshot)
         if SubscriptionButton.opensAPlan(element) { target.mayTakeAPayment = Self.mayTakeAPayment(input.snapshot) }
+        if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot) }
         // The rest of the screen is worth reading only when it may decide: for a step that sends, with the question off.
         if let snapshot = input.snapshot {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,

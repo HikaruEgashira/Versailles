@@ -150,8 +150,8 @@ struct ClickOverSoundTests {
         for name in Self.realControls { #expect(await Self.runs(name, .button, speaker), "\(name)") }
     }
 
-    @Test("the person asked: none of it asks", arguments: commits + harmless)
-    func thePersonIsNeverAsked(label: String, kind: Kind) async {
-        #expect(await Self.runs(label, kind, .person), "\(label)")
+    @Test("the person asked: only what buys asks", arguments: commits + harmless)
+    func thePersonIsAskedOnlyWhereItBuys(label: String, kind: Kind) async {
+        #expect(await Self.runs(label, kind, .person) == !["Fechar pedido", "Quero assinar"].contains(label), "\(label)")
     }
 }

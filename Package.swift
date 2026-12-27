@@ -126,6 +126,7 @@ let shared = sharedVoice + sharedScreen + sharedShell + sharedUpdates
 let sharedTests: [String] = [
     "VersaillesMacTests/AppShell/ChatGPTSignInTests.swift",
     "VersaillesMacTests/AppShell/ConfirmationSettingsTests.swift",
+    "VersaillesMacTests/AppShell/FourLinesSettingsTests.swift",
     "VersaillesMacTests/AppShell/HoldToTalkTests.swift",
     "VersaillesMacTests/AppShell/InvocationLiveSpeechTests.swift",
     "VersaillesMacTests/AppShell/UnwrittenCallCuttingTests.swift",

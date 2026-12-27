@@ -190,7 +190,7 @@ public struct SessionGateEnrichment: StepGateContextEnrichmentProvider {
             if flows.contains(.checkout), WebPageClassifier.isOnlyAHeadline(url: page?.url, title: title, snapshot: snapshot) {
                 result.headlineFlows.insert(.checkout)
             }
-            if let link = Self.pressed(step.action, in: snapshot), PageLink.saysItSends(link) {
+            if let link = Self.pressed(step.action, in: snapshot), PageLink.saysItSends(link) || PageLink.saysItPays(link) {
                 result.linkAddress = await readAddress(link)
             }
         }
