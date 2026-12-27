@@ -148,6 +148,9 @@ struct UiEngine {
     std::vector<uint32_t> pillLastPixels;
     int32_t pillLastWidth = 0, pillLastHeight = 0, pillLastX = 0, pillLastY = 0, pillLastOk = 0;
     uint32_t pillLastError = 0;
+    uint64_t pillPresents = 0, pillRefused = 0;
+    uint32_t pillFirstError = 0;
+    ULONGLONG pillLastAt = 0;
     /// Pill button hit rects in layered-window client coords, set by renderPill.
     RECT pillApproveRectLocal{};
     RECT pillDenyRectLocal{};
@@ -428,6 +431,12 @@ void presentLayered(HWND hwnd, LayeredSurface& surface, int x, int y) {
         g_engine->pillLastY = y;
         g_engine->pillLastOk = ok ? 1 : 0;
         g_engine->pillLastError = lastError;
+        g_engine->pillPresents += 1;
+        g_engine->pillLastAt = GetTickCount64();
+        if (!ok) {
+            g_engine->pillRefused += 1;
+            if (!g_engine->pillFirstError) g_engine->pillFirstError = lastError;
+        }
         return;
     }
     UpdateLayeredWindow(hwnd, surface.screenDC, &dst, &size, surface.memDC, &src, 0, &blend, ULW_ALPHA);
@@ -3392,6 +3401,19 @@ int versailles_win_ui_pill_last_present(uint32_t** out_pixels, int32_t* out_widt
     *out_y = e->pillLastY;
     *out_ok = e->pillLastOk;
     *out_error = e->pillLastError;
+    return 1;
+}
+
+int versailles_win_ui_pill_state(uintptr_t* out_window, uint64_t* out_presents, uint64_t* out_refused,
+                                 uint32_t* out_first_error, uint64_t* out_age_ms) {
+    UiEngine* e = g_engine;
+    if (!e || !out_window || !out_presents || !out_refused || !out_first_error || !out_age_ms) return 0;
+    std::lock_guard<std::mutex> lock(e->pillRectMutex);
+    *out_window = reinterpret_cast<uintptr_t>(e->pillHwnd);
+    *out_presents = e->pillPresents;
+    *out_refused = e->pillRefused;
+    *out_first_error = e->pillFirstError;
+    *out_age_ms = e->pillLastAt ? GetTickCount64() - e->pillLastAt : 0;
     return 1;
 }
 

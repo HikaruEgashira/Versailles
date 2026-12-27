@@ -138,6 +138,15 @@ private func pillFailureLine(_ window: HWND, presented: (pixels: [UInt32], ok: B
     return "\(presentedText), composition=\(compositionText), session=\(sessionText), remote=\(GetSystemMetrics(Int32(SM_REMOTESESSION)) != 0), monitors=\(GetSystemMetrics(SM_CMONITORS)), primary=\(monitorText), affinity=\(affinityText) (excluded=\(DWORD(WDA_EXCLUDEFROMCAPTURE)))"
 }
 
+/// Proof only (#779): printed by the native side, in this test's turn with the captures of the app.
+private func probeBlackPill(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x: Int, y: Int)]) {
+    var rect = RECT()
+    GetWindowRect(window, &rect)
+    let at = points(Int(rect.right - rect.left), Int(GetDpiForWindow(window)))
+    let xs = at.map { Int32($0.x) }, ys = at.map { Int32($0.y) }
+    OwnWindows.leftOut([]) { _ in versailles_win_ui_pill_probe(UInt(bitPattern: window), xs, ys, Int32(at.count)) }
+}
+
 private func colours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x: Int, y: Int)]) -> [UInt32] {
     var r = RECT()
     guard GetWindowRect(window, &r), r.right > r.left, r.bottom > r.top else { return [] }
@@ -543,6 +552,7 @@ extension WindowsPillTests {
         }
         let border = await stillColours(window, borderPoints)
         let lums = border.map { Int((($0 & 0xFF) + (($0 >> 8) & 0xFF) + (($0 >> 16) & 0xFF)) / 3) }
+        if lums.allSatisfy({ $0 == 0 }) { probeBlackPill(window, borderPoints) }
         try #require(!border.isEmpty, "could not read the visible pill with PrintWindow and GetPixel")
         if lums.allSatisfy({ $0 == 0 }) {
             // Black is never a colour to accept from PrintWindow. The verdict comes from the drawing.
@@ -560,25 +570,6 @@ extension WindowsPillTests {
         }
         let maxJump = zip(lums, lums.dropFirst()).map { abs($0 - $1) }.max() ?? 0
         #expect(maxJump < 25, "light border should blend smoothly, max step was \(maxJump)")
-    }
-
-    /// #779, the warning half: the screen copy may come black on a machine with no usable composition
-    /// (GitHub runner), so this test only records it. The delivered drawing is the verdict above; a black
-    /// delivered drawing still fails `lightGlassBorderBlendsSmoothly`.
-    @Test func lightGlassBorderPrintWindowBlackIsReported() async throws {
-        let pill = ShownPill()
-        defer { pill.host.stop() }
-        await pill.overlay.show(state: .thinking, detail: nil)
-        _ = await ShownPill.says { $0.contains("Pensando") }
-        let window = try #require(ownWindow("VersaillesPill"))
-        let borderPoints: (_ width: Int, _ dpi: Int) -> [(x: Int, y: Int)] = { width, dpi in
-            (width / 2 - 40 * dpi / 96...width / 2 + 40 * dpi / 96).map { ($0, 18 * dpi / 96 + 1) }
-        }
-        let border = await stillColours(window, borderPoints)
-        if border.isEmpty || border.allSatisfy({ $0 == 0 }) {
-            let presented = pillLastPresentedColours(window, borderPoints)
-            Issue.record("screen-copy-black: \(pillFailureLine(window, presented: presented))", severity: .warning)
-        }
     }
 
     /// A12: open-microphone pill shows countdown, widens for live words and explanation, and closes on click.

@@ -331,6 +331,12 @@ int versailles_win_ui_pill_line_width(const char* detail_utf8, int* room);
 // was put. 1 when a frame is kept, 0 when none is.
 int versailles_win_ui_pill_last_present(uint32_t** out_pixels, int32_t* out_width, int32_t* out_height,
                                         int32_t* out_x, int32_t* out_y, int32_t* out_ok, uint32_t* out_error);
+// Proof only (#779): the window the pill is drawn into, how many frames were handed to it and refused, and how
+// long ago the last one was. 0 when there is no UI.
+int versailles_win_ui_pill_state(uintptr_t* out_window, uint64_t* out_presents, uint64_t* out_refused,
+                                 uint32_t* out_first_error, uint64_t* out_age_ms);
+// Proof only (#779): prints what the screen, the drawing and the process look like. The points are in window coordinates.
+void versailles_win_ui_pill_probe(uintptr_t window, const int32_t* xs, const int32_t* ys, int32_t count);
 // The agent's own mouse and lookups by point must reach the app under the pill, never the pill's buttons: call it
 // right before each. The pill takes the mouse again 400 ms after the last call. Without a UI it does nothing.
 void versailles_win_ui_let_input_through(void);
