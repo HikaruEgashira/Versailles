@@ -38,7 +38,7 @@ enum DictatedWords: Equatable {
         let closing = closingQuote(of: said.text)
         // With something to write before it.
         return said.words[..<end].indices.dropFirst().contains { at in
-            guard ["no", "na", "in", "into", "on"].contains(said.words[at]), closing.map({ said.tokens[at].range.lowerBound > $0 }) != false else { return false }
+            guard ["no", "na", "nas", "nos", "in", "into", "on"].contains(said.words[at]), closing.map({ said.tokens[at].range.lowerBound > $0 }) != false else { return false }
             var name = said.words[(at + 1)..<end].drop { ["o", "a", "the", "meu", "minha", "my", "app", "aplicativo", "programa"].contains($0) }
             if name.last == "app" { name = name.dropLast() }
             return !name.isEmpty && isApplication(name.joined(separator: " "))
