@@ -112,6 +112,45 @@ struct OpenThenOrderTests {
         #expect(place?.application?.displayName == "Bloco de Notas" && place?.content == .words("comprar pão"), "\(String(describing: place))")
     }
 
+    @Test("The application named after the words, or switched to, as when it is opened", arguments: [
+        ("escreve bom dia no Editor de Texto", "com.apple.TextEdit", "bom dia"), ("Escreve bom dia no Editor de Texto.", "com.apple.TextEdit", "bom dia"),
+        ("por favor escreve bom dia no TextEdit, por favor", "com.apple.TextEdit", "bom dia"), ("no Editor de Texto, escreve bom dia", "com.apple.TextEdit", "bom dia"),
+        ("escreve comprar pão nas notas", "com.apple.Notes", "comprar pão"), ("digita teste 123 no Notas", "com.apple.Notes", "teste 123"),
+        ("write good morning in TextEdit", "com.apple.TextEdit", "good morning"), ("in TextEdit, type good morning", "com.apple.TextEdit", "good morning"), ("type see you soon into TextEdit", "com.apple.TextEdit", "see you soon"),
+        ("muda para o Editor de Texto e escreve bom dia", "com.apple.TextEdit", "bom dia"), ("vai pro Notas e digita bom dia", "com.apple.Notes", "bom dia"),
+        ("volta para o Notas e anota comprar leite", "com.apple.Notes", "comprar leite"), ("troca pro Editor de Texto e escreve oi", "com.apple.TextEdit", "oi"),
+        ("switch to TextEdit and write good morning", "com.apple.TextEdit", "good morning"), ("go to Notes and type good morning", "com.apple.Notes", "good morning"),
+        ("go back to Notes and write call John", "com.apple.Notes", "call John"),
+    ])
+    func namedOrSwitchedTo(_ text: String, _ bundleID: String, _ words: String) {
+        let place = engine().textPlace(in: text)
+        #expect(place?.application?.bundleID == bundleID && place?.isOnlyInApplication == true, "\(text): \(String(describing: place))")
+        #expect(place?.content == .words(words), "\(text): \(String(describing: place?.content))")
+    }
+
+    /// The same things asked with the application at the other end: nothing is typed word for word that was to be made, placed or told apart.
+    @Test("With the application named after them, what is for the model still is", arguments: forTheModel)
+    func stillForTheModel(_ text: String) {
+        for (opening, after) in [("abre o Notas e ", " no Notas"), ("open Notes and ", " in Notes")] where text.hasPrefix(opening) {
+            let said = String(text.dropFirst(opening.count)) + after
+            #expect(engine().textPlace(in: said).map { if case .words = $0.content { false } else { true } } != false,
+                    "\(said): \(String(describing: engine().textPlace(in: said)))")
+        }
+    }
+
+    @Test("Asked, of an application that holds no text, or with no words", arguments: [
+        "você escreve bom dia no Notas?", "escreve bom dia no Mail", "escreve bom dia no Slack", "digita ls no Terminal", "escreve no Notas",
+        "escreve bom dia no Notas e fecha", "escreve isso no Editor de Texto", "escreve um poema no Editor de Texto", "muda para o Mail e escreve bom dia",
+        "muda o Notas e escreve bom dia", "muda para o Notas e escreve um poema",
+        "escreve uma nota no Notas", "escreve um lembrete nas notas", "escreve uma carta curta no Word", "escreve sobre o mar no Notas",
+        "abre o Notas e escreve sobre o mar", "muda para o Notas e escreve para a Maria", "write about the sea in Notes",
+        "escreve o que está na tela no Notas", "escreve a resposta nas notas",
+        "no Notas, escreve uma nota", "no Notas, escreve o que está na tela",
+    ])
+    func notWordForWord(_ text: String) {
+        #expect(engine().textPlace(in: text).map { if case .words = $0.content { false } else { true } } != false, "\(text)")
+    }
+
     // MARK: - What stays with the model
 
     /// Texts to make, texts that are somewhere, another order after, a place inside the application, words nobody types as they are.

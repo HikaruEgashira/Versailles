@@ -105,9 +105,9 @@ struct LiveSpeechPauseTests {
 
     // MARK: Reversible actions do not wait (21/12/2026: "rola para baixo" acted 1.4 s after it was said)
 
-    /// Apple corrects nothing once a burst is over; Parakeet may still, when it reads again at the pause.
+    /// Neither Apple nor the Mac's Parakeet corrects what has rested this long; the one on Windows may, when it reads again at the pause.
     @Test(arguments: ["Rola para baixo", "Scroll down", "Pausa o vídeo", "Vai para o fim da página", "Vai para o topo"],
-          [("parakeet-local", 300), ("apple-speech", 150)])
+          [("windows-parakeet", 300), ("parakeet-local", 150), ("apple-speech", 150)])
     func aReversibleRequestRunsOnceItsWordsHoldStill(_ text: String, by recognizer: (id: String, rest: Int)) {
         var live = coordinator()
         _ = live.ingest(transcript(text, by: recognizer.id))

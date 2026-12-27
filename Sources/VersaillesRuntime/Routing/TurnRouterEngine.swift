@@ -117,8 +117,13 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         planParser: StreamingPlanParser = StreamingPlanParser(),
         decisionBatchBuilder: DecisionBatchBuilder = DecisionBatchBuilder(),
         jevOnly: JevOnlyPlanner? = nil,
-        plannerSpeculationEnabled: Bool = PlannerSpeculationSettings.isEnabled()
+        plannerSpeculationEnabled: Bool = PlannerSpeculationSettings.isEnabled(),
+        settings: Set<SystemSettingKind> = []
     ) {
+        // A setting nothing here can change is read as any other request, and goes to the model.
+        var fastPath = fastPath
+        fastPath.config.settings = settings
+
         self.jevOnly = jevOnly
         self.plannerSpeculationEnabled = plannerSpeculationEnabled
         self.configuration = configuration

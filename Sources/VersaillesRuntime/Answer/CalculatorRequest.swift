@@ -11,6 +11,8 @@ struct CalculatorRequest: Equatable {
     let keys: String
     /// The result as a display may write it. Nil for one that a display would cut, which nobody can check.
     let results: Set<String>?
+    /// "… e me diz quanto é": what to say once the display shows it. Nil when only the sum was asked for.
+    var told: String?
 
     /// On the steps of such a request.
     static let rationale = "sum on the calculator"
@@ -26,10 +28,13 @@ struct CalculatorRequest: Equatable {
         + #"[,.]?(?: e| and)?(?: depois| entao| then)? "# + asking + #" (.+?)(?: n[ao] (?:calculadora|calculator))?$"#
     /// "… na calculadora"
     private static let placing = "^" + asking + #" (.+?) (?:na|no|in the|on the) "# + calculator + "$"
+    /// "… e me diz quanto é", "…, quanto dá?", "… and tell me the result": at the end of the request.
+    private static let telling = #"[,.]?(?: e| and)?(?: depois| entao| then)? (?:(?:me )?(?:diz|diga|fala|fale)(?: me)? (?:quanto (?:e|da|deu)|(?:qual (?:e|da) )?o resultado)"#
+        + #"|quanto (?:e|da|deu)|tell me (?:the result|the answer|how much (?:that|it) is|what it is)|how much is (?:that|it))$"#
     private static let leadIns = #"^(?:(?:versailles|por favor|pode|please)[,]? )+"#
 
     static func read(_ request: String, locale: String) -> CalculatorRequest? {
-        let text = plain(request)
+        let whole = plain(request), text = whole.replacing(pattern: telling, with: ""), isToTell = text != whole
         let name: String, sum: String
         if let found = groups(opening, in: text) {
             (name, sum) = (found[0], found[1])
@@ -40,9 +45,9 @@ struct CalculatorRequest: Equatable {
         }
         guard let answer = SpokenArithmetic.answer("calcula " + sum, locale: locale), let keys = answer.keys else { return nil }
         let results = SeenDone.written(answer.value.value), isOnlyDone = text.has(pattern: #"\b(?:"# + doing + #")\b(?! a conta de )"#)
-        // "…, quanto dá?": the result is to be told as well.
-        guard !isOnlyDone || results != nil && !sum.has(pattern: #"\b(?:quanto|how|what)\b"#) else { return nil }
-        return CalculatorRequest(appName: name.capitalized, keys: keys, results: results)
+        // "Faz quanto é…" is not this; and what is to be told has to be seen on the display first.
+        guard !isOnlyDone || results != nil && !sum.has(pattern: #"\b(?:quanto|how|what)\b"#), !isToTell || results != nil else { return nil }
+        return CalculatorRequest(appName: name.capitalized, keys: keys, results: results, told: isToTell ? answer.text : nil)
     }
 
     /// `request` with no accents, no marks at its ends and none of the words of courtesy before it.

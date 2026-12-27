@@ -1,10 +1,16 @@
 import Foundation
+import VersaillesPlatform
 
 /// The volume of the outputs of this Mac, by the unique name each keeps across launches. `SystemSoundOutput` is the real one.
 public protocol SoundOutput: Sendable {
     /// The output in use, when lowering it helps the microphone and can be undone. Nil for headphones, for one with no
     /// volume of its own and while it is muted.
     func outputToLower() -> String?
+    /// An explicit request also applies to headphones and muted outputs.
+    func currentOutput() -> String?
+    /// Only a request that names a level takes the mute off: listening leaves it alone.
+    func isMuted(_ output: String) -> Bool
+    func unmute(_ output: String) -> Bool
     /// From 0 to 1; nil when the output is not connected.
     func volume(of output: String) -> Float?
     func setVolume(_ volume: Float, of output: String) -> Bool
@@ -151,6 +157,29 @@ public actor ListeningVolume {
         if isSame(volume, now.last), !output.setVolume(now.before, of: now.output) { return }
         write(nil, for: now.output)
     }
+
+    /// Serialize with the listening fades so an old restore cannot overwrite the request.
+    public func setVolume(percent: Int) async -> SettingResult {
+        guard (0...100).contains(percent), !Task.isCancelled else { return .failed }
+        giveBackNow()
+        guard let device = output.currentOutput(), let before = output.volume(of: device) else { return .unavailable }
+        func matches(_ value: Float) -> Bool { (value * 100).rounded() == Float(percent) }
+        // Who names a level wants to hear it, as who moves the system's own slider does. Zero leaves the mute as it is.
+        let unmutes = percent > 0 && output.isMuted(device)
+        if matches(before), !unmutes { return .already }
+        guard matches(before) || output.setVolume(Float(percent) / 100, of: device),
+              !unmutes || output.unmute(device) else { return .failed }
+        // Core Audio may publish the change after its write returns.
+        for attempt in 0...4 {
+            if attempt > 0 { try? await sleep(Self.step) }
+            guard !Task.isCancelled, output.currentOutput() == device, let after = output.volume(of: device) else { return .failed }
+            if matches(after), !(unmutes && output.isMuted(device)) { return .changed }
+        }
+        return .failed
+    }
+
+    /// The volume a request names. Built here: the app's property initializer may not hold a closure that calls an actor.
+    public nonisolated var controls: SystemControls { .init(setVolume: { await self.setVolume(percent: $0) }) }
 
     /// Returns when nothing is waiting or moving (read by tests).
     func settled() async {

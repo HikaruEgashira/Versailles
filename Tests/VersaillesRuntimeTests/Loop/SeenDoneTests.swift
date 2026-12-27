@@ -246,6 +246,8 @@ struct MacInFront {
 
     struct Run {
         var verbs: [String], typed: [String], calls: Int, errors: [String], log: [String]
+        /// What the pill showed as done or as the answer.
+        var said: [String] = []
     }
 
     var answers: [String]
@@ -426,7 +428,8 @@ struct MacInFront {
         let steps = await executor.executedSteps.map(\.action)
         return Run(
             verbs: steps.map { LoopDiagnostics.verb(of: $0) }, typed: steps.compactMap { if case let .typeText(text, _) = $0 { text } else { nil } },
-            calls: scripted.calls, errors: await overlay.states.filter { $0.0 == .error }.compactMap(\.1), log: log.lines)
+            calls: scripted.calls, errors: await overlay.states.filter { $0.0 == .error }.compactMap(\.1), log: log.lines,
+            said: await overlay.states.filter { $0.0 != .error }.compactMap(\.1))
     }
 }
 

@@ -144,6 +144,8 @@ public struct FastPathConfig: Sendable, Hashable, Codable {
     /// Normalized folder name -> what opens it, where the file manager has no shortcut for that folder. The assembly of each
     /// system fills it, from `windowsSystemFolders` or `macSystemFolders`.
     public var systemFolders: [String: String] = [:]
+    /// The settings read as done here. A router leaves only those its app has a control for.
+    public var settings: Set<SystemSettingKind> = Set(SystemSettingKind.allCases)
 
     public init(
         followUpTimeout: Duration = .seconds(8),

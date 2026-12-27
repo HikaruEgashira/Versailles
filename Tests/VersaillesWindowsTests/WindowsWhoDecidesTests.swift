@@ -99,7 +99,7 @@ struct WindowsWhoDecidesTests {
         let settings = try Bench(saved: [.jev(), first, second], secrets: secrets)
         defer { settings.end() }
         await settings.settings.show(welcome: false)
-        await settings.take("provider.up:second\t")
+        await settings.take("provider.move:second\t-1")
         #expect(try settings.store.load().groupedForUI()[1].entries.map(\.provider.id.rawValue) == ["second", "first"])
 
         let bench = try await SessionBench(store: settings.store, secrets: secrets), now = Date()

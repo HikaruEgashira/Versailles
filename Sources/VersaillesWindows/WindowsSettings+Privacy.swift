@@ -79,29 +79,27 @@ extension WindowsSettings {
         var lines: [SettingsLine] = [
             .page(.privacy, title: text("Privacidade", "Privacy")),
             .group(text("Privacidade e falhas", "Privacy and failures")),
-            .row(text("Guardar registro de erros neste computador", "Keep an error log on this computer"),
-                 text("Guarda data, versão e detalhes técnicos dos erros. Nada sai do computador sozinho. Desligar apaga o registro.",
-                      "Keeps dates, versions and technical error details. Nothing leaves this computer automatically. Turning this off deletes the log.")),
-            .toggle("privacy.log", privacy.logEnabled, enabled: !privacy.busy),
+            .row(text("Guardar registro de erros neste computador", "Keep an error log on this computer")),
+            .toggle("privacy.log", privacy.logEnabled, enabled: !privacy.busy, side: .left),
             .button("privacy.log.delete", text("Apagar registro", "Delete log"), enabled: privacy.logEnabled && !privacy.busy),
+            .note(text("Guarda data, versão e detalhes técnicos dos erros. Nada sai do computador sozinho. Desligar apaga o registro.",
+                       "Keeps dates, versions and technical error details. Nothing leaves this computer automatically. Turning this off deletes the log.")),
         ]
         if privacy.failed {
-            lines.append(.status(.bad, text("Não foi possível concluir a operação. Tente novamente.", "Could not complete the operation. Try again.")))
+            lines += [.row("", on: .bare), .status(.bad, text("Não foi possível concluir a operação. Tente novamente.", "Could not complete the operation. Try again."))]
         } else if privacy.erased {
-            lines.append(.status(.ok, text("Registro apagado.", "Log deleted.")))
+            lines += [.row("", on: .bare), .status(.ok, text("Registro apagado.", "Log deleted."))]
         }
-        lines += [
+        return lines + [
+            .row(text("Usar o histórico do navegador", "Use browser history")),
+            .toggle("privacy.history", PrivacySettings.isUsingBrowserHistory(in: defaults), side: .left),
+            .note(text("Para abrir sites pelo nome. A leitura é só neste computador e nada sai dele.",
+                       "To open sites by name. It is read only on this computer, and nothing leaves it.")),
             .row(FailureReportStrings.reportAction(preferredLanguages: languages),
                  outside.reportSender == nil
                      ? text("Veja tudo antes de copiar ou salvar.", "Review everything before copying or saving.")
                      : text("Veja tudo antes de copiar, salvar ou enviar.", "Review everything before copying, saving or sending.")),
             .button("privacy.report", text("Abrir", "Open")),
-            .group(text("O que ele pode ler", "What it may read")),
-            .row(text("Usar o histórico do navegador", "Use browser history"),
-                 text("Para abrir sites pelo nome. A leitura é só neste computador e nada sai dele.",
-                      "To open sites by name. It is read only on this computer, and nothing leaves it.")),
-            .toggle("privacy.history", PrivacySettings.isUsingBrowserHistory(in: defaults)),
         ]
-        return lines
     }
 }

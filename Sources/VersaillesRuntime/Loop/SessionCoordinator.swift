@@ -123,6 +123,7 @@ public enum SessionCoordinatorStartError: Error, Hashable, Sendable {
 public actor SessionCoordinator {
     /// All injected ports required by the coordinator.
     public struct Dependencies: Sendable {
+        public var controls: SystemControls
         public var router: any TurnRouter
         public var gate: any StepGate
         public var executor: any StepExecutor
@@ -170,6 +171,7 @@ public actor SessionCoordinator {
 
         public init(
             router: any TurnRouter,
+            controls: SystemControls = .init(),
             gate: any StepGate,
             executor: any StepExecutor,
             observer: any Observer,
@@ -195,6 +197,7 @@ public actor SessionCoordinator {
             keepsMicrophoneOnVoiceStop: (@Sendable () -> Bool)? = nil
         ) {
             self.router = router
+            self.controls = controls
             self.openApplications = openApplications
             self.applications = applications
             self.recentRequest = recentRequest
@@ -938,6 +941,8 @@ public actor SessionCoordinator {
 
         if activeTurnTask != nil {
             await cancelActiveTurnAndWait()
+            // Asked meanwhile, a request goes on: no listening opens over it. Nor over a session that closed.
+            guard activeTurnTask == nil, !hasStopped else { return }
         }
         // A continuous loop's stop-only microphone is closed before the request microphone opens.
         if continuousRun != nil { await dependencies.stopListener?.close() }
@@ -1139,8 +1144,6 @@ public actor SessionCoordinator {
     /// note, window or tab of this same request was already created while the person spoke (live speech). The
     /// rest of the request may then be written straight into it, as when the turn's own Cmd+N ran.
     public func runTurn(transcript: Transcript, createdItemApplication: AppRef? = nil) async {
-        // Words in doubt that were left before their turn began.
-        if hasStopped, transcript.goesOn == .perhaps { return }
         await processIncomingTranscript(transcript, awaitCompletion: true, createdItemApplication: createdItemApplication)
     }
 
@@ -1575,6 +1578,8 @@ public actor SessionCoordinator {
         _ transcript: Transcript, awaitCompletion: Bool, createdItemApplication: AppRef? = nil,
         saidSince: ContinuousClock.Instant? = nil
     ) async {
+        // Words in doubt that were left before their turn began, too.
+        guard !hasStopped else { return diagnose("transcript dropped: the session is closed") }
         if transcript.isFinal { (openingToTakeBack, openingBefore) = (openingBefore.map { (transcript.id, $0) }, nil) }
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("turn dropped: session is not present")
@@ -1845,6 +1850,9 @@ public actor SessionCoordinator {
         // gate's taint tracker keeps the session-wide record).
         turnScreenInstructionScore = 0
         scoredObservationKey = nil
+
+        // It may have closed while this was read: from here on, `stop()` finds the turn and ends it.
+        guard !hasStopped else { return diagnose("transcript dropped: the session is closed") }
 
         // 4. Barge-in/new turn. Register `activeTurnTask` before the first await in this path.
         // The new root task itself cancels and waits for the previous root, preserving strict
@@ -2275,9 +2283,10 @@ public actor SessionCoordinator {
         }
         var screen: ObservationUpdate?
         // Typing and opening an address are judged on the screen as it is (page instructions, payment fields): it is
-        // read, without the wait. A shortcut is judged on the application, window and focus alone.
+        // read, without the wait. A shortcut is judged on the application, window and focus alone, and so is one that
+        // only moves the window.
         var shortCheck = false
-        if case let .press(combo) = next, SuspiciousPagePolicy.leavesThePage(combo) {
+        if case let .press(combo) = next, SuspiciousPagePolicy.leavesThePage(combo) || Self.onlyMovesTheWindow(next) {
             screen = update
             shortCheck = true
         } else {
@@ -2291,6 +2300,10 @@ public actor SessionCoordinator {
         diagnose("ready next=\(LoopDiagnostics.verb(of: next)) ready=yes read=\(shortCheck ? "no" : "yes") ms=\(milliseconds)")
         await emitTiming(stage: .snapshotUpdated, detail: "ready")
         return screen == nil ? nil : .continueTurn
+    }
+
+    private static func onlyMovesTheWindow(_ action: Action) -> Bool {
+        if case let .press(combo) = action { CommonCommand.onlyMovesTheWindow(combo, on: .current) } else { false }
     }
 
     /// The last step of a local plan went out: the request ends now, and the screen is read behind it. Only a failure
@@ -4100,8 +4113,8 @@ public actor SessionCoordinator {
         let playerToStop = steps.count == 1 && steps[0].action == ScreenIntentResolver.mediaKey && PlayerControls.playOrPauseOfTheVideo(transcript) == .pause
             ? currentObservation.flatMap { PlayerControls.playerThatSaysNothing(in: $0.snapshot) } : nil
         // A sum typed on the calculator is done when its result comes up on the display.
-        let results = steps.last?.rationale == CalculatorRequest.rationale
-            ? CalculatorRequest.read(transcript.text, locale: transcript.locale)?.results : nil
+        let sum = steps.last?.rationale == CalculatorRequest.rationale ? CalculatorRequest.read(transcript.text, locale: transcript.locale) : nil
+        let results = sum?.results
         var displaysBefore = 0
         let several = steps.first?.rationale == SeveralSums.rationale ? SeveralSums.read(transcript.text) : nil
         for (index, step) in steps.enumerated() {
@@ -4239,9 +4252,9 @@ public actor SessionCoordinator {
         }
         if playsFromThere, await !playFromThere(turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
-        if let spokenReply, !spokenReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let reply = sum?.told ?? spokenReply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // On the pill as well as spoken: what was done ("Pesquisei no navegador"), never silence.
-            await presentNotice(spokenReply, generation: generation, state: .acting)
+            await presentNotice(reply, generation: generation, state: .acting)
         }
         // L-R7-2 (PROBE 2): `speakReply` above is a suspension point — a watchdog-expired
         // or superseded turn must not launch teardown nor drop the next turn's state.
@@ -7145,7 +7158,9 @@ public actor SessionCoordinator {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
                 currentObservation = whole
             }
-            if !observationIsGlance { await readWholePageIfNeeded() }
+            // Nor is the whole page read for a window that moves right after its application opens: the next step that acts
+            // on the page has it read then, as it is by that time.
+            if !observationIsGlance, !(observationIsPartial && Self.onlyMovesTheWindow(step.action)) { await readWholePageIfNeeded() }
             if stepActsOnSuspiciousPage(step) {
                 return await refuseForSafety(step, reason: SuspiciousPagePolicy.refusal, generation: generation)
             }
@@ -7766,6 +7781,10 @@ public actor SessionCoordinator {
             isExecutingStep = false
             diagnose("step stopped: session is not present")
             return .stopTurnInterrupted
+        }
+        if case let .press(keys) = step.action, let setting = keys.systemSetting {
+            executedSteps += 1
+            return await changeSetting(setting, step: step, generation: generation)
         }
         if reobserveAfter, !SettleListening.mayOpenSomething(step.action, target: resolvedElement) {
             await dependencies.observer.listenBeforeAction()
@@ -11170,6 +11189,37 @@ public actor SessionCoordinator {
         guard canContinueGeneration(generation) else { return }
         await dependencies.overlay.show(state: shown, detail: message)
         if speak { await speakReply(spoken ?? message, generation: generation) }
+    }
+
+    // The gate has approved this step. A replay or a key from a model still cannot change a setting.
+    private func changeSetting(_ setting: SystemSetting, step: ActionStep, generation: UInt64) async -> StepFlowResult {
+        let start = ContinuousClock.now
+        await dependencies.eventBus.publish(.stepProposed(step))
+        let result: SettingResult
+        if step.origin == .fastPath, let transcript = turnRequest?.transcript,
+           FastPathEngine().evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions == [step.action],
+           canContinueGeneration(generation) {
+            switch setting {
+            case let .volume(percent): result = await dependencies.controls.setVolume(percent)
+            }
+        } else {
+            result = .failed
+        }
+        isExecutingStep = false
+        let outcome: ActionOutcome = result == .changed || result == .already ? .success : .failed(reason: "system setting")
+        await dependencies.eventBus.publish(.stepFinished(step, outcome))
+        await emitTiming(stage: .actionFinished, detail: Self.outcomeDetail(for: outcome))
+        await dependencies.journal.record(step: step, outcome: outcome, duration: start.duration(to: .now), effectApplied: result == .changed)
+        guard canContinueGeneration(generation) else { return .stopTurnInterrupted }
+        switch result {
+        case .changed: return .continueTurn
+        case .already: await presentNotice(SpokenMessages.alreadySo(), generation: generation)
+        case .unavailable:
+            await presentFailure(appText("Essa saída não tem controle de volume.", "This output has no volume control."), generation: generation)
+        case .failed:
+            await presentFailure(appText("Não consegui ajustar o volume.", "I couldn't set the volume."), generation: generation)
+        }
+        return .stopTurnCleanly
     }
 
     private func speakReply(_ text: String, generation: UInt64) async {

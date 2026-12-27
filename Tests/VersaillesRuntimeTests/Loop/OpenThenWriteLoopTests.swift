@@ -59,6 +59,37 @@ struct OpenThenWriteLoopTests {
         #expect(room.plansAsked == 0 && room.textsAsked == 0, "\(room.lines)")
     }
 
+    static let elsewhere = [
+        ("escreve bom dia no Notas", "bom dia"), ("muda para o Notas e escreve bom dia", "bom dia"), ("write good morning in Notas", "good morning"),
+        ("switch to Notas and write good morning", "good morning"),
+    ]
+
+    @Test("Named after the words or switched to: a new note when it is behind or closed", arguments: elsewhere, [true, false])
+    func namedElsewhere(_ asked: (words: String, note: String), _ isOpen: Bool) async {
+        let room = Self.room(front: "Ardia", isOpen: isOpen)
+        await room.say(asked.words, locale: asked.note.hasPrefix("good") ? "en-US" : "pt-BR")
+        #expect(room.mac.pages("Notas") == [ItemMac.oldNote, asked.note], "\(room.mac.done) \(room.lines)")
+        #expect(room.plansAsked == 0 && room.textsAsked == 0, "\(room.lines)")
+    }
+
+    @Test("Named after the words or switched to, in front with the cursor: there, and nothing is taken away", arguments: elsewhere)
+    func namedInFront(_ asked: (words: String, note: String)) async {
+        let room = Self.room(front: "Notas")
+        await room.say(asked.words, locale: asked.note.hasPrefix("good") ? "en-US" : "pt-BR")
+        #expect(room.mac.pages("Notas") == [ItemMac.oldNote + asked.note], "\(room.mac.done) \(room.lines)")
+        #expect(room.plansAsked == 0 && room.textsAsked == 0, "\(room.lines)")
+    }
+
+    @Test("An editor of documents too", arguments: ["escreve bom dia no Editor de Texto", "muda para o Editor de Texto e escreve bom dia", "abre o Editor de Texto e escreve bom dia"])
+    func editor(_ asked: String) async {
+        var editor = ItemMac.editor("Editor de Texto", "com.apple.TextEdit", pid: 605, menu: "Novo")
+        (editor.pages, editor.cursor) = (["rascunho"], 0)
+        let apps = [ItemMac.browser, editor], room = ItemRoom(ItemMac(front: "Ardia", apps), installed: apps, probes: true)
+        await room.say(asked)
+        #expect(room.mac.pages("Editor de Texto") == ["rascunho", "bom dia"], "\(room.mac.done) \(room.lines)")
+        #expect(room.plansAsked == 0 && room.textsAsked == 0, "\(room.lines)")
+    }
+
     @Test("A text to be made is still written by the text model", arguments: [["abre as Notas e escreve um poema sobre o mar"], ["abre as Notas", "e escreve um poema sobre o mar"]])
     func composed(_ pieces: [String]) async {
         let room = Self.room(front: "Ardia")

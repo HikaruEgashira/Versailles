@@ -352,7 +352,10 @@ import VersaillesPlatform
         final class Output: SoundOutput, @unchecked Sendable {
             let lock = NSLock()
             var level: Float = 0.8, lowest: Float = 1
+            func currentOutput() -> String? { "speakers" }
             func outputToLower() -> String? { "speakers" }
+            func isMuted(_ output: String) -> Bool { false }
+            func unmute(_ output: String) -> Bool { true }
             func volume(of output: String) -> Float? { lock.withLock { level } }
             func setVolume(_ volume: Float, of output: String) -> Bool {
                 lock.withLock { level = volume; lowest = min(lowest, volume) }

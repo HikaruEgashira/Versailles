@@ -37,7 +37,8 @@ extension WindowsSessionAssembly {
             generator: GeneratorFallback.make(models.generators),
             plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: true)),
             planParser: StreamingPlanParser(configuration: StreamingPlanParserConfiguration(isWindows: true)),
-            jevOnly: jevOnly
+            jevOnly: jevOnly,
+            settings: [.volume]
         )
         engine.missingDecision = models.missingDecision
         engine.shortTimeFormat = { nativeString(versailles_win_short_time_format()) }

@@ -5,7 +5,8 @@ import VersaillesRuntime
 import WinSDK
 
 /// Who chooses the folders, the version and the file of an update: the app and its installer, never the note between them.
-@Suite struct WindowsUpdateHandoffTests {
+/// One at a time: several of them copy the program twice each, and write it to the disk.
+@Suite(.serialized) struct WindowsUpdateHandoffTests {
     @Test func aNoteThatNamesAnotherFolderIsThrownAway() throws {
         let bench = try Bench(running: "0.0.3", kept: "0.0.2")
         defer { bench.end() }
@@ -212,7 +213,7 @@ import WinSDK
     @Test(.enabled(if: hasProgram), .timeLimit(.minutes(1)))
     func theCopyThatFollowsFindsTheAppAndRunsTheSignedInstaller() async throws {
         // As the installer, which here does nothing, would have left it.
-        let bench = try Bench(running: "0.0.3", kept: "0.0.2", program: Self.program)
+        let bench = try await Bench.withTheProgram(running: "0.0.3", kept: "0.0.2")
         defer { bench.end() }
         try bench.record(bench.app)
         try bench.ready("0.0.3", signedBy: PassingKey())
@@ -228,7 +229,7 @@ import WinSDK
 
     @Test(.enabled(if: hasProgram), .timeLimit(.minutes(1)), arguments: Break.allCases)
     func aSignedVersionThatDoesNotStartGivesThePlaceBack(_ kind: Break) async throws {
-        let bench = try Bench(running: "0.0.3", kept: "0.0.2", program: Self.program)
+        let bench = try await Bench.withTheProgram(running: "0.0.3", kept: "0.0.2", as: kind == .libraryThatIsNotOne ? .both : .copy)
         defer { bench.end() }
         try bench.breakApp(kind)
         try bench.record(bench.app)
@@ -240,8 +241,8 @@ import WinSDK
     }
 
     @Test(.enabled(if: hasProgram), .timeLimit(.minutes(1)))
-    func theProgramAnswersWithoutWaitingForAnybody() throws {
-        let bench = try Bench(running: "0.0.3", kept: "0.0.2", program: Self.program)
+    func theProgramAnswersWithoutWaitingForAnybody() async throws {
+        let bench = try await Bench.withTheProgram(running: "0.0.3", kept: "0.0.2", as: .app)
         defer { bench.end() }
         #expect(WindowsUpdateHandoff.answer(of: bench.app) == .starts)
         #expect(WindowsUpdateHandoff.answer(of: bench.app, within: 0) == .broken, "no answer in time")
@@ -255,7 +256,7 @@ import WinSDK
 
     @Test(.enabled(if: hasProgram), .timeLimit(.minutes(1)), arguments: Forgery.allCases)
     func theCopyThatFollowsThrowsAForgedNoteAway(_ forgery: Forgery) async throws {
-        let bench = try Bench(running: "0.0.3", kept: "0.0.3", program: Self.program)
+        let bench = try await Bench.withTheProgram(running: "0.0.3", kept: "0.0.3", as: .copy)
         defer { bench.end() }
         let other = try bench.folderOfThePerson(), previous = bench.folder.previous
         if forgery != .notInstalled { try bench.record(forgery == .installedElsewhere ? other : bench.app) }
@@ -272,7 +273,7 @@ import WinSDK
     /// Its folder moves away, but Windows does not delete a program that runs.
     @Test(.enabled(if: hasProgram), .timeLimit(.minutes(1)))
     func aBrokenVersionStillRunningDoesNotKeepTheOldOneAway() async throws {
-        let bench = try Bench(running: "0.0.2", kept: "0.0.2", program: Self.program)
+        let bench = try await Bench.withTheProgram(running: "0.0.2", kept: "0.0.2", as: .app)
         defer { bench.end() }
         try bench.record(bench.app)
         let exchange = WindowsUpdateFolder.Exchange(from: "0.0.2", to: "0.0.3", app: bench.app, folder: bench.folder.previous)
@@ -294,7 +295,7 @@ import WinSDK
     /// With the folder of the app held, a broken version could not be taken away.
     @Test(.enabled(if: hasProgram), .timeLimit(.minutes(1)))
     func theCopyThatFollowsLetsGoOfTheFolderOfTheApp() async throws {
-        let bench = try Bench(running: "0.0.2", kept: "0.0.2", program: Self.program)
+        let bench = try await Bench.withTheProgram(running: "0.0.2", kept: "0.0.2", as: .copy)
         defer { bench.end() }
         try bench.record(bench.app)
         try bench.folder.write(.init(from: "0.0.2", to: "0.0.3", app: bench.app, folder: bench.folder.previous))
@@ -323,7 +324,15 @@ import WinSDK
         let folder: WindowsUpdateFolder
         var app: URL { root.appending(path: "app", directoryHint: .isDirectory) }
 
-        init(running: String, kept: String, program: URL? = nil) throws {
+        /// Where a test runs the program; elsewhere a few bytes stand for it.
+        enum Real { case app, copy, both }
+
+        /// The program is large: only where it is run, and copied off the threads of the tests.
+        static func withTheProgram(running: String, kept: String, as real: Real = .both) async throws -> Bench {
+            try await onItsOwnThread { Result { try Bench(running: running, kept: kept, real: real) } }.get()
+        }
+
+        init(running: String, kept: String, real: Real? = nil) throws {
             let data = root.appending(path: "Versailles"), name = "Update-" + UUID().uuidString
             folder = WindowsUpdateFolder(root: data.appending(path: name, directoryHint: .isDirectory))
             try folder.prepare()
@@ -333,12 +342,11 @@ import WinSDK
                 try Data(version.utf8).write(to: place.appending(path: "version.txt"))
                 try Data(version.utf8).write(to: place.appending(path: "Versailles.exe"))
             }
-            if let program {
-                for place in [app, folder.previous] {
-                    let copy = place.appending(path: "Versailles.exe")
-                    try FileManager.default.removeItem(at: copy)
-                    try FileManager.default.copyItem(at: program, to: copy)
-                }
+            guard let real else { return }
+            for place in real == .app ? [app] : real == .copy ? [folder.previous] : [app, folder.previous] {
+                let copy = place.appending(path: "Versailles.exe")
+                try FileManager.default.removeItem(at: copy)
+                try FileManager.default.copyItem(at: WindowsUpdateHandoffTests.program, to: copy)
             }
         }
 

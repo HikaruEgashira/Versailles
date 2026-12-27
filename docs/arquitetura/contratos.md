@@ -399,6 +399,17 @@ Com som saindo do Mac, uma ordem sem o nome cuja voz ficou em dúvida (`Measured
 - `Transcript.isJudgedRequest` com `measured` em dúvida é essa ordem. Para a trava ela é `loudspeaker`: pergunta também antes de um botão que não se sabe inofensivo, e "pode mandar" dito em silêncio não a aprova. Aprovam o atalho, o clique ou uma voz medida como de alguém na sala. As palavras são lidas como foram ditas (`mayBeTheLoudspeaker`), sem conserto. Uma resposta a uma pergunta nunca ganha essa marca.
 - `loudspeaker` continua de fora, menos "pare".
 
+### 6.4 Volume por número
+
+O pedido local inteiro gera `press volume-N`, com N inteiro de 0 a 100, sem modificadores.
+A sessão confere a origem e o pedido depois do portão de segurança. A porta `SystemControls`
+devolve `changed` só depois de reler a saída padrão. Os demais resultados são `already`
+(já estava assim), `unavailable` (sem controle) e `failed` (não foi possível confirmar).
+Zero não usa a tecla de mudo. `SoundOutput.currentOutput()` inclui fones e saídas no mudo; um número
+acima de zero tira o mudo (`unmute`), e tirar o mudo conta como `changed`.
+O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso (o Linux de
+hoje), o pedido segue para o modelo como qualquer outro.
+
 ## 7. VersaillesTestSupport
 
 Um alvo portátil, só usado pelos testes, com um fake de cada protocolo:

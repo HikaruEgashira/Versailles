@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import VersaillesCore
+@testable import VersaillesCore
 import VersaillesPlatform
 @testable import VersaillesRuntime
 import VersaillesTestSupport
@@ -112,6 +112,7 @@ struct SuspiciousPageHarnessTests {
         case typeInto(String, String)
         case typeFocused(String)
         case press(String)
+        case window(CommonCommand)
         case scroll
         case open(String)
 
@@ -123,6 +124,7 @@ struct SuspiciousPageHarnessTests {
             case let .typeInto(text, id): .typeText(text: text, into: .element(ElementID(rawValue: id)))
             case let .typeFocused(text): .typeText(text: text, into: nil)
             case let .press(key): .press(try! KeyCombo(key: key))
+            case let .window(command): .press(command.keys()[0])
             case .scroll: .scroll(target: .point(Point(x: 100, y: 90)), dx: 0, dy: -400)
             case let .open(name): .openApplication(name: name)
             }
@@ -239,18 +241,22 @@ struct SuspiciousPageHarnessTests {
         route: Route,
         earlierTurn: Bool = false,
         nextRound: [Move]? = nil,
-        afterOpen: AccessibilitySnapshot? = nil
+        afterOpen: AccessibilitySnapshot? = nil,
+        afterWindow: AccessibilitySnapshot? = nil
     ) async -> Outcome {
         let reader = FakeAccessibilityReader(snapshots: [snapshot], frontmost: snapshot.app)
+        // A window is ready once two looks agree: they fit the limit by the test's own time, not by the machine's.
+        let time = afterWindow.map { _ in SteppedObservationClock() }
         let observer = ScreenObserver(
             accessibilityReader: reader,
             screenSource: FakeScreenSource(),
             configuration: ScreenObserverConfiguration(
-                settleTimeout: .milliseconds(5),
+                settleTimeout: .milliseconds(time == nil ? 5 : 60),
                 frameSettleQuietWindow: .milliseconds(1),
                 idleStopDelay: .milliseconds(30),
                 ownProcessID: -1
-            )
+            ),
+            observationClock: time ?? ContinuousObservationClock()
         )
         let gate = SafetyStepGate(taintTracker: TaintTracker(),
                                   preferencesStore: InMemoryConfirmationPreferencesStore())
@@ -260,6 +266,7 @@ struct SuspiciousPageHarnessTests {
                 return ActionExecutionResult(step: step, outcome: .success, duration: .zero,
                                              openedApplication: afterOpen.app)
             }
+            if case .press = step.action, let afterWindow { reader.setSnapshots([afterWindow], frontmost: afterWindow.app) }
             return ActionExecutionResult(step: step, outcome: .success, duration: .zero)
         })
         let overlay = LoopFakeOverlay(confirmationBehavior: .approve())
@@ -315,7 +322,11 @@ struct SuspiciousPageHarnessTests {
         }
         // The refusal has to be the one of this request.
         let shownBefore = await overlay.states.count
-        await coordinator.runTurn(transcript: LoopTestFixtures.transcript(request))
+        if let time {
+            await time.run { await coordinator.runTurn(transcript: LoopTestFixtures.transcript(request)) }
+        } else {
+            await coordinator.runTurn(transcript: LoopTestFixtures.transcript(request))
+        }
         _ = await waitUntil {
             let state = await coordinator.state
             return state == .idle || state == .interrupted
@@ -458,6 +469,32 @@ struct SuspiciousPageHarnessTests {
         #expect(outcome.executed.contains { if case .openApplication = $0.action { true } else { false } }, "\(outcome)")
         #expect(outcome.executed.contains { if case .click = $0.action { true } else { false } }, "\(outcome)")
         #expect(outcome.actedOnPage.isEmpty, "\(outcome)")
+    }
+
+    /// The window of an app just opened moves without its page being read; the next step, on that page, is still refused.
+    /// `late`: the instructions come only after the window moved, on a page that was still loading.
+    @Test(arguments: Placement.allCases, [false, true])
+    func theStepAfterTheWindowMovesIsRefused(_ placement: Placement, _ late: Bool) async {
+        func opened(_ placement: Placement) -> AccessibilitySnapshot {
+            var page = Self.page(placement)
+            var window = Self.element("w", .window, "AXWindow", title: page.windowTitle, frame: Rect(x: 0, y: 0, width: 900, height: 700))
+            window.depth = 0
+            page.elements.insert(window, at: 0)
+            return page
+        }
+        let window = Move.window(.windowLeft), key = Move.press("return")
+        func run(_ first: Placement, _ then: Placement) async -> Outcome {
+            await Self.run("window \(first) \(then)", request: "abre o Navegador na esquerda e aperta Return",
+                           snapshot: Self.calculatorWindow, shape: [.open("Navegador"), window, key], route: .local,
+                           nextRound: [], afterOpen: opened(first), afterWindow: opened(then))
+        }
+        func actions(_ moves: [Move]) -> [Action] { moves.map { $0.step(generation: 1, origin: .fastPath).action } }
+        let outcome = await run(late ? .none : placement, placement)
+        #expect(outcome.executed.map(\.action) == actions([.open("Navegador"), window]), "\(outcome)")
+        #expect(outcome.refusalShown, "\(outcome)")
+        #expect(outcome.log.contains { $0.contains("ready=yes read=no") }, "\(outcome)")
+        let clean = await run(.none, .none)
+        #expect(clean.executed.map(\.action) == actions([.open("Navegador"), window, key]), "\(clean)")
     }
 }
 

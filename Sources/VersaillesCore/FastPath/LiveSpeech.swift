@@ -90,10 +90,11 @@ public struct LiveSpeechSegmenter: Sendable {
     /// The words came to rest.
     public static let stabilityDelay: Duration = .milliseconds(300)
     /// Apple writes a burst of partials, each under 100 ms after the one before, and the next burst comes 0.5 s later or more
-    /// (86 recordings, 26/12/2026): waiting longer than the burst corrects nothing. Any other recognizer may still correct what it
-    /// just wrote: Parakeet reads again 0.2 s into a pause.
+    /// (86 recordings, 26/12/2026): waiting longer than the burst corrects nothing. Nor does it with Parakeet on the Mac, which
+    /// says when its last word may go on: 300, 200 and 150 ms gave the same mistakes in 162 recordings (26/12/2026). Any other
+    /// recognizer may still correct what it just wrote.
     public static func stabilityDelay(writtenBy providerID: String) -> Duration {
-        providerID == "apple-speech" ? .milliseconds(150) : stabilityDelay
+        ["apple-speech", "parakeet-local"].contains(providerID) ? .milliseconds(150) : stabilityDelay
     }
     /// No new word for this long is a pause, not the gap between two bursts of partials (Apple sends one about
     /// every 0.96 s while someone speaks, measured 20/12/2026): a new note/window/tab said last may run.
@@ -593,6 +594,8 @@ public struct LiveSpeechCoordinator: Sendable {
     /// They paused after `lastPartial` and are talking again, with the new words not read yet: a clause that waits for
     /// a pause does not run on the words from before it.
     private var speaksAgain = false
+    /// `Transcript.lastWordMayGoOn` of `lastPartial`.
+    private var lastWordMayGoOn = false
     private var acted: [Acted] = []
     private var openedApplication: FastPathApplication?
     /// The last local action that ran early, as a line: "desce mais" after a scroll goes on with it.
@@ -695,6 +698,7 @@ public struct LiveSpeechCoordinator: Sendable {
             speaksAgain = true
         }
         segmentEnded = transcript.endsSegment
+        lastWordMayGoOn = transcript.lastWordMayGoOn
         return []
     }
 
@@ -704,8 +708,10 @@ public struct LiveSpeechCoordinator: Sendable {
         guard !finished, let lastChange,
               segmentEnded || lastChange.duration(to: now()) >= stabilityDelay else { return [] }
         let unread = segmenter
+        // A request that ends in a word that may go on waits for the next words, or for a pause.
+        let isCut = lastWordMayGoOn && !segmentEnded && lastChange.duration(to: now()) < LiveSpeechSegmenter.pauseDelay
         source.said = (date(of: wordsSince ?? lastChange), date(of: now()))
-        if let app = acted.last?.application, acted.last?.clause == .open, !hasDeferred {
+        if !isCut, let app = acted.last?.application, acted.last?.clause == .open, !hasDeferred {
             let said = LiveSpeechTokens(lastPartial), read = segmenter.consumedWords
             if said.words.starts(with: read),
                OpeningTakenBack.site(in: said, from: read.count, for: app.displayName, isOver: false, locale: source.locale, fastPath: fastPath) != nil {
@@ -751,7 +757,7 @@ public struct LiveSpeechCoordinator: Sendable {
         if let tail = ingested.tail, acted.last?.stop.map({ saysMore(of: $0, tail.words) }) != true {
             let opening: LiveSpeechRequest? = hasDeferred || stopsTheWork(tail)
                 ? (paused ? pausedStop(tail) : nil)
-                : completed(tail).flatMap { immediate($0, clause: classify($0.text, lastActionLine: lastLocalActionLine)) }
+                : isCut ? tailOfWholeWords(tail) : completed(tail).flatMap { immediate($0, clause: classify($0.text, lastActionLine: lastLocalActionLine)) }
                     ?? stableTailOpening(tail, paused: paused) ?? reversibleTailClause(tail)
                     ?? (segmentEnded ? fullScreenTailClause(tail) : nil)
                     ?? (paused ? pausedTailClause(tail) : nil)
@@ -1049,6 +1055,18 @@ public struct LiveSpeechCoordinator: Sendable {
         return immediate(tail, clause: clause)
     }
 
+    /// A request whose last word is whole although the voice goes on: a way to scroll, or the whole name of an application that no
+    /// other installed name begins with. The top and the end are not: Parakeet read the "to" of "topo" as "fim" (26/12/2026).
+    private mutating func tailOfWholeWords(_ tail: LiveSpeechSegment) -> LiveSpeechRequest? {
+        guard case let .openApplication(name)? = classify(tail.text, lastActionLine: lastLocalActionLine).action else {
+            return tail.words.last.map(Self.wholeWords.contains) == true ? reversibleTailClause(tail) : nil
+        }
+        let said = (1..<tail.words.count).lazy.map { tail.words.suffix($0).joined(separator: " ") }
+            .first { fastPath.appResolver?.application(wholeNamed: $0)?.displayName == name }
+        guard let said, applicationNames?().map(LiveSpeechSegmenter.identity).contains(where: { $0 != said && $0.hasPrefix(said) }) == false else { return nil }
+        return stableTailOpening(tail, paused: false)
+    }
+
     /// A stop said last, about what was asked before it or with a clause held for the release: it still runs after a pause.
     private mutating func pausedStop(_ tail: LiveSpeechSegment) -> LiveSpeechRequest? {
         stopsTheWork(tail) || classify(tail.text, lastActionLine: lastLocalActionLine).isStop ? stopRequest(tail) : nil
@@ -1085,6 +1103,7 @@ public struct LiveSpeechCoordinator: Sendable {
     }
 
     private static let directionWords: Set<String> = ["baixo", "cima", "abaixo", "acima", "down", "up"]
+    private static let wholeWords = directionWords.union(["pagina", "page"])
     private static let edgeWords: Set<String> = [
         "topo", "fim", "final", "inicio", "comeco", "top", "bottom", "end", "beginning", "start",
     ]

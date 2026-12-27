@@ -107,7 +107,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "{cm:AutoStartTask}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; The program goes first: when somebody holds it, the setup fails before any other file changed.
+Source: "{#StageDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\{#MyAppExeName}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; An update keeps what the person did since: the icon they threw away and the start they turned off do not come back.
 [Icons]

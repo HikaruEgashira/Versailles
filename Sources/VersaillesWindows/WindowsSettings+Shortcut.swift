@@ -95,41 +95,41 @@ extension WindowsSettings {
     }
 
     var shortcutPage: [SettingsLine] {
-        [
-            .page(.shortcut, title: text("Atalho", "Shortcut"),
-                  detail: text("Segure o atalho para falar; um toque rápido abre o campo para digitar.",
-                               "Hold the shortcut to speak; a quick tap opens the field to type.")),
-        ] + shortcutEditorLines + testLines
+        [.page(.shortcut, title: text("Atalho", "Shortcut"))] + shortcutEditorLines
     }
 
-    /// Shared between the Shortcut tab and step 5 of the welcome guide.
+    /// Shared between the Shortcut tab and step 5 of the welcome guide, whose test is the step after.
     var shortcutEditorLines: [SettingsLine] {
         var lines: [SettingsLine] = [
-            .group(text("Atalho atual", "Current shortcut")),
             shortcut.inForce.map { .keys(name(of: $0).split(separator: "+").map(String.init)) }
                 ?? .row(text("Nenhum", "None"), text("Outros programas já usam os de fábrica. Grave um seu.", "Other programs already use the default ones. Record your own.")),
-            .row(text("Trocar atalho", "Change the shortcut"),
-                 text("Vale na hora. Se outro programa já usa a combinação, você é avisado aqui.",
-                      "Takes effect right away. If another program already uses it, you are told here.")),
-            .recorder("shortcut.record", text("Gravar outro", "Record another"), recording: text("Pressione as teclas…", "Press the keys…")),
+            .row(text("Segure para falar, toque para digitar", "Hold to talk, tap to type")),
         ]
+        if let inForce = shortcut.inForce { lines.append(.status(.ok, name(of: inForce))) }
+        lines.append(.recorder(
+            "shortcut.record", text("Clique e pressione o novo atalho", "Click and press the new shortcut"),
+            recording: text("Pressione as teclas…", "Press the keys…"), wide: true,
+            hint: text("Use duas entre Ctrl, Alt e Shift com outra tecla, ou só uma de F1 a F11. A mudança é imediata.",
+                       "Use two of Ctrl, Alt and Shift with another key, or one of F1 to F11 alone. The change takes effect right away.")
+        ))
         let saved = savedShortcut
-        if saved != nil { lines.append(.button("shortcut.restore", text("Voltar ao padrão", "Restore the default"))) }
         // The saved one is not in force: another program took it since, or a new keyboard writes with it.
-        let problem = shortcut.problem ?? saved.flatMap { $0 == shortcut.inForce ? nil : why($0.refusal() ?? .taken, $0) }
-        return problem.map { lines + [.row(""), .status(.bad, $0)] } ?? lines
+        if let problem = shortcut.problem ?? saved.flatMap({ $0 == shortcut.inForce ? nil : why($0.refusal() ?? .taken, $0) }) {
+            lines += [.row("", on: .bare), .status(.bad, problem)]
+        }
+        if !welcome || saved != nil { lines.append(.row("", on: .bare)) }
+        // On while it runs too, when it does nothing: off, the keyboard would have to leave it.
+        if !welcome { lines.append(.button("shortcut.test", text("Testar abertura da Calculadora", "Test Opening Calculator"), enabled: shortcut.inForce != nil)) }
+        if saved != nil { lines.append(.button("shortcut.restore", text("Voltar ao padrão", "Restore the default"))) }
+        return welcome ? lines : lines + testedLines
     }
 
-    private var testLines: [SettingsLine] {
-        let lines: [SettingsLine] = [
-            .row(text("Testar", "Try it"), text("Faz um pedido de verdade: abrir a Calculadora.", "Makes a real request: to open Calculator.")),
-            // On while it runs too, when it does nothing: off, the keyboard would have to leave it.
-            .button("shortcut.test", text("Testar abertura da Calculadora", "Test Opening Calculator"), enabled: shortcut.inForce != nil),
-        ]
-        if shortcut.test != nil { return lines + [.row(""), .status(.plain, text("Abrindo a Calculadora…", "Opening Calculator…"))] }
-        guard let tested = shortcut.tested else { return lines }
+    /// How the test goes, or went.
+    private var testedLines: [SettingsLine] {
+        if shortcut.test != nil { return [.row("", on: .bare), .status(.plain, text("Abrindo a Calculadora…", "Opening Calculator…"))] }
+        guard let tested = shortcut.tested else { return [] }
         let problem = DemoFailurePresentation.message(for: tested, inSetup: false, preferredLanguages: languages)
-        return lines + [.row(""), problem.map { .status(.bad, $0) }
+        return [.row("", on: .bare), problem.map { .status(.bad, $0) }
             ?? .status(.ok, text("A Calculadora foi aberta pelo Versailles.", "Versailles opened Calculator."))]
     }
 }

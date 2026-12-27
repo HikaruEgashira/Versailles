@@ -196,13 +196,13 @@ int versailles_win_audio_processes(int capturing, int audible_only, uint32_t* pi
     return found;
 }
 
-char* versailles_win_output_to_lower(void) {
+char* versailles_win_default_output(int for_listening) {
     useCOM();
     ComPtr<IMMDeviceEnumerator> devices;
     ComPtr<IMMDevice> device;
     ComPtr<IPropertyStore> properties;
     if (!enumerator(devices) || FAILED(devices->GetDefaultAudioEndpoint(eRender, eConsole, device.out())) || !device) return nullptr;
-    if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, properties.out())) && properties) {
+    if (for_listening && SUCCEEDED(device->OpenPropertyStore(STGM_READ, properties.out())) && properties) {
         PROPVARIANT form;
         PropVariantInit(&form);
         const bool worn = SUCCEEDED(properties->GetValue(kFormFactor, &form)) && form.vt == VT_UI4
@@ -213,7 +213,7 @@ char* versailles_win_output_to_lower(void) {
     ComPtr<IAudioEndpointVolume> volume;
     BOOL muted = FALSE;
     if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, ppv(volume))) || !volume
-        || FAILED(volume->GetMute(&muted)) || muted) return nullptr;
+        || (for_listening && (FAILED(volume->GetMute(&muted)) || muted))) return nullptr;
     LPWSTR id = nullptr;
     if (FAILED(device->GetId(&id))) return nullptr;
     char* copy = utf8Copy(id);
@@ -297,6 +297,19 @@ int versailles_win_set_output_volume(const char* device_id_utf8, float level) {
     ComPtr<IAudioEndpointVolume> volume;
     return level >= 0 && level <= 1 && endpointVolume(device_id_utf8, volume)
         && SUCCEEDED(volume->SetMasterVolumeLevelScalar(level, nullptr)) ? 1 : 0;
+}
+
+int versailles_win_output_muted(const char* device_id_utf8) {
+    useCOM();
+    ComPtr<IAudioEndpointVolume> volume;
+    BOOL muted = FALSE;
+    return endpointVolume(device_id_utf8, volume) && SUCCEEDED(volume->GetMute(&muted)) && muted ? 1 : 0;
+}
+
+int versailles_win_unmute_output(const char* device_id_utf8) {
+    useCOM();
+    ComPtr<IAudioEndpointVolume> volume;
+    return endpointVolume(device_id_utf8, volume) && SUCCEEDED(volume->SetMute(FALSE, nullptr)) ? 1 : 0;
 }
 
 } // extern "C"

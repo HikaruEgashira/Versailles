@@ -1439,7 +1439,12 @@ public struct ActionExecutor: Sendable {
             let pinned = try? await accessibility.pin(element)
             let cover = if let pinned { await accessibility.windowCover(over: pinned) } else { WindowCover?.none }
             let window = cover?.windows.first { $0.frame.contains(point) }
-            let hit = window == nil ? try? await accessibility.element(at: point) : nil
+            // Its own application is asked: over the whole screen the answer is always the cursor drawn at the point, which lets the mouse through.
+            var hit: ScreenElement?
+            if window == nil {
+                if let app = element.app { hit = try? await accessibility.element(at: point, in: app) }
+                if hit == nil { hit = try? await accessibility.element(at: point) }
+            }
             logCover(by: window == nil ? "element" : "window", role: hit?.rawRole, app: window == nil ? hit?.app : window?.app)
             if let cover, window != nil || elsewhere == .anywhere {
                 let free = try await freePoint(of: pinned ?? element, instead: point, elsewhere, under: cover, id: id)

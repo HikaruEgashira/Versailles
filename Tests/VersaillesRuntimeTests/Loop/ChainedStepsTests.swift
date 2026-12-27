@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import VersaillesCore
+@testable import VersaillesCore
 import VersaillesPlatform
 @testable import VersaillesRuntime
 
@@ -16,7 +16,7 @@ struct ChainedStepsTests {
     }
 
     private static func harness(
-        _ steps: [ActionStep], observer: FakeObserver, executor: FakeStepExecutor? = nil
+        _ steps: [ActionStep], observer: FakeObserver, executor: FakeStepExecutor? = nil, system: HostSystem = .mac
     ) -> LoopTestHarness {
         let executor = executor ?? FakeStepExecutor { step in
             var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
@@ -26,7 +26,8 @@ struct ChainedStepsTests {
         return LoopTestHarness(
             observer: observer,
             router: FakeTurnRouter { _, _ in .local(steps: steps, spokenReply: nil) },
-            executor: executor
+            executor: executor,
+            system: system
         )
     }
 
@@ -51,6 +52,33 @@ struct ChainedStepsTests {
         // One reading behind the last step, none between the two.
         #expect(await waitUntil { await observer.reobserveActions.count == 1 })
         #expect(await observer.reobserveActions == [Self.press("n").action])
+        await harness.coordinator.stop()
+    }
+
+    static let ofTheWindow = WindowPlace.allCases.map(\.command) + [.hideApp, .minimizeWindow, .maximizeWindow]
+
+    @Test("The window of an app that opens moves without any reading in between", arguments: ofTheWindow)
+    func theWindowMovesWithoutAReading(_ command: CommonCommand) async throws {
+        let observer = FakeObserver(), move = Action.press(try #require(command.keys().first))
+        await Self.ready(observer)
+        // Those keys are of the system the test runs on: a Mac has no key named "hide-app".
+        let harness = Self.harness([Self.open, LoopTestFixtures.step(move, origin: .fastPath)], observer: observer, system: .current)
+        await run(harness)
+        #expect(await harness.executor.executedSteps.map(\.action) == [Self.open.action, move])
+        #expect(await observer.readinessAsked.map(\.app) == [Self.notes])
+        #expect(await observer.currentCount == 1, "only the one the request began with")
+        #expect(await waitUntil { await observer.reobserveActions == [move] }, "only the one behind the last step")
+        await harness.coordinator.stop()
+    }
+
+    @Test func aStepOnThePageAfterTheWindowMovedReadsTheScreen() async throws {
+        let observer = FakeObserver(), move = Action.press(try #require(CommonCommand.windowLeft.keys().first))
+        await Self.ready(observer)
+        let harness = Self.harness(
+            [Self.open, LoopTestFixtures.step(move, origin: .fastPath), Self.press("down", [])], observer: observer, system: .current)
+        await run(harness)
+        #expect(await harness.executor.executedSteps.count == 3)
+        #expect(await observer.reobserveActions.first == move, "in full, before the step on the page")
         await harness.coordinator.stop()
     }
 

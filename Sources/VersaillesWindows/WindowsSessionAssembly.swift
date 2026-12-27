@@ -315,6 +315,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         let called = await makeVoice(registry: registry, install: install)
         var dependencies = SessionCoordinator.Dependencies(
             router: router,
+            controls: voice.volume.controls,
             gate: makeGate(),
             executor: executor,
             observer: hooks.observer ?? detailedObserver,

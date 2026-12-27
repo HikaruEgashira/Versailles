@@ -58,9 +58,14 @@ extension FastPathEngine {
         if let item = holding(said.words) ?? itemWithItsWords(request) ?? openedToWrite(said) { return item }
         for start in said.words.indices where TextPlace.prepositions.contains(said.words[start]) {
             guard var place = named(in: said, at: start) else { continue }
-            guard let content = noted(said, around: start..<place.end) ?? dictated(said, around: start..<place.end)
-                    ?? composed(said, around: start..<place.end, asks: request.contains("?")) else { continue }
-            (place.found.content, place.found.title) = content
+            if let content = noted(said, around: start..<place.end) ?? dictated(said, around: start..<place.end)
+                    ?? composed(said, around: start..<place.end, asks: request.contains("?")) {
+                (place.found.content, place.found.title) = content
+            } else if place.found.application != nil, !request.contains("?"), let words = wordForWord(said, around: start..<place.end) {
+                (place.found.content, place.found.isOnlyInApplication) = (.words(words), true)
+            } else {
+                continue
+            }
             return place.found
         }
         return nil
@@ -158,6 +163,25 @@ extension FastPathEngine {
               words[..<(place.lowerBound - 1)].allSatisfy(NoteRequest.isLeadIn),
               said.text[said.tokens[place.upperBound - 1].range.upperBound..<said.tokens[place.upperBound].range.lowerBound].contains(":") else { return nil }
         return (.words(Self.kept(said, place.upperBound..<words.count)), nil)
+    }
+
+    /// "Escreve bom dia no Editor de Texto", "no Notas, digita comprar pão": the application named after the words or before the order, under
+    /// the rule of "abre o Notas e escreve X" (`DictatedItem.words`).
+    private func wordForWord(_ said: LiveSpeechTokens, around place: Range<Int>) -> String? {
+        let words = said.words
+        guard let first = words.indices.first(where: { !NoteRequest.isLeadIn(words[$0]) }) else { return nil }
+        // "Escreve uma nota no Notas" asks for the item, and "o que está na tela" for what only the screen has.
+        func isDictation(_ order: Range<Int>) -> Bool {
+            NewItemRequest.requestedKind(in: words[order].joined(separator: " ")) == nil
+                && !WritingRequest.isMadeFromWhatIsShown(Array(words[order]), butNot: .note)
+        }
+        if first >= place.lowerBound {
+            return isDictation(place.upperBound..<words.count) ? DictatedItem.words(in: said, afterVerbAt: place.upperBound) : nil
+        }
+        var end = place.upperBound
+        for aside in [["pra", "mim"], ["para", "mim"], ["for", "me"]] where NewItemRequest.words(words, at: end, are: aside) { end += aside.count }
+        guard end == words.count, isDictation(0..<place.lowerBound) else { return nil }
+        return DictatedItem.words(in: LiveSpeechTokens(said.text(of: 0..<place.lowerBound)), afterVerbAt: first)
     }
 
     /// The words as they were said, without the stop a recognizer puts at the end of one sentence.

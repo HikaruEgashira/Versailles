@@ -54,6 +54,7 @@ struct WindowsChatGPTSettingsTests {
         let openAI = try await FakeOpenAI(), browser = FakeBrowser()
         let bench = try await signingIn(openAI, browser, languages: [language])
         defer { bench.end() }
+        await bench.take("provider.tab\ttext")
         var lines = await bench.settings.lines
         #expect(lines.contains(.status(.plain, say("Entre com o ChatGPT", "Sign In with ChatGPT"))))
 
@@ -90,9 +91,9 @@ struct WindowsChatGPTSettingsTests {
         #expect(!lines.contains(.note(notice)))
 
         // Turning it off is not signing out.
-        await bench.take("provider.back\t", "provider.toggle:\(provider)\t0")
+        await bench.take("provider.back\t", "provider.edit:\(provider)\t", "provider.edit.enabled\t0", "provider.edit.save\t")
         #expect(try await bench.key(sessionName) != nil)
-        await bench.take("provider.toggle:\(provider)\t1", "provider.edit:\(provider)\t", "provider.chatgpt.signOut\t")
+        await bench.take("provider.edit:\(provider)\t", "provider.edit.enabled\t1", "provider.edit.save\t", "provider.edit:\(provider)\t", "provider.chatgpt.signOut\t")
         await settled(bench)
         #expect(try await bench.key(sessionName) == nil)
         lines = await bench.settings.lines
