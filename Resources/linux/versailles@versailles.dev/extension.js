@@ -202,6 +202,7 @@ export default class Versailles extends Extension {
     }
 
     _sawEvent(event) {
+        if (event.type() === Clutter.EventType.KEY_RELEASE) this._ui?.keyCameUp(event);
         const kinds = {[Clutter.EventType.KEY_PRESS]: 'key', [Clutter.EventType.BUTTON_PRESS]: 'click'};
         let kind = kinds[event.type()];
         if (!kind) return;

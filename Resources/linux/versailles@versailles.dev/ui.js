@@ -43,8 +43,8 @@ const {KEY_PRESS, KEY_RELEASE, BUTTON_PRESS, BUTTON_RELEASE, TOUCH_BEGIN, TOUCH_
 
 export class Interface {
     /**
-     * @param {(kind: string, details?: object, life?: {lasts?: number, about?: number}) => number} tell what the person did, for how many
-     *     ms it holds and what it goes on from
+     * @param {(kind: string, details?: object, life?: {lasts?: number, about?: number, at?: number}) => number} tell what the person did, for
+     *     how many ms it holds, what it goes on from and when it was, if not now
      * @param {(event: Clutter.Event) => boolean} isOwnInput whether the program itself did it
      * @param {() => void} keysMoved the keys are to be heard from now on, or not any more (`isShortcutDown` and `wantsEscape`)
      * @param {string} folder of the extension
@@ -58,12 +58,12 @@ export class Interface {
         this._state = IDLE;
         this._timers = new Map();
         this._drawings = [];
-        this._shortcut = new Shortcut((phase, about) => {
+        this._shortcut = new Shortcut((phase, about, at) => {
             // The microphone hears from the press on, and what is not a press is about one.
             // Over what is written nobody talks: as on the Mac, the shortcut closes what it opened. Over an empty bar the program decides,
             // for a tap closes it and a hold talks.
             const closes = phase === 'pressed' && this._bar.visible && !!this._entry.text;
-            const id = !closes && (phase === 'pressed' || about) ? this._tell('gesture', {phase}, {about}) : null;
+            const id = !closes && (phase === 'pressed' || about) ? this._tell('gesture', {phase}, {about, at}) : null;
             if (phase === 'pressed' && !id) this._cancelBar();
             if (phase !== 'repeated') this._keysMoved();
             return id;
@@ -779,6 +779,7 @@ export class Interface {
 
     /** A key or a button was pressed: with the ones of the shortcut down, it makes them something else. */
     joinShortcut(event) { this._shortcut.joined(event); }
+    keyCameUp(event) { this._shortcut.cameUp(event); }
     isOfTheShortcut(event) { return this._shortcut.isHeld(event); }
 
     _talkWords() { return this._say('Falar agora', 'Speak now') + (this._shortcutName ? `  (${this._shortcutName})` : ''); }

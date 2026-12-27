@@ -20,6 +20,8 @@ const INTERFACE = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="${NA
   <signal name="Event"><arg type="s" name="message"/></signal>
 </interface></node>`);
 
+// An event that says it is older than this has another clock.
+const LATEST_US = 5e6;
 // How long, in ms, what the person did may still be acted on. What stops or refuses something is not here: it never grows old.
 const LASTS = {shortcut: 2000, voice: 2000, text: 30000, pressed: 1500, window: 1000, focus: 1000};
 // A program that has not said who it is by then never will.
@@ -149,16 +151,18 @@ export class Program {
     }
 
     /**
-     * Tells it something that happened now.
+     * Tells it something that happened now, or a moment ago.
      *
      * @param {string} kind of message
      * @param {object} details of that kind
-     * @param {{lasts?: number, about?: number}} life how long it may be acted on, in ms, and the message it goes on from
+     * @param {{lasts?: number, about?: number, at?: number}} life how long it may be acted on, in ms, the message it goes on from, and
+     *     when it happened, of an event: the shell may have been too busy to see it at once
      * @returns {number} its number, for the ones that will be about it
      */
-    tell(kind, details = {}, {lasts = LASTS[details.phase ?? kind], about} = {}) {
-        const at = GLib.get_monotonic_time();
-        const until = lasts === undefined ? undefined : at + Math.round(lasts * 1000);
+    tell(kind, details = {}, {lasts = LASTS[details.phase ?? kind], about, at: when} = {}) {
+        const now = GLib.get_monotonic_time();
+        const at = when <= now && when > now - LATEST_US ? when : now;
+        const until = lasts === undefined ? undefined : now + Math.round(lasts * 1000);
         const id = ++this._last;
         const message = JSON.stringify({version: VERSION, id, at, until, about, kind, details});
         if (this._early) this._early.push(message);

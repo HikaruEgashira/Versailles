@@ -33,5 +33,12 @@ const next = () => {
 };
 next();
 loop.run();
+
+// What the keys did counts from when they moved, and not from when a busy shell read it. A time of another clock is not believed.
+const read = GLib.get_monotonic_time(), told = new Program(['true'], hands, '');
+for (const at of [read - 300_000, undefined, 0, read + 60e6, read - 60e6]) told.tell('gesture', {phase: 'pressed'}, {at});
+const [late, ...others] = told._early.map(message => JSON.parse(message));
+const isTimed = late.at === read - 300_000 && late.until >= read + 1_500_000 && others.every(({at}) => at >= read && at < read + 5e6);
+if (!isTimed) print('a key is told with the wrong time');
 print(`${answered} of ${PROGRAMS} programs answered`);
-System.exit(answered === PROGRAMS ? 0 : 1);
+System.exit(answered === PROGRAMS && isTimed ? 0 : 1);
