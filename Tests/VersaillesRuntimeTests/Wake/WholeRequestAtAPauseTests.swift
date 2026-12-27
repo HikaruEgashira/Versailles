@@ -525,13 +525,29 @@ struct PausesInARoomTests {
     @Test("a sentence is read again from where it was read first", arguments: ["abre o 320 Notas", "abre o Notas 320 e fecha o Mail", "abre o Notas 320 e 640 fecha o Mail"],
           [Duration.seconds(4), .milliseconds(4_080)])
     func readFromTheSameStart(sentence: String, begins: Duration) async {
-        let room = Room(voice: 0.12, soundPlaying: { false }, mayRunAtAPause: { pause.mayRun($0, isCalled: $1) }, sound: Room.fan(0.002))
+        // A busy machine takes its time to say whether it plays sound.
+        let soundPlaying: @Sendable () async -> Bool? = { for _ in 0..<300 { await Task.yield() }; return false }
+        let room = Room(voice: 0.12, soundPlaying: soundPlaying, mayRunAtAPause: { pause.mayRun($0, isCalled: $1) }, sound: Room.fan(0.002))
         await room.open()
         let end = room.say("Versailles " + sentence, at: begins)
         let calls = await room.live(until: end + .seconds(5))
         let starts = room.recognizer.sessions.value.map(\.hearsFrom.value)
         #expect(starts.count > 1 && Set(starts).count == 1, "\(starts)")
         #expect(calls.last.flatMap(\.call.request).map(words) == words(sentence).filter { Int($0) == nil })
+        await room.listener.shutdown()
+    }
+
+    /// The words of a pause come only after the person went on, and then the person stops again in the middle of the sentence.
+    @Test("a sentence is read again from where it was read first, however late its words are", arguments: [160, 240, 400], [Duration.seconds(4), .milliseconds(4_080)])
+    func readFromTheSameStartWhenLate(takes: Int, begins: Duration) async {
+        let room = Room(voice: 0.12, soundPlaying: { false }, mayRunAtAPause: { pause.mayRun($0, isCalled: $1) }, sound: Room.fan(0.002))
+        room.finalTakes = .milliseconds(takes)
+        await room.open()
+        let end = room.say("Versailles abre o Notas 320 e 640 fecha o Mail", at: begins)
+        let calls = await room.live(until: end + .seconds(5))
+        let starts = room.recognizer.sessions.value.map(\.hearsFrom.value)
+        #expect(starts.count > 1 && Set(starts).count == 1, "\(starts)")
+        #expect(calls.last?.call.request == "abre o Notas e fecha o Mail", "\(room.story)")
         await room.listener.shutdown()
     }
 

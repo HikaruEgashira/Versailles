@@ -786,6 +786,13 @@ public struct WakeListeningMachine: Sendable {
         return [.finishRecognizer]
     }
 
+    /// The same sentence is read again from its first word: the person went on after a pause, whether or not any of it was written
+    /// yet, or stopped in the middle of it.
+    var isReadAgain: Bool {
+        guard case .recognizing(let recognition) = phase else { return false }
+        return recognition.restOf == nil && (recognition.isBehind || recognition.unfinished != nil)
+    }
+
     /// Read again after a pause, a sentence says nothing new until it is back where it was, or past what ran.
     func saysNothingNew(_ text: String) -> Bool {
         guard case .recognizing(let recognition) = phase, recognition.isBehind else { return false }

@@ -309,9 +309,10 @@ public actor WakeListener {
         await audioOperations?.value
     }
 
-    /// Waits until queued microphone starts and stops finished (for tests and shutdown).
+    /// Waits until queued microphone starts and stops finished, and whether this Mac plays sound is known (for tests and shutdown).
     public func settle() async {
         await audioOperations?.value
+        await soundReading?.value
     }
 
     // MARK: Events
@@ -380,7 +381,7 @@ public actor WakeListener {
                 let ago = (frameHeardAt ?? clock.now) - moment, isTheSame = machine.saysNothingNew("")
                 // From another start, the recognizer may write other words for the same sentence.
                 let heard = machine.isTheRest ? Self.together(ranAtAPause, preRoll.all)
-                    : isTheSame ? preRoll.since(heardBefore.from) : preRoll.last(ago + Self.beforeRise)
+                    : machine.isReadAgain ? preRoll.since(heardBefore.from) : preRoll.last(ago + Self.beforeRise)
                 await startRecognizer(with: heard, voiceAgo: ago)
                 // What was read before is heard, even if nothing more is written.
                 if recognition?.heardUntil == 0 { recognition?.heardUntil = heardBefore.until }

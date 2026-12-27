@@ -188,9 +188,10 @@ public actor ListeningVolume: SoundLevelKeeping {
         return SoundLevel(output: name, volume: volume, isMuted: output.isMuted(name))
     }
 
-    public func restore(_ level: SoundLevel) -> Bool {
+    public func restore(_ level: SoundLevel, from left: SoundLevel) -> Bool {
         giveBackNow()
-        guard output.setVolume(level.volume, of: level.output) else { return false }
+        guard left.output == level.output, let now = output.volume(of: left.output), isSame(now, left.volume), output.isMuted(left.output) == left.isMuted,
+              output.setVolume(level.volume, of: level.output) else { return false }
         return output.isMuted(level.output) == level.isMuted || output.setMuted(level.isMuted, of: level.output)
     }
 

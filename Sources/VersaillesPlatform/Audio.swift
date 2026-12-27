@@ -61,7 +61,8 @@ public struct SoundLevel: Hashable, Sendable {
 public protocol SoundLevelKeeping: Sendable {
     /// Nil when there is no output, or it has no volume of its own.
     func level() async -> SoundLevel?
-    func restore(_ level: SoundLevel) async -> Bool
+    /// Only while the output is still as `left`: a volume or a mute changed since is the person's choice, and stays. False then.
+    func restore(_ level: SoundLevel, from left: SoundLevel) async -> Bool
 }
 
 /// Whether the machine is playing sound that is not the assistant's.

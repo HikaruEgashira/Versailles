@@ -8,7 +8,7 @@ import VersaillesPlatform
 private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, ApplicationController, @unchecked Sendable {
     struct State: Hashable {
         /// In quarters of one per cent: a press of the key is 25 of them, and a number said is exact.
-        var volume = 200, isMuted = false, tab = 2, y = 1_000.0, isPlaying = true
+        var volume = 200, isMuted = false, window = 1, tab = 2, y = 1_000.0, isPlaying = true
         var open: Set<String> = ["com.apple.Safari", "com.apple.finder"], front = "com.apple.Safari"
         /// Whatever else was done, as it was asked.
         var other: [String] = []
@@ -20,7 +20,7 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
     }
 
     private static func told(_ state: State) -> [String] {
-        ["volume \(state.volume)", "muted \(state.isMuted)", "tab \(state.tab)", "y \(state.y)", "playing \(state.isPlaying)", "open \(state.open.sorted())", "front \(state.front)",
+        ["volume \(state.volume)", "muted \(state.isMuted)", "window \(state.window)", "tab \(state.tab)", "y \(state.y)", "playing \(state.isPlaying)", "open \(state.open.sorted())", "front \(state.front)",
          "other \(state.other)"]
     }
 
@@ -36,6 +36,14 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
     private let generation = Box(0)
     /// Which steps of the way back find nothing to press.
     let isStuck = Box(false)
+    /// Whether nothing it is told to open does.
+    let opensNothing = Box(false)
+    /// The applications the person closed and opened again: another process of the same one.
+    let openedAgain = Box<Set<String>>([])
+    /// The tabs called the same.
+    let twins = Box<Set<Int>>([])
+    /// Whether its windows say which one they are, and its tabs are shown.
+    let tellsWindows = Box(true), showsTabs = Box(true)
     /// What the volume was at each time a number was asked for.
     let levels = Box<[Int]>([])
 
@@ -57,6 +65,7 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
 
     func run(_ step: ActionStep) -> ActionExecutionResult {
         var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+        if case .openURL = step.action, opensNothing.value { return ActionExecutionResult(step: step, outcome: .failed(reason: "nothing opens it"), duration: .zero, effectApplied: false) }
         state.update { state in
             func bring(_ bundle: String) {
                 (result.openedApplication, result.openedApplicationWasRunning) = (Self.ref(bundle), state.open.contains(bundle))
@@ -94,7 +103,8 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
     func level() async -> SoundLevel? {
         isStuck.value ? nil : SoundLevel(output: "speakers", volume: Float(state.value.volume) / 400, isMuted: state.value.isMuted)
     }
-    func restore(_ level: SoundLevel) async -> Bool {
+    func restore(_ level: SoundLevel, from left: SoundLevel) async -> Bool {
+        guard await self.level() == left else { return false }
         state.update { ($0.volume, $0.isMuted) = (Int((level.volume * 400).rounded()), level.isMuted) }
         return true
     }
@@ -114,8 +124,15 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
     func open(application: String) async throws -> AppRef { Self.ref(application) }
     func open(url: URL) async throws { state.update { $0.other.append(url.absoluteString) } }
     func activate(_ app: AppRef) async throws { state.update { $0.front = app.bundleID ?? "" } }
-    func quit(_ app: AppRef, launchedSince start: Date) async throws { state.update { $0.open.remove(app.bundleID ?? "") } }
-    func runningApplications() async throws -> [AppRef] { state.value.open.sorted().map(Self.ref) }
+    func quit(_ app: AppRef, launchedSince start: Date) async throws {
+        guard try await runningApplications().contains(where: { $0.pid == app.pid }) else { throw VersaillesError.invalidInput("not running") }
+        state.update { $0.open.remove(app.bundleID ?? "") }
+    }
+    func runningApplications() async throws -> [AppRef] {
+        state.value.open.sorted().map(Self.ref).map { app in
+            openedAgain.value.contains(app.bundleID ?? "") ? AppRef(bundleID: app.bundleID, name: app.name, pid: app.pid + 1_000) : app
+        }
+    }
 
     // MARK: What is seen of it
 
@@ -128,7 +145,17 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
             nodes = (0..<12).map { PostScreens.text("heading.\($0)", "Capítulo \($0) da aba \(state.tab)", at: 100, 200 + Double($0) * 300 - state.y) }
             if hasPlayer { nodes.append(PostScreens.button("play", state.isPlaying ? "Pausar" : "Reproduzir", at: 700, 500)) }
         }
-        var screen = PostScreens.screen("Página \(state.tab)", nodes, generation: number, page: page)
+        func title(_ tab: Int) -> String { twins.value.contains(tab) ? "Página igual" : "Página \(tab)" }
+        var screen = PostScreens.screen(title(state.tab), nodes, generation: number, page: page)
+        if state.front == "com.apple.Safari", showsTabs.value, let window = screen.elements.first {
+            let strip = ScreenElement(id: ElementID(rawValue: "\(number)/strip"), role: .other, rawRole: "AXTabGroup", frame: Rect(x: 0, y: 0, width: 1_000, height: 30), parent: window.id,
+                                      depth: window.depth + 1)
+            screen.elements.insert(contentsOf: [strip] + (0..<5).map { tab in
+                ScreenElement(id: ElementID(rawValue: "\(number)/tab.\(tab)"), role: .tab, rawRole: "AXRadioButton", title: title(tab),
+                              frame: Rect(x: Double(tab) * 200, y: 0, width: 200, height: 30), isSelected: tab == state.tab, parent: strip.id, depth: strip.depth + 1)
+            }, at: 1)
+        }
+        if tellsWindows.value { screen.windowIdentity = UInt64(state.window) }
         if !whole { screen.elements.removeAll { !["AXWindow", "AXWebArea"].contains($0.rawRole) } }
         screen.app = app
         for index in screen.elements.indices {
@@ -426,6 +453,53 @@ struct SentenceInTwoTests {
         await person.say("aumenta o volume", thenAllOf: "aumenta o volume da televisão")
         #expect(person.asked.value.map(\.text) == ["aumenta o volume da televisão"] && person.asked.value.allSatisfy(\.goesOn))
         #expect(person.notes.value.contains("taken back at a pause=false"))
+    }
+
+    // MARK: What is the person's by then
+
+    /// Everything stays as they left it, and whoever reads the whole sentence is told that its start was done.
+    private func expectNothingIsUndone(_ beginning: String, _ rest: String, prepare: (World) -> Void = { _ in }, meanwhile: (World) -> Void) async {
+        let person = Person()
+        prepare(person.world)
+        let done = await person.ask(beginning)
+        // Until it is seen how the request left things, whatever is there would be taken for its doing.
+        await done.settled()
+        meanwhile(person.world)
+        let before = person.world.state.value
+        #expect(!(await done.takeBack()), "\(beginning) | \(rest)")
+        #expect(World.difference(person.world.state.value, before) == "", "\(beginning) | \(rest)")
+    }
+
+    @Test("a volume or a mute the person changed since stays", arguments: [
+        ("aumenta o volume", 310, false), ("aumenta o volume", 225, true), ("aumenta o volume", 200, false), ("abaixa o som", 40, false), ("muta o som", 200, false), ("muta o som", 100, true),
+    ]) func theirSound(request: String, volume: Int, isMuted: Bool) async {
+        await expectNothingIsUndone(request, "") { $0.state.update { ($0.volume, $0.isMuted) = (volume, isMuted) } }
+    }
+
+    @Test("another tab, or another window of the same application", arguments: ["próxima aba", "aba anterior"]) func theirTab(request: String) async {
+        await expectNothingIsUndone(request, "another tab") { $0.state.update { $0.tab = 4 } }
+        await expectNothingIsUndone(request, "the one it was in") { $0.state.update { $0.tab = 2 } }
+        await expectNothingIsUndone(request, "another window") { $0.state.update { $0.window = 2 } }
+        // One of the two with that name, and nothing tells which.
+        await expectNothingIsUndone(request, "a twin", prepare: { $0.twins.update { $0 = [1, 3, 4] } }) { $0.state.update { $0.tab = 4 } }
+        await expectNothingIsUndone(request, "windows that do not tell", prepare: { $0.tellsWindows.value = false }) { _ in }
+        await expectNothingIsUndone(request, "tabs not shown", prepare: { $0.showsTabs.value = false }) { _ in }
+    }
+
+    /// It did not open here: the one that is there was opened by the person.
+    @Test func whatDidNotOpenIsNotClosed() async {
+        let person = Person()
+        person.world.opensNothing.value = true
+        let done = await person.ask("abre os ajustes de som")
+        person.world.state.update { ($0.front, _) = ("com.apple.systempreferences", $0.open.insert("com.apple.systempreferences")) }
+        let before = person.world.state.value
+        _ = await done.takeBack()
+        #expect(World.difference(person.world.state.value, before) == "")
+    }
+
+    /// They closed what this opened, and opened it themselves.
+    @Test("one opened again by the person stays", arguments: ["abre os ajustes de som", "abre os ajustes do sistema"]) func openedAgain(request: String) async {
+        await expectNothingIsUndone(request, "") { $0.openedAgain.update { $0 = ["com.apple.systempreferences"] } }
     }
 
     /// They went to another application meanwhile, where the same keys would do something else.

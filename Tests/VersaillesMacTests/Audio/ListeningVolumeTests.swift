@@ -360,8 +360,20 @@ private final class FakeOutputs: SoundOutput {
         outputs.change { ($0.volumes["speakers"], $0.muted) = (before, isMuted) }
         let volume = make(), level = try #require(await volume.level())
         outputs.change { ($0.volumes["speakers"], $0.muted) = (0.7, false) }
-        #expect(await volume.restore(level))
+        let left = try #require(await volume.level())
+        #expect(await volume.restore(level, from: left))
         #expect(near(outputs.speakers, before) && outputs.isMuted("speakers") == isMuted)
+    }
+
+    /// They moved it after the request did: neither the volume nor the mute goes back.
+    @Test("what the person chose since stays", arguments: [(Float(0.3), false), (0.7, true), (0.3, true)])
+    func whatThePersonChoseStays(volume chosen: Float, isMuted: Bool) async throws {
+        let volume = make(), level = try #require(await volume.level())
+        outputs.change { $0.volumes["speakers"] = 0.7 }
+        let left = try #require(await volume.level())
+        outputs.change { ($0.volumes["speakers"], $0.muted) = (chosen, isMuted) }
+        #expect(!(await volume.restore(level, from: left)))
+        #expect(near(outputs.speakers, chosen) && outputs.isMuted("speakers") == isMuted)
     }
 
     /// Nobody chose the volume this put it at while they spoke.
@@ -378,7 +390,7 @@ private final class FakeOutputs: SoundOutput {
     @Test func anOutputThatIsGoneTakesNothing() async throws {
         let volume = make(), level = try #require(await volume.level())
         outputs.change { ($0.current, $0.volumes, $0.muted) = ("others", ["others": 0.3], false) }
-        #expect(!(await volume.restore(level)))
+        #expect(!(await volume.restore(level, from: level)))
         #expect(near(outputs.volume(of: "others"), 0.3))
     }
 

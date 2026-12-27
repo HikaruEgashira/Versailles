@@ -11,10 +11,15 @@ struct WaysBack: Sendable {
         var action: Action
         /// Before it, for a key that changes it.
         var sound: SoundLevel?
+        /// Before it, whether the application of a page of the settings or of a folder ran. Nil when that is not known.
+        var wasOpen: Bool?
         var context: StepGateContext
+        /// How it left the sound, or the tab in front: looked at behind the request, which waits for neither.
+        var soundLeft: Task<SoundLevel?, Never>?
+        var tabLeft: Task<AccessibilitySnapshot?, Never>?
     }
 
-    /// An application or a place brought to the front. `launchedSince`: nil when the application was open already.
+    /// An application or a place brought to the front, kept once it was. `launchedSince`: nil when the application was open already.
     struct Opening: Sendable {
         var app: AppRef
         var launchedSince: Date?
@@ -51,13 +56,20 @@ struct WaysBack: Sendable {
             isBack = await undo(step, with: dependencies)
         }
         if let sound = soundBefore {
-            isBack = await dependencies.sound?.restore(sound) == true && isBack
+            // Moved since, or not known to be where the last step left it: that is the person's.
+            let left = await steps.last { Self.changesTheSound($0.action) }?.soundLeft?.value
+            isBack = if let left { await dependencies.sound?.restore(sound, from: left) == true && isBack } else { false }
         }
         if let opening { isBack = await close(opening, with: dependencies.applications) && isBack }
         guard isBack else { return false }
         if let recent { dependencies.recentRequest.goBack(to: recent) }
         if let said { dependencies.recentRequest.conversation.forgetLast(said: said) }
         return true
+    }
+
+    /// Returns once it is seen how each step left things (read by tests).
+    func settled() async {
+        for step in steps { _ = (await step.soundLeft?.value, await step.tabLeft?.value) }
     }
 
     private var soundBefore: SoundLevel? { steps.first { Self.changesTheSound($0.action) }?.sound }
@@ -75,7 +87,9 @@ struct WaysBack: Sendable {
     }
 
     private func hasAWayBack(_ step: Step) -> Bool {
-        if isOfTheOpening(step.action) || Self.otherTab(step.action) != nil { return true }
+        if isOfTheOpening(step.action) { return true }
+        // After the first of several, the next one is under way before it is seen where that one led.
+        if Self.otherTab(step.action) != nil { return steps.filter { Self.otherTab($0.action) != nil }.count == 1 }
         // Kept once, before the first of them.
         if Self.changesTheSound(step.action) { return soundBefore != nil }
         if case .wait = step.action { return true }
@@ -84,9 +98,9 @@ struct WaysBack: Sendable {
 
     /// The tab it was in.
     private func undo(_ step: Step, with dependencies: SessionCoordinator.Dependencies) async -> Bool {
-        // Somewhere else, the same keys would do something else.
-        guard let back = Self.otherTab(step.action), let now = try? await dependencies.observer.readNow().snapshot,
-              let app = step.context.focusedApp, app.pid == now.app.pid else { return false }
+        // Somewhere else, the same keys would do something else, and from another tab they lead to one the person was not in.
+        guard let back = Self.otherTab(step.action), let left = await step.tabLeft?.value, let now = try? await dependencies.observer.readNow().snapshot,
+              let app = step.context.focusedApp, app.pid == now.app.pid, Self.isTheTab(left, in: now) else { return false }
         let undoing = ActionStep(id: UUID(), action: back, origin: .fastPath)
         var context = step.context
         (context.snapshot, context.now, context.resolvedElement, context.stepProvenance) = (now, Date(), nil, nil)
@@ -98,21 +112,63 @@ struct WaysBack: Sendable {
         return result.outcome == .success
     }
 
-    private static func otherTab(_ action: Action) -> Action? {
+    /// Whether `now` shows the tab that `left` did, in the same window. False when it is not sure: the window does not tell which one it is,
+    /// its tabs were not read, or another of them goes by the same name.
+    static func isTheTab(_ left: AccessibilitySnapshot, in now: AccessibilitySnapshot) -> Bool {
+        guard let window = left.windowIdentity, now.windowIdentity == window, now.app.pid == left.app.pid, FrontWindow.hasTheSameTitle(now, as: left),
+              let tabs = TabStrip.main(of: TabStrip.read(in: now), inPageCounts: false)?.tabs, let front = tabs.first(where: TabStrip.isSelected)
+        else { return false }
+        func name(_ tab: ScreenElement) -> [String] { TabStrip.words(tab.title ?? tab.label ?? "") }
+        let shown = name(front)
+        // A tab says more than its title at times: that it plays, or how much memory it takes. An empty name begins any other.
+        return tabs.filter { name($0).starts(with: shown) || shown.starts(with: name($0)) }.count == 1
+    }
+
+    /// How often what a step did is looked at, and how many times at most.
+    private static let look = Duration.milliseconds(50), looks = 10
+
+    /// The sound once it stopped moving: a key takes a moment to change it, and at an end of the scale it does not.
+    static func soundLeft(after before: SoundLevel, in sound: any SoundLevelKeeping, clock: TextModelWaitClock) async -> SoundLevel? {
+        var last: SoundLevel?
+        for _ in 0..<looks {
+            let now = await sound.level()
+            if let now, now == last, now != before { return now }
+            last = now
+            guard (try? await clock.sleep(clock.now().advanced(by: look))) != nil else { return nil }
+        }
+        return last
+    }
+
+    /// The window once it shows another tab. Nil when that is never seen: two tabs with one title are not told apart.
+    static func tabLeft(after before: AccessibilitySnapshot, seenBy observer: any Observer, clock: TextModelWaitClock) async -> AccessibilitySnapshot? {
+        guard before.windowTitle != nil else { return nil }
+        for _ in 0..<looks {
+            if let now = await observer.glance()?.snapshot {
+                guard now.app.pid == before.app.pid, now.windowIdentity == before.windowIdentity else { return nil }
+                if now.windowTitle != nil, !FrontWindow.hasTheSameTitle(now, as: before) { return now }
+            }
+            guard (try? await clock.sleep(clock.now().advanced(by: look))) != nil else { return nil }
+        }
+        return nil
+    }
+
+    static func otherTab(_ action: Action) -> Action? {
         let line = try? action.line
         return [1, -1].first { TabCommands.actions(offset: $0).first.flatMap { try? $0.line } == line }.flatMap { TabCommands.actions(offset: -$0).first }
     }
 
     private func close(_ opening: Opening, with applications: (any ApplicationController)?) async -> Bool {
         guard let applications else { return false }
+        // Closed since, or opened again by the person: that one is theirs.
+        if opening.launchedSince != nil {
+            guard opening.app.pid > 0, let open = try? await applications.runningApplications(), open.contains(where: { $0.pid == opening.app.pid }) else { return false }
+        }
         // First, or closing the one in front would bring any other.
         if let before = opening.frontBefore, before.pid != opening.app.pid {
             do { try await applications.activate(before) } catch { return false }
         }
         guard let start = opening.launchedSince else { return true }
-        let open = try? await applications.runningApplications().first { $0.bundleID == opening.app.bundleID }
-        guard let app = opening.app.pid > 0 ? opening.app : open else { return true }
-        do { try await applications.quit(app, launchedSince: start) } catch { return false }
+        do { try await applications.quit(opening.app, launchedSince: start) } catch { return false }
         return true
     }
 }

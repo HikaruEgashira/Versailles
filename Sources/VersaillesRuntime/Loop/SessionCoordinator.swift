@@ -658,6 +658,8 @@ public actor SessionCoordinator {
         fileprivate var steps: [Action], baseline: UUID?, opening: Opening?
         fileprivate var asked: [ItemAct?]
         fileprivate var goBack: @Sendable () async -> Bool
+        fileprivate var ways: WaysBack
+        func settled() async { await ways.settled() }
         /// All of it undone, as if it had never been asked, with no session. False: some of it stays, and whoever goes on should be told of it.
         public func takeBack() async -> Bool { await goBack() }
         /// Whether `words`, said since, are an answer to something this asked: then they are not the rest of its sentence.
@@ -679,7 +681,7 @@ public actor SessionCoordinator {
             let isBack = await ways.takeBack(with: dependencies)
             diagnostics?("taken back at a pause=\(isBack)")
             return isBack
-        })
+        }, ways: waysBack)
     }
     /// What the questions of this turn were about.
     private var turnAsked: [ItemAct?] = []
@@ -7849,7 +7851,7 @@ public actor SessionCoordinator {
         if case .wait = step.action {} else { lastStepOpened = executionResult.openedApplication }
         executedSteps += 1
         noteTurnLocalProgress(step: step, result: executionResult, frontApplication: gateContext.focusedApp)
-        if executionResult.effectApplied || executionResult.outcome == .success { turnWaysBack.steps.append(wayBack) }
+        if executionResult.effectApplied || executionResult.outcome == .success { await keep(wayBack, after: executionResult) }
         if executionResult.outcome == .success {
             noteFollowUp(of: step)
             if case let .click(target, _, _) = step.action {
@@ -9568,10 +9570,28 @@ public actor SessionCoordinator {
             way.sound = await dependencies.sound?.level()
         }
         if case let .openURL(url) = step.action, let bundle = WaysBack.application(of: url), let applications = dependencies.applications {
-            let there = try? await applications.runningApplications().first { $0.bundleID == bundle }
-            turnWaysBack.opening = .init(app: there ?? AppRef(bundleID: bundle, name: bundle, pid: 0), launchedSince: there == nil ? turnBegan : nil, frontBefore: turnFrontBefore)
+            way.wasOpen = try? await applications.runningApplications().contains { $0.bundleID == bundle }
         }
         return way
+    }
+
+    /// Once the step ran: only what it did is gone back from, and only from how it left things.
+    private func keep(_ way: WaysBack.Step, after result: ActionExecutionResult) async {
+        var way = way
+        let clock = timeSource
+        if WaysBack.changesTheSound(way.action), let sound = dependencies.sound,
+           let before = way.sound ?? turnWaysBack.steps.first(where: { WaysBack.changesTheSound($0.action) })?.sound {
+            way.soundLeft = Task { await WaysBack.soundLeft(after: before, in: sound, clock: clock) }
+        }
+        if WaysBack.otherTab(way.action) != nil, let before = way.context.snapshot {
+            way.tabLeft = Task { [observer = dependencies.observer] in await WaysBack.tabLeft(after: before, seenBy: observer, clock: clock) }
+        }
+        if result.outcome == .success, case let .openURL(url) = way.action, let bundle = WaysBack.application(of: url), let wasOpen = way.wasOpen {
+            // By its process: one the person opens later is another.
+            let app = try? await dependencies.applications?.runningApplications().first { $0.bundleID == bundle }
+            turnWaysBack.opening = .init(app: app ?? AppRef(bundleID: bundle, name: bundle, pid: 0), launchedSince: wasOpen ? nil : turnBegan, frontBefore: turnFrontBefore)
+        }
+        turnWaysBack.steps.append(way)
     }
 
     /// Remembers what the turn's own local steps did: the app it opened, the new item it created there.
