@@ -104,13 +104,13 @@ private func stillColours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -
 /// What the app handed to UpdateLayeredWindow for the pill, read back at the same points PrintWindow was
 /// read. Premultiplied ARGB in memory; only the colour channels are compared, as PrintWindow answers them.
 private func pillLastPresentedColours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x: Int, y: Int)]) -> (pixels: [UInt32], ok: Bool, error: UInt32, width: Int, height: Int)? {
-    var pixels: UnsafeMutableRawPointer?
+    var pixels: UnsafeMutablePointer<UInt32>?
     var width: Int32 = 0, height: Int32 = 0, x: Int32 = 0, y: Int32 = 0, ok: Int32 = 0
     var error: UInt32 = 0
     guard versailles_win_ui_pill_last_present(&pixels, &width, &height, &x, &y, &ok, &error) == 1,
           let pixels, width > 0, height > 0 else { return nil }
     defer { versailles_win_free(pixels) }
-    let buffer = pixels.assumingMemoryBound(to: UInt32.self)
+    let buffer = pixels
     var rect = RECT()
     guard GetWindowRect(window, &rect) else { return nil }
     let presented = points(Int(width), Int(GetDpiForWindow(window))).map { point -> UInt32 in
@@ -123,9 +123,9 @@ private func pillLastPresentedColours(_ window: HWND, _ points: (_ width: Int, _
 }
 
 private func pillFailureLine(_ window: HWND, presented: (pixels: [UInt32], ok: Bool, error: UInt32, width: Int, height: Int)?) -> String {
-    var composition: BOOL = 0
+    var composition: WindowsBool = false
     let compositionResult = DwmIsCompositionEnabled(&composition)
-    let compositionText = compositionResult == S_OK ? "\(composition != 0)" : "unknown(\(compositionResult))"
+    let compositionText = compositionResult == S_OK ? "\(composition.boolValue)" : "unknown(\(compositionResult))"
     var session: DWORD = 0
     let sessionText = ProcessIdToSessionId(GetCurrentProcessId(), &session) ? "\(session)" : "unknown"
     let monitor = MonitorFromWindow(window, DWORD(MONITOR_DEFAULTTONEAREST))
@@ -552,7 +552,7 @@ extension WindowsPillTests {
             let delivered = presented?.pixels.contains { $0 != 0 } ?? false
             let accepted = presented?.ok ?? false
             if delivered && accepted {
-                Issue.record("printwindow-black-but-delivered-coloured (warning): \(evidence)")
+                Issue.record("printwindow-black-but-delivered-coloured: \(evidence)", severity: .warning)
                 return
             }
             Issue.record("printwindow-black-and-delivered-black-or-refused: \(evidence)")
@@ -577,7 +577,7 @@ extension WindowsPillTests {
         let border = await stillColours(window, borderPoints)
         if border.isEmpty || border.allSatisfy({ $0 == 0 }) {
             let presented = pillLastPresentedColours(window, borderPoints)
-            Issue.record("screen-copy-black (warning): \(pillFailureLine(window, presented: presented))")
+            Issue.record("screen-copy-black: \(pillFailureLine(window, presented: presented))", severity: .warning)
         }
     }
 
