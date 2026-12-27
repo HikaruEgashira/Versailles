@@ -20,9 +20,9 @@ const CHOICE_SIGNS = {fastTyping: 'typing', paste: 'paste', foreground: 'foregro
 const THEMES = {both: 'system'};
 
 const APP_ICON = 'dev.versailles.Versailles';
-const TONES = {ok: 'dim-label', bad: 'error', key: 'key', accent: 'accent', plain: 'dim-label', small: 'caption'};
+const TONES = {ok: 'dim-label', bad: 'error', key: 'key', accent: 'accent', plain: 'dim-label', small: 'caption', current: 'now'};
 /** The signs that have another name in the lines of the program. */
-const MARKS = {voice: 'bars'};
+const MARKS = {voice: 'bars', microphone: 'voice'};
 const sign = (name, side, ...how) => mark(MARKS[name] ?? name, side, ...how);
 /** What a button without words draws: `SettingsLine.Icon` has the characters of the icon font of Windows. */
 const DRAWINGS = {
@@ -64,6 +64,7 @@ function read(description) {
             group = row = null;
             break;
         }
+        case 'request': [window.setup.request] = fields; break;
         case 'footer_button': case 'footer_status': case 'footer_hint':
             // Settings says it after each page, and it is the same in all of them.
             if (window.setup || page === window.pages[0]) window.footer.push({kind, fields});
@@ -169,8 +170,8 @@ const CONTROLS = {
             control.label = title;
         }
         if (look === 'main') control.add_css_class('suggested-action');
-        if (look === 'link') control.add_css_class('link');
-        if (id === 'voice.credit') control.add_css_class('underlined');
+        if (look === 'link' || look === 'quiet') control.add_css_class('link');
+        if (id === 'voice.credit' || look === 'quiet') control.add_css_class('underlined');
         if (id === 'provider.back') {
             const inside = new Gtk.Box({spacing: 8, halign: Gtk.Align.CENTER});
             inside.append(mark('left', 20));
@@ -780,7 +781,7 @@ export class Settings {
         return control && this.known(control, kind === 'level' ? kind : fields[0]);
     }
 
-    story({story: {step, width, title, body, detail}, groups}) {
+    story({story: {step, width, title, body, detail, request}, groups}) {
         const story = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 17, valign: Gtk.Align.CENTER, css_classes: ['story']});
         const line = (label, style) => new Gtk.Label({label, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR,
             xalign: 0, max_width_chars: 1, css_classes: [style]});
@@ -788,12 +789,11 @@ export class Settings {
         const heading = line(title.replace(/ (\p{L}) /gu, ' $1\u00A0'), step === 1 ? 'hero' : width < 260 ? 'short-title' : 'step-title');
         heading.accessible_role = Gtk.AccessibleRole.HEADING;
         story.append(heading);
-        const [, hold, request] = step === 6 && /^(.*:) (“.*”)$/.exec(body) || [];
         const isDone = step === 6 && groups[0]?.rows[0]?.fields?.[2] === '1';
         if (request) {
             // What to say, large.
             const say = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2});
-            say.append(line(hold, 'hold'));
+            say.append(line(body, 'hold'));
             say.append(line(request, 'to-say'));
             story.append(say);
         } else {
@@ -1152,9 +1152,11 @@ export class Settings {
     }
 
     /** The name of a row and what it says of it. */
-    words({title, detail, badge}, style = 'detail', spacing = 3) {
+    /** `isSaid`: a screen reader hears it each time it changes. */
+    words({title, detail, badge}, style = 'detail', spacing = 3, isSaid = false) {
         const words = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing, hexpand: true, valign: Gtk.Align.CENTER});
-        const line = (label, name) => new Gtk.Label({label, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR, xalign: 0, css_classes: [name]});
+        const line = (label, name) => new Gtk.Label({label, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR, xalign: 0, css_classes: [name],
+            accessible_role: isSaid ? Gtk.AccessibleRole.STATUS : Gtk.AccessibleRole.LABEL});
         if (title) {
             const heading = new Gtk.Box({spacing: 6});
             heading.append(line(title, 'row-title'));
@@ -1223,7 +1225,7 @@ export class Settings {
         const isPermission = (page.id === 'permissions' || page.id === 'setup2') && isOf('status', '');
         const isProvider = isOf('button', 'provider.edit:'), isDivided = !row.surface && (isPermission || isProvider) || row.surface === 'line';
         const isBare = row.surface === 'bare', isWarning = row.mark === 'attention' && !row.surface;
-        const isHeard = page.id === 'setup6' && isOf('status', '');
+        const isHeard = row.surface === 'said' || row.surface === 'heard';
         const recorder = row.controls.find(c => c.kind === 'recorder');
         const lead = [], trail = [];
         let toggle = null, word = '', now = '';
@@ -1242,12 +1244,9 @@ export class Settings {
         }
         if (row.mark) lead.push(sign(row.mark, isWarning ? 21 : isDivided || isBare ? 29 : 26));
         else if (isPermission) lead.push(mark(isOf('status', 'ok') ? 'check' : 'ring', 29));
-        if (isHeard) lead.push(mark('voice', 26));
         for (const {kind, fields, items} of row.controls) {
-            // The guide says it with the drawing and the words.
-            if (isHeard && kind === 'status') continue;
             // The one in force is at the end of the title, with its sign.
-            if (recorder && kind === 'status' && fields[0] === 'ok') {
+            if (recorder && kind === 'status' && fields[0] === 'current') {
                 [, now] = fields;
                 continue;
             }
@@ -1313,7 +1312,7 @@ export class Settings {
             control.valign = Gtk.Align.CENTER;
             front.append(control);
         }
-        front.append(this.words(row, isHeard ? 'heard' : 'detail', isHeard ? 4 : word ? 1 : 3));
+        front.append(this.words(row, 'detail', isHeard ? 4 : word ? 1 : 3, row.surface === 'said'));
         content.append(front);
         if (trail.length) {
             const end = new Gtk.Box({spacing: word ? 9 : isProvider ? 12 : 8, valign: Gtk.Align.CENTER});

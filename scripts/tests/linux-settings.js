@@ -65,10 +65,21 @@ for (const id of ['welcome.back', 'welcome.next']) {
 }
 check(Math.abs(middle(place(key)) - middle(switchName)) <= 1, 'A switch is level with its name');
 
-// What a switch does is said with it, and the test by voice is a small line under its button.
-draw('window\tSetup\nsetup\t6\t7\tStep\t316\tLast\tTry it.\ncolumn\tleft\nrow\t\t\t\tbare\nbutton\twelcome.demo\tTest\nrow\t\t\t\tbare\nstatus\tsmall\tOr hold the keys\nrow\tHistory\t\t\tbare\nswitch\thistory\t0\t\t\tleft\nnote\tOnly here\tswitch\ncolumn\tright\nscene\tcalculator\tCalculator\t0', null);
-const bySaying = words.find(w => w.label === 'Or hold the keys');
-check(bySaying.has_css_class('caption') && bySaying.accessible_role === Gtk.AccessibleRole.STATUS && bounds('Test').get_y() < bounds('Or hold the keys').get_y() && bounds('Or hold the keys').get_y() < bounds('History').get_y(), 'The test by voice is under its button');
+// The test by voice: what to say, large, and the way without speaking under it. The card of what was heard keeps its place whatever it says.
+const tested = (title, detail, sign, surface) => draw('window\tSetup\nsetup\t6\t7\tStep\t316\tLast\tHold it and say:\nrequest\t“Open it”\ncolumn\tleft\nrow\t\t\t\tbare\nbutton\twelcome.demo\tWithout speaking\tquiet\t\nrow\tHistory\t\t\tbare\nswitch\thistory\t0\t\t\tleft\nnote\tOnly here\tswitch\n'
+    + `column\tright\nkeys\tCtrl\tAlt\tSpace\nrow\t${title}\t${detail}\t${sign}\t${surface}`, null);
+tested('Hold the keys', 'Let go at the end.', 'microphone', 'said');
+const wordsOf = label => words.find(w => w.label === label), heardCard = label => place(wordsOf(label).get_ancestor(Gtk.ListBox));
+check(['Last', 'Hold it and say:', '“Open it”', 'Without speaking', 'History'].every((label, i, all) => !i || bounds(all[i - 1]).get_y() < bounds(label).get_y()), 'What to say is over the way without speaking');
+check(wordsOf('“Open it”').has_css_class('to-say') && wordsOf('Hold it and say:').has_css_class('hold'), 'What to say is large');
+check(['Hold the keys', 'Let go at the end.'].every(label => wordsOf(label).accessible_role === Gtk.AccessibleRole.STATUS), 'Each change of the card is said');
+const waits = heardCard('Hold the keys');
+tested('Listening…', 'Keep holding.', 'microphone', 'heard');
+check(['Listening…', 'Keep holding.'].every(label => wordsOf(label).accessible_role === Gtk.AccessibleRole.LABEL), 'Nothing is said over who is speaking');
+tested('Working it out…', '', 'voice', 'heard');
+const works = heardCard('Working it out…');
+check(works.get_y() === waits.get_y() && works.get_height() === waits.get_height(), 'The card stays where it was');
+// What a switch does is said with it.
 const history = [...all(window.content, Gtk.Switch)][0];
 check(Gtk.test_accessible_has_property(history, Gtk.AccessibleProperty.DESCRIPTION) && bounds('Only here').get_y() > bounds('History').get_y(), 'What it does is under the switch, and said with it');
 
@@ -250,7 +261,7 @@ named('words').text = 'GitHub, Figma,';
 check(!named('words').text && !named('words.add').sensitive, 'A comma ends the word, and the field is ready for the next one');
 
 // The shortcut in use is said by the keys, and at the end of the title.
-const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tok\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
+const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tcurrent\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
 draw(`window\tExample\npage\tshortcut\tShortcut${taking}\n${close}`, 'shortcut');
 check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The page of the shortcut says it beside the title');
 draw(`window\tSetup\nsetup\t5\t7\tStep\t316\tShortcut\tHold it.${taking}`, null);
