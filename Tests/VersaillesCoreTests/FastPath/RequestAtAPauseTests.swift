@@ -397,6 +397,38 @@ struct RequestAtAPauseTests {
         #expect(whole.text == sentence)
     }
 
+    @Test("a stop at the end is the last word: no window is placed after it", arguments: [
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita, para"), ("pt-BR", "abre o Terminal", "Abre o Terminal na direita para."), ("pt-BR", "abre o Terminal", "Abre o Terminal na direita. Para."),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita, não, para"), ("pt-BR", "abre o Terminal", "Abre o Terminal na direita, não para."), ("pt-BR", "abre o Terminal", "abre o Terminal na direita, stop"),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita, deixa"), ("pt-BR", "abre o Terminal", "abre o Terminal na direita, pare"),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita, chega"), ("pt-BR", "abre o Terminal", "abre o Terminal na direita, espera"),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita e a Calculadora na esquerda, para"),
+        ("pt-BR", "abre o Terminal, põe Terminal na direita", "abre o Terminal na direita e a Calculadora na esquerda, para"),
+        ("en-US", "open Terminal", "open Terminal on the right, stop"), ("en-US", "open Terminal", "open Terminal on the right, wait"),
+    ])
+    func stopsAtTheEnd(locale: String, done: String, sentence: String) {
+        let pause = RequestAtAPause(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) }, locale: locale)
+        switch pause.rest(of: done, in: sentence) {
+        case .nothing: break
+        // The opening is what is taken back, by who reads it.
+        case let .request(rest, _): #expect(["não, para", "não para.", "deixa"].contains { sentence.hasSuffix($0) } && rest == sentence, "\(rest)")
+        }
+        #expect(pause.mayRunAlready(in: sentence, after: done.components(separatedBy: ", ")) == nil)
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        _ = live.atRest(Self.speech(done.components(separatedBy: ", ")[0] + (locale == "pt-BR" ? " na" : " on the"), locale))
+        let last = live.ingest(Self.speech(sentence, locale, isFinal: true))
+        #expect(Self.orders(last).isEmpty)
+    }
+
+    @Test("what only looks like a stop at the end is not lost", arguments: [
+        ("abre o Terminal na direita, para a música", "abre o Terminal na direita, para a música"),
+        ("abre o Terminal na direita, pausa", "põe Terminal na direita, pausa"),
+        ("abre o Terminal na direita, para, abre o Mail", "põe Terminal na direita, abre o Mail"),
+    ])
+    func noStopAtTheEnd(sentence: String, rest: String) {
+        #expect(pause.rest(of: "abre o Terminal", in: sentence) == .request(rest, continues: false))
+    }
+
     @Test("\"no lado\", \"no canto\", \"no meio\" and \"no topo\" are places", arguments: ["lado", "canto", "meio", "topo"])
     func noWithAPlace(place: String) {
         var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })

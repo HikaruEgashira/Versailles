@@ -50,6 +50,22 @@ struct SpokenWindow {
         return result
     }
 
+    /// The stop that ends `text` right after its windows ("abre o Terminal na direita, para"): it is about them, and none is placed.
+    /// Recognizers often leave the comma out, and "para" with nothing after it places nothing either way. "Pausa" names a player.
+    static func stop(after text: String, using fastPath: FastPathEngine) -> LiveSpeechSegment? {
+        let tokens = LiveSpeechTokens(text), words = tokens.words
+        for start in words.indices.dropFirst().suffix(longestStop) where pauses.isDisjoint(with: words[start...]) && StopPhrases.onlyStops(tokens.text(from: start)) {
+            var end = start
+            while end > 0, LiveSpeechSegmenter.connectors.contains(words[end - 1]) { end -= 1 }
+            guard end > 0, let last = prefix(of: tokens.text(of: 0..<end), using: fastPath, isOver: true).last, !last.isBegun, last.end == end else { continue }
+            return LiveSpeechSegment(text: tokens.text(from: start), words: Array(words[start...]))
+        }
+        return nil
+    }
+    private static let pauses: Set = ["pausa", "pausar", "pause"]
+    /// In words: "por favor, pode parar agora".
+    private static let longestStop = 6
+
     /// The application called by the words in `range`, and the order that begins at `start` up to its name.
     private static func named(_ range: Range<Int>, in tokens: LiveSpeechTokens, from start: Int,
                               _ resolver: any FastPathApplicationResolving) -> (application: FastPathApplication, order: String)? {

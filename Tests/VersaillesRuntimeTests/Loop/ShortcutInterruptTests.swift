@@ -44,4 +44,20 @@ struct ShortcutInterruptTests {
         await collector.stop()
         await coordinator.stop()
     }
+
+    @Test("A stop with the request already over still leaves a window where it is", arguments: ["cancela", "para", "stop", nil])
+    func stopsTheWindows(said: String?) async {
+        let executor = FakeStepExecutor()
+        let coordinator = SessionCoordinator(
+            dependencies: SessionCoordinator.Dependencies(
+                router: FakeTurnRouter { _, _ in .local(steps: []) }, gate: FakeStepGate(), executor: executor, observer: FakeObserver(),
+                voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus()),
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)),
+            timeSource: ManualTimeSource().source
+        )
+        // Nil: the Esc.
+        if let said { await coordinator.handleTranscript(LoopTestFixtures.transcript(said)) } else { await coordinator.interrupt(source: .escapeKey) }
+        #expect(await waitUntil { await executor.forgottenWindows > 0 })
+        await coordinator.stop()
+    }
 }

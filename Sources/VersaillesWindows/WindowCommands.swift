@@ -1,3 +1,4 @@
+import CWinNative
 import Foundation
 import VersaillesCore
 import VersaillesPlatform
@@ -15,7 +16,8 @@ extension WindowsApplicationController {
         try WindowsInputDriver.refuseIfOutOfReach()
         let own = Self.windows(of: application)
         // The one in use: windows come from the front to the back, those of the other desktops among them.
-        guard let window = Self.inUse(own, isOnTheScreen: \.isOnTheScreen, isMinimized: { IsIconic($0.handle) })?.handle else {
+        guard let window = Self.inUse(own, isOnTheScreen: \.isOnTheScreen, isElsewhere: { versailles_win_window_is_in_another_desktop($0.handle) != 0 },
+                                      isMinimized: { IsIconic($0.handle) })?.handle else {
             throw VersaillesError.invalidInput("Application has no window: \(application.name)")
         }
         let isDone = switch command {
@@ -55,9 +57,9 @@ extension WindowsApplicationController {
         throw VersaillesError.invalidInput("Application has no window: \(app.name)")
     }
 
-    /// The person sees one desktop, and one of another is moved only when there is none here.
-    static func inUse<Window>(_ windows: [Window], isOnTheScreen: (Window) -> Bool, isMinimized: (Window) -> Bool) -> Window? {
-        windows.first(where: isOnTheScreen) ?? windows.first { !isMinimized($0) } ?? windows.first
+    /// The person sees one desktop, and one of another (`isElsewhere`) is moved only when there is none here, not even in the taskbar.
+    static func inUse<Window>(_ windows: [Window], isOnTheScreen: (Window) -> Bool, isElsewhere: (Window) -> Bool, isMinimized: (Window) -> Bool) -> Window? {
+        windows.first(where: isOnTheScreen) ?? windows.first { !isElsewhere($0) } ?? windows.first { !isMinimized($0) } ?? windows.first
     }
 
     /// From the front to the back. By the process, and by the program when that process shows none.

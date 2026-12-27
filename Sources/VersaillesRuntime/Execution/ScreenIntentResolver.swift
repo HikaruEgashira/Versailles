@@ -48,7 +48,7 @@ public protocol MenuCommandPressing: Sendable {
     /// Presses nothing.
     func offersMenuItem(beginningWithAnyOf beginnings: [String], in app: AppRef, timeout: Duration) async -> Bool
 
-    /// Moves the window in front of `app` to `place`, where no item of a menu does. Whether it is there at the end.
+    /// Moves the window in front of `app` to `place` by itself, with no menu. Whether it is there at the end.
     func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool
 
     /// Asked before the window in front of `app` is placed, in whatever way. False with a question of the system about a password or a permission in
@@ -61,6 +61,12 @@ public protocol MenuCommandPressing: Sendable {
 
     /// Whether the window in front of `app` stopped at `place`, once it rests. Nil when nobody can tell, or somebody else moved it meanwhile.
     func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool?
+
+    /// The person said to stop, or asked for something else of a window: no window is looked at any more (`watchWindow`), and none is moved behind that.
+    func forgetWindows() async
+
+    /// Whether that ends as the item of the menu does for `app`, so that it comes first: it is the faster of the two.
+    func movesWindowsFirst(of app: AppRef) async -> Bool
 }
 
 extension MenuCommandPressing {
@@ -77,6 +83,10 @@ extension MenuCommandPressing {
     public func watchWindow(of app: AppRef, goingTo place: WindowPlace) async {}
 
     public func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { nil }
+
+    public func forgetWindows() async {}
+
+    public func movesWindowsFirst(of app: AppRef) async -> Bool { false }
 }
 
 /// Resolves a screen command ("tela cheia", "pausa o vídeo", "pula pra metade") on an accessibility snapshot.

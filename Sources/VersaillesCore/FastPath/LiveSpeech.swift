@@ -779,7 +779,8 @@ public struct LiveSpeechCoordinator: Sendable {
         let windows = SpokenWindow.prefix(of: lastPartial, using: fastPath, isOver: isOver)
         guard !windows.isEmpty else { return nil }
         let tokens = LiveSpeechTokens(lastPartial), words = tokens.words, read = segmenter.consumedWords.count
-        guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale) else { return [] }
+        guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale),
+              SpokenWindow.stop(after: lastPartial, using: fastPath) == nil else { return [] }
         // "Abre o Terminal" ran before "na direita" was written.
         let begun = hasJustOpened ? windows.first { $0.start < read && read < $0.end && $0.application == acted.last?.application } : nil
         // Never dispatch a second opening when a previous pause cut the request anywhere else.
@@ -1249,6 +1250,14 @@ public struct LiveSpeechCoordinator: Sendable {
         finished = true
         finalTranscript = transcript
         var placed: [LiveSpeechRequest] = []
+        if !hasDeferred, hasJustOpened || acted.contains(where: { $0.window != nil }),
+           LiveSpeechTokens(transcript.text).words.starts(with: segmenter.consumedWords), let said = SpokenWindow.stop(after: transcript.text, using: fastPath) {
+            // The windows it did not get to stay where they are.
+            var stop = transcript
+            stop.text = said.text
+            return [LiveSpeechRequest(kind: .stop(stop), detail: localizedText("Parando", "Stopping"), clause: .other),
+                    LiveSpeechRequest(kind: .finalHandled, detail: localizedText("Pedido concluído", "Request finished"), skippedClauses: acted.count)]
+        }
         if hasJustOpened {
             // Its side came with the end of the sentence.
             lastPartial = transcript.text

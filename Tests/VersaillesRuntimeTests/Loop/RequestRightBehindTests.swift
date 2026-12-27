@@ -140,6 +140,22 @@ struct RequestRightBehindTests {
         await harness.coordinator.stop()
     }
 
+    /// "Abre o Notas na direita" with it in front already only moves its window. Taken for an app that did not come, the whole sentence would be asked again
+    /// at its end, and the window placed twice.
+    @Test("a turn that placed the window of its app had it there", arguments: [
+        (WindowPlace.right, ActionOutcome.success, true), (.topLeft, .success, true), (.right, .failed(reason: "não foi"), false), (nil, .success, false),
+    ] as [(WindowPlace?, ActionOutcome, Bool)])
+    func whetherItWasThere(place: WindowPlace?, outcome: ActionOutcome, isThere: Bool) async throws {
+        let step = LoopTestFixtures.step(try place.map { .press(try #require($0.keys())) } ?? Self.pause, origin: .fastPath)
+        let harness = LoopTestHarness(observer: FakeObserver(), router: FakeTurnRouter { _, _ in .local(steps: [step], spokenReply: nil) },
+                                      executor: FakeStepExecutor { step in
+            ActionExecutionResult(step: step, outcome: outcome, duration: .zero, effectApplied: outcome == .success)
+        })
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("abre o Notas na direita"))
+        #expect(await harness.coordinator.lastTurnDid.hasOpened == isThere)
+        await harness.coordinator.stop()
+    }
+
     /// On the Mac each call by name has a session of its own.
     @Test(arguments: [true, false])
     func noSessionDoesAgainWhatTheOneBeforeDid(isTold: Bool) async throws {

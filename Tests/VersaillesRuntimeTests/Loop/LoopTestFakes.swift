@@ -460,6 +460,10 @@ actor FakeStepExecutor: StepExecutor {
 
     /// What each step was approved on, and where its wheel went.
     private(set) var approvedTargets: [ScreenElement?] = []
+    /// How many times the windows on their way were left where they are.
+    private(set) var forgottenWindows = 0
+    func forgetWindows() async { forgottenWindows += 1 }
+
     private(set) var scrollPoints: [Point?] = []
 
     func executeStep(

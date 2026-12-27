@@ -384,10 +384,13 @@ extension WindowsPillTests {
 
     @Test func theWindowOfThisDesktopIsTheOneInUse() {
         typealias Apps = WindowsApplicationController
-        func chosen(_ windows: [String]) -> String? { Apps.inUse(windows, isOnTheScreen: { $0.hasPrefix("here") }, isMinimized: { $0.hasPrefix("minimized") }) }
+        func chosen(_ windows: [String]) -> String? {
+            Apps.inUse(windows, isOnTheScreen: { $0.hasPrefix("here") }, isElsewhere: { $0.contains("away") }, isMinimized: { $0.hasPrefix("minimized") })
+        }
         #expect(chosen(["away", "here", "here too"]) == "here")
         #expect(chosen(["minimized", "away", "here"]) == "here")
-        #expect(chosen(["minimized", "away"]) == "away")
+        #expect(chosen(["away", "minimized"]) == "minimized", "it is of this desktop")
+        #expect(chosen(["minimized away", "away"]) == "away")
         #expect(chosen(["minimized", "minimized too"]) == "minimized")
         #expect(chosen([]) == nil)
     }

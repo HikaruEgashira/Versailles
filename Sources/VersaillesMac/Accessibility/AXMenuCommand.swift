@@ -24,7 +24,9 @@ public struct AXMenuCommand: MenuCommandPressing {
     public init() {}
 
     public func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
-        await press(titles, submenus: [], in: app, seconds: AXNewItemMenuProbe.boundedSeconds(timeout))
+        // "Tela cheia", right after "na direita": the window goes there no more.
+        WindowsOnTheirWay.shared.forget(app.pid)
+        return await press(titles, submenus: [], in: app, seconds: AXNewItemMenuProbe.boundedSeconds(timeout))
     }
 
     public func pressMenuItem(

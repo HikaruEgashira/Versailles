@@ -598,6 +598,17 @@ public struct ActionExecutor: Sendable {
 
     public func pointerGone() async { await trail.end() }
 
+    public func forgetWindows() async { await menuCommand?.forgetWindows() }
+
+    /// Whether `action` may minimize, hide, close or fill the screen with a window. What opens or writes leaves it where it is.
+    private static func mayBeOfAWindow(_ action: Action) -> Bool {
+        switch action {
+        case let .press(combo): WindowPlace(combo) == nil
+        case .click, .drag, .performElementAction: true
+        default: false
+        }
+    }
+
     public var drawsPointer: Bool { pointerGuide != nil && style().visibility == .foreground }
 
     public var glidesScrolls: Bool { true }
@@ -664,6 +675,7 @@ public struct ActionExecutor: Sendable {
         let executionTask = Task<Void, Error> {
             // A press by accessibility goes through no key or mouse, so the hands are asked before any step.
             if let reason = self.input.outOfReach { throw reason }
+            if Self.mayBeOfAWindow(step.action) { await self.forgetWindows() }
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
                 do {

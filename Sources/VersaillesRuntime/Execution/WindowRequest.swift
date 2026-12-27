@@ -10,8 +10,7 @@ enum WindowRequest {
     /// Each application comes to the front, and there the system does the rest (`CommonCommand`). Nil for any other request.
     static func actions(for request: String, front: AppRef?, applications: CitedApplicationFinder, on system: HostSystem = .current) -> [Action]? {
         let words = Reader(request, system, front)
-        // "Safari embaixo?" asks about what somebody sees, and what is quoted is not asked for. "Pode pôr o Safari embaixo?" is.
-        guard !words.isAskedBack, words.mayBeAboutWindows,
+        guard words.mayBeAboutWindows,
               let orders = words.hides(applications) ?? words.standsSideBySide(applications) ?? words.places(applications) else { return nil }
         var front = front?.bundleID
         return orders.flatMap { order -> [Action] in
@@ -23,11 +22,16 @@ enum WindowRequest {
 
     /// Whether all that `request` asks is where the window of `app` goes, with it in front.
     static func onlyPlaces(_ app: AppRef, _ request: String, applications: (any FastPathApplicationResolving)?, on system: HostSystem) -> Bool {
-        guard let applications else { return false }
+        placement(of: app, request, applications: applications, on: system) != nil
+    }
+
+    /// The step that does it, when that is all.
+    static func placement(of app: AppRef, _ request: String, applications: (any FastPathApplicationResolving)?, on system: HostSystem) -> KeyCombo? {
+        guard let applications else { return nil }
         let finder = CitedApplicationFinder(applications: applications) { Set([app.bundleID].compactMap { $0 }) }
         guard let actions = actions(for: request, front: app, applications: finder, on: system), actions.count == 1,
-              case let .press(keys) = actions[0] else { return false }
-        return WindowPlace(keys) != nil
+              case let .press(keys) = actions[0], WindowPlace(keys) != nil else { return nil }
+        return keys
     }
 
     private struct Order {
@@ -49,7 +53,8 @@ enum WindowRequest {
         private let plain: [String]
         /// Whether a comma or another mark comes after each word.
         private let isMarked: [Bool]
-        let isAskedBack: Bool
+        private let isAskedBack: Bool
+        private let isQuoted: Bool
         private var isForThePerson = false
         private var start = 0
         private let system: HostSystem
@@ -66,6 +71,7 @@ enum WindowRequest {
                 }
             let compared = words.map { TextNormalizer.normalize($0.trimmingCharacters(in: .punctuationCharacters)) }
             isAskedBack = FastPathEngine.isAskedBackOrQuoted(request)
+            isQuoted = isAskedBack && !request.contains("?")
             if !isAskedBack, let aside = forThePerson.first(where: { compared.count > $0.count && compared.suffix($0.count).elementsEqual($0) }) { words.removeLast(aside.count); isForThePerson = true }
             written = words.map { $0.trimmingCharacters(in: .punctuationCharacters) }
             plain = written.map(TextNormalizer.normalize)
@@ -129,7 +135,8 @@ enum WindowRequest {
         func standsSideBySide(_ applications: CitedApplicationFinder) -> [Order]? {
             var asked = self
             asked.skip(courtesy)
-            let opening = asked.splitting, other = theOtherSide
+            // "Safari de um lado e Notas do outro?" tells what somebody sees.
+            let opening = isAskedBack ? nil : asked.splitting, other = isAskedBack ? nil : theOtherSide
             guard let ending = sideBySideEnding ?? other ?? (opening == nil ? nil : []), let toLeft = WindowPlace.left.keys(on: system), let toRight = WindowPlace.right.keys(on: system) else { return nil }
             var rest = self
             rest.skip(courtesy)
@@ -152,28 +159,31 @@ enum WindowRequest {
         /// "Safari na esquerda e Notas na direita": every part of the request has to be one of these.
         func places(_ applications: CitedApplicationFinder) -> [Order]? {
             var rest = self, orders: [Order] = [], opens = false, keeps = false
+            // "Safari embaixo?" asks about what somebody sees. "Põe o Safari embaixo?" is an order said with the voice going up.
+            var isOrder = !isAskedBack
             rest.skip(courtesy)
             while rest.start < plain.count {
                 let hasVerb = rest.skip(placing)
                 if hasVerb {
+                    isOrder = isOrder || !isQuoted
                     opens = opening.contains(plain[rest.start - 1])
                     keeps = keeping.contains(plain[rest.start - 1])
                 }
                 guard let said = WindowPlace.said(in: plain, from: rest.start), let keys = said.place.keys(on: system) else { return nil }
                 let end = said.words.lowerBound
                 // "Snap Safari left", but not "Safari left", which may be news. "Keep the window on the top" is over all others.
-                guard said.isLed || hasVerb, end > rest.start, !(keeps && said.mayBeOverTheRest),
+                guard isOrder || [.left, .right].contains(said.place), said.isLed || hasVerb, end > rest.start, !(keeps && said.mayBeOverTheRest),
                       opens || [.left, .right].contains(said.place) || !namesThings(rest.start..<end),
                       let subject = rest.subject(upTo: end, applications, isAskedToOpen: opens) else { return nil }
                 orders.append(Order(application: subject.application, keys: keys))
                 guard rest.goPast(said) else { return nil }
-                while let isDenied = rest.takesBack() {
+                while isOrder, let isDenied = rest.takesBack() {
                     rest.skip(placing)
                     guard let other = WindowPlace.said(in: plain, from: rest.start), other.words.lowerBound == rest.start,
                           let keys = other.place.keys(on: system), rest.goPast(other) else { return nil }
                     if !isDenied { orders[orders.count - 1].keys = keys }
                 }
-                guard rest.skip(courtesy) || rest.start == plain.count || isMarked[rest.start - 1] else { return nil }
+                guard rest.skip(courtesy) || rest.start == plain.count || isOrder && isMarked[rest.start - 1] else { return nil }
             }
             return orders.isEmpty ? nil : orders
         }
@@ -252,16 +262,20 @@ extension WindowPlace {
     }
 
     /// Puts the window in front of `app` there. The keys are only the name of the step: sent by an application they arrive without the mark of the
-    /// keyboard's own arrows, and macOS may take them for Control and an arrow, which leave for another desktop. So the item of the Window menu is
-    /// pressed, and where the application or this macOS has none, or it is greyed, the window itself is moved. False when that failed too.
+    /// keyboard's own arrows, and macOS may take them for Control and an arrow, which leave for another desktop. So the window itself is moved, or
+    /// the item of the Window menu is pressed: whichever comes first (`movesWindowsFirst`), the other one is for when it fails. The menu slides the
+    /// window, and moving it does not. False when both failed.
     /// A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
     func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
         guard await menu.mayPlaceWindow(of: app) else { return false }
+        let movesFirst = await menu.movesWindowsFirst(of: app)
+        if movesFirst, await menu.moveWindow(of: app, to: self) { return true }
+        guard !Task.isCancelled else { return false }
         if await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }
-        guard !Task.isCancelled else { return false }
+        guard !movesFirst, !Task.isCancelled else { return false }
         return await menu.moveWindow(of: app, to: self)
     }
 

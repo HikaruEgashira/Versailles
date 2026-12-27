@@ -33,8 +33,16 @@ public final class WindowsOnTheirWay: Sendable {
 
     func forget(_ pid: pid_t) { state.withLock { $0.looks.removeValue(forKey: pid) }?.cancel() }
 
+    func forgetAll() {
+        state.withLock { state in
+            for look in state.looks.values { look.cancel() }
+            state.looks = [:]
+        }
+    }
+
     /// For the tests.
     func settled(_ pid: pid_t) async { await state.withLock { $0.looks[pid] }?.value }
+    var looks: [Task<Void, Never>] { state.withLock { Array($0.looks.values) } }
 }
 
 /// A window of the system that asks for a password or a permission. It is for the person alone.
