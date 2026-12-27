@@ -685,8 +685,10 @@ public struct LiveSpeechCoordinator: Sendable {
                         isJudgedRequest: transcript.isJudgedRequest, measured: transcript.measured)
         var transcript = transcript
         transcript.text = SpokenImperatives.canonical(transcript.text)
-        if transcript.origin.isDeliberate { transcript.text = SpokenWindow.withTheVerbHeardWrong(transcript.text, using: fastPath) }
-        if transcript.isFinal { return finish(transcript) }
+        if transcript.isFinal {
+            if transcript.origin.isDeliberate { transcript.text = SpokenWindow.withTheVerbHeardWrong(transcript.text, using: fastPath) }
+            return finish(transcript)
+        }
         stabilityDelay = LiveSpeechSegmenter.stabilityDelay(writtenBy: transcript.providerID)
         if transcript.text != lastPartial {
             lastPartial = transcript.text

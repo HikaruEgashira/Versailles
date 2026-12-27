@@ -66,12 +66,16 @@ struct SpokenWindow {
     /// In words: "por favor, pode parar agora".
     private static let longestStop = 6
 
-    /// "Abriu terminal na direita": with a place for the window right after the whole name of an application, nobody tells what
-    /// happened, and the verb was "abre". Only for words said to the assistant on purpose.
-    static func withTheVerbHeardWrong(_ text: String, using fastPath: FastPathEngine) -> String {
-        guard let verb = LiveSpeechTokens(text).tokens.first, SpokenImperatives.soundsLikeOpen(verb.word), !text.contains("?") else { return text }
-        let asked = text.replacingCharacters(in: verb.range, with: text[verb.range].first?.isUppercase == true ? "Abre" : "abre")
-        return prefix(of: asked, using: fastPath).first?.place == nil ? text : asked
+    /// "Abriu terminal na direita", said to the assistant on purpose: when the whole sentence is only applications and the places of their
+    /// windows, the verb was "abre". Never for a sentence still being said: "abriu o Notas na direita, eu pedi na esquerda" complains.
+    static func withTheVerbHeardWrong(_ sentence: String, using fastPath: FastPathEngine) -> String {
+        let tokens = LiveSpeechTokens(sentence)
+        // "Abreu, o terminal na direita" calls somebody.
+        guard let verb = tokens.tokens.first, ["abriu", "abreu", "abri"].contains(verb.word), !verb.punctuationAfter, !sentence.contains("?") else { return sentence }
+        let asked = sentence.replacingCharacters(in: verb.range, with: sentence[verb.range].first?.isUppercase == true ? "Abre" : "abre")
+        let end = (tokens.words.lastIndex { !["por", "favor", "please", "ta"].contains($0) } ?? 0) + 1
+        let windows = prefix(of: LiveSpeechTokens(asked).text(of: 0..<end), using: fastPath, isOver: true)
+        return windows.last?.end == end && windows.allSatisfy { !$0.isBegun } ? asked : sentence
     }
 
     /// The application called by the words in `range`, and the order that begins at `start` up to its name.
