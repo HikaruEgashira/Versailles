@@ -551,67 +551,90 @@ extension WindowsSettings {
         _ = outside.sessionPartsChanged()
     }
 
+    /// In the order of the Mac. What only this one has is at the end.
     var voicePage: [SettingsLine] {
-        let wake = WakeSettings.load(from: defaults, preferredLanguages: languages)
-        let wakePhrases = currentWakePhrases(wake.phrases)
-        var lines: [SettingsLine] = [.page(.voice, title: text("Voz", "Voice"))]
-        lines += troubleLines + [.group(text("Voz neste computador", "Voice on this computer"))]
-        if let hardware = general.computer {
-            let locale: OnboardingLocale = languages.first?.lowercased().hasPrefix("en") == true ? .en : .ptBR
-            let recommendation = SpeechRecommendation.recommend(for: hardware, locale: locale)
-            let detail = recommendation.recommended == .parakeetLocal
-                ? text("\(recommendation.reason) Recomendamos a Parakeet v3: no teste, escreveu em 0,1–0,5 s (menos de meio segundo); a Fluid Speech Pro levou 1,8–3,9 s e demora mais.",
-                       "\(recommendation.reason) We recommend Parakeet v3: in our test it transcribed in 0.1–0.5 s (under half a second); Fluid Speech Pro took 1.8–3.9 s and takes longer.")
-                : recommendation.reason
-            lines.append(.note(detail))
-        }
+        var lines = [SettingsLine.page(.voice, title: text("Voz", "Voice"))] + troubleLines
+        if let computer = aboutComputer { lines.append(.row("", computer, on: .bare)) }
         lines += modelLines(hearing.phase, damaged: hearing.damaged)
         lines += [
             .row(text("Manter a voz sempre pronta", "Keep voice always ready"),
                  text("Responde mais rápido ao apertar o atalho, mas a voz ocupa memória o tempo todo. Desligado, a memória volta após 60 segundos sem uso.",
                       "Responds faster when you press the shortcut, but the voice takes up memory all the time. When off, memory is freed after 60 seconds idle.")),
-            .toggle("voice.alwaysReady", VoiceModelResidency.keepVoiceModelLoaded(in: defaults)),
+            .toggle("voice.alwaysReady", VoiceModelResidency.keepVoiceModelLoaded(in: defaults), side: .left),
+        ] + speechLines + [
+            silentLine, .toggle("replies.silent", SilentReplies.isOn(in: defaults), side: .left),
+            .row(text("Abaixar o som enquanto você fala", "Lower the sound while you speak"),
+                 text("Ajuda o Versailles a ouvir você com música.", "Helps Versailles hear you over music.")),
+            .toggle("sound.lowers", ListeningVolume.rule(defaults: defaults)(), side: .left),
+        ]
+        #if !os(Linux)
+        lines += [
+            .row(text("Reduzir ruído", "Reduce noise"),
+                 text("Pede ao Windows o tratamento de voz do microfone. Ajuda em lugar barulhento, quando o aparelho oferece.",
+                      "Asks Windows for the microphone's voice processing. Helps in noisy places, when the device offers it.")),
+            .toggle("sound.reduceNoise", VoiceInputSettings.load(from: defaults).reduceNoise, side: .left),
+        ]
+        #endif
+        lines += [
+            .row(SpeechLanguage.settingTitle(preferredLanguages: languages), on: .bare),
+            .tabs("speech.language", value: SpeechLanguage.current(in: defaults).rawValue,
+                  SpeechLanguage.allCases.map { .init(value: $0.rawValue, title: $0.title(preferredLanguages: languages)) }),
+        ]
+        lines += personalWordsLines + wakeLines + microphoneTestLines + speechReplyLines
+        return lines + [
             .row(text("Quem fez estas vozes", "Who made these voices"),
                  text("Parakeet v3: NVIDIA, convertida pelo projeto sherpa-onnx. Fluid Speech Pro: FluidVoice, feita sobre ela.",
                       "Parakeet v3: NVIDIA, converted by the sherpa-onnx project. Fluid Speech Pro: FluidVoice, built on it.")),
             .button("voice.credit", "CC BY 4.0", .link),
-            .note(voiceMemoryNote),
-            .group(text("Voz pela internet", "Voice over the internet")),
-        ] + speechLines
-        lines += [
-            .group(WakeSettingsText.title(preferredLanguages: languages)),
+        ] + (whyRecommended.map { [.note($0)] } ?? []) + [.note(voiceMemoryNote)]
+    }
+
+    /// The label is what the switch says, as on the Mac.
+    var silentLine: SettingsLine {
+        .row("", text("Modo silencioso · desativar respostas faladas", "Silent mode · turn off spoken replies"), on: .bare)
+    }
+
+    /// The processor, the memory and the system.
+    var aboutComputer: String? {
+        general.computer.map {
+            "\($0.chip) · \(Int((Double($0.physicalMemoryBytes) / 1_073_741_824).rounded())) GB · \(Self.systemName(of: $0))"
+        }
+    }
+
+    private var recommendation: SpeechRecommendation? {
+        general.computer.map { .recommend(for: $0, locale: languages.first?.lowercased().hasPrefix("en") == true ? .en : .ptBR) }
+    }
+
+    private var whyRecommended: String? {
+        guard let recommendation else { return nil }
+        guard recommendation.recommended == .parakeetLocal else { return recommendation.reason }
+        return text("\(recommendation.reason) Recomendamos a Parakeet v3: no teste, escreveu em 0,1–0,5 s (menos de meio segundo); a Fluid Speech Pro levou 1,8–3,9 s e demora mais.",
+                    "\(recommendation.reason) We recommend Parakeet v3: in our test it transcribed in 0.1–0.5 s (under half a second); Fluid Speech Pro took 1.8–3.9 s and takes longer.")
+    }
+
+    private var recommended: SettingsLine {
+        .status(.accent, text("recomendado para este computador", "recommended for this computer"))
+    }
+
+    private var wakeLines: [SettingsLine] {
+        let wake = WakeSettings.load(from: defaults, preferredLanguages: languages)
+        return [
+            .group(WakeSettingsText.title(preferredLanguages: languages), mark: .voice),
             .row(WakeSettingsText.toggle(preferredLanguages: languages),
                  WakeSettingsText.explanation(preferredLanguages: languages, on: .current)),
-            .toggle("wake.enabled", wake.isEnabled),
-        ] + (wake.isEnabled ? wakeTroubleLines : []) + wakePhraseLines(wakePhrases) + [
+            .toggle("wake.enabled", wake.isEnabled, side: .left),
+        ] + (wake.isEnabled ? wakeTroubleLines : []) + wakePhraseLines(currentWakePhrases(wake.phrases)) + [
             .row(WakeSettingsText.sensitivityTitle(preferredLanguages: languages)),
-            .list("wake.sensitivity", value: wake.sensitivity.rawValue, width: 320,
+            .tabs("wake.sensitivity", value: wake.sensitivity.rawValue,
                   WakeSensitivity.allCases.map { .init(value: $0.rawValue, title: WakeSettingsText.sensitivity($0, preferredLanguages: languages)) }),
         ] + wakeTestLines(wake) + [
-            .group(text("Enquanto você fala", "While you speak")),
-        ] + microphoneTestLines + [
-            .row(SpeechLanguage.settingTitle(preferredLanguages: languages)),
-            .list("speech.language", value: SpeechLanguage.current(in: defaults).rawValue, width: 200,
-                  SpeechLanguage.allCases.map { .init(value: $0.rawValue, title: $0.title(preferredLanguages: languages)) }),
             .row(text("Continuar ouvindo depois do pedido", "Keep listening after a request"),
                  text("Fale de novo sem usar o atalho. Só com a voz neste computador.",
                       "Speak again without using the shortcut. Only with the voice on this computer.")),
+            .toggle("followUp.enabled", wake.followUpEnabled, side: .left),
             .list("followUp.seconds", value: String(wake.followUpSeconds), width: 140,
                   Set([15, 30, 60, 120, 300, wake.followUpSeconds]).sorted().map { .init(value: String($0), title: time($0)) }),
-            .toggle("followUp.enabled", wake.followUpEnabled),
-            .row(text("Abaixar o som enquanto você fala", "Lower the sound while you speak"),
-                 text("Ajuda o Versailles a ouvir você com música.", "Helps Versailles hear you over music.")),
-            .toggle("sound.lowers", ListeningVolume.rule(defaults: defaults)()),
-            .row(text("Reduzir ruído", "Reduce noise"),
-                 text("Pede ao Windows o tratamento de voz do microfone. Ajuda em lugar barulhento, quando o aparelho oferece.",
-                      "Asks Windows for the microphone's voice processing. Helps in noisy places, when the device offers it.")),
-            .toggle("sound.reduceNoise", VoiceInputSettings.load(from: defaults).reduceNoise),
-        ] + personalWordsLines
-        return lines + [
-            .group(text("Respostas", "Replies")),
-            .row(text("Modo silencioso", "Silent mode"), text("Desativa as respostas faladas.", "Turns off spoken replies.")),
-            .toggle("replies.silent", SilentReplies.isOn(in: defaults)),
-        ] + speechReplyLines
+        ]
     }
 
     private var personalWordsLines: [SettingsLine] {
@@ -621,8 +644,8 @@ extension WindowsSettings {
             ? text("Escreva a primeira palavra", "Type the first word")
             : text("Outra palavra", "Another word")
         var lines: [SettingsLine] = [
-            .row(text("Palavras que você usa", "Words you use"),
-                 text("Nomes que o Versailles costuma ouvir errado, como GitHub ou um sobrenome. Valem na voz deste computador e na pela internet.",
+            .group(text("Palavras que você usa", "Words you use"), mark: .words),
+            .row("", text("Nomes que o Versailles costuma ouvir errado, como GitHub ou um sobrenome. Valem na voz deste computador e na pela internet.",
                       "Names Versailles tends to mishear, like GitHub or a surname. Used by voice on this computer and over the internet.")),
         ]
         if isFull {
@@ -712,7 +735,7 @@ extension WindowsSettings {
     /// What the pill said when the voice did not work, and the way to the page of Windows when it is fixed there.
     private var troubleLines: [SettingsLine] {
         guard let trouble = outside.voiceTrouble() else { return [] }
-        return [.group(text("Da última vez, a voz não funcionou", "Last time, the voice did not work")), .row(""), .status(.bad, trouble.why)]
+        return [.row(text("Da última vez, a voz não funcionou", "Last time, the voice did not work"), trouble.why, mark: .attention)]
             + (trouble.isTheMicrophone ? [microphoneButton] : [])
     }
 
@@ -722,7 +745,7 @@ extension WindowsSettings {
             let speed = model == .fluidPro ? text("Mais preciso, mais lento.", "More accurate, slower.") : text("Rápido.", "Fast.")
             let size = "\(model.downloadBytes / 1_000_000) MB"
             if case .downloading(model.id, let percent) = phase {
-                return [.row(model.name, "\(speed) \(text("Baixando \(percent)% de \(size).", "Downloading \(percent)% of \(size)."))"), .progress(percent),
+                return [.row(model.name, "\(speed) \(text("Baixando \(percent)% de \(size).", "Downloading \(percent)% of \(size)."))", mark: .voice), .progress(percent),
                         .button("voice.cancel", text("Cancelar", "Cancel"))]
             }
             let isDamaged = damaged.contains(model.id) || phase == .failed(model.id, .damaged)
@@ -730,7 +753,8 @@ extension WindowsSettings {
             let isFree = phase.model == nil, isInUse = voice.inUse == model && !isDamaged
             var about = "\(speed) \(size). \(text("O áudio não sai deste computador.", "The audio does not leave this computer."))"
             if isInUse, isFree { about += text(" Para remover, clique antes em Não usar.", " To remove it, click Do not use first.") }
-            var lines: [SettingsLine] = [.row(model.name, about)]
+            var lines: [SettingsLine] = [.row(model.name, about, mark: .voice)]
+            if model != .fluidPro, recommendation?.recommended == .parakeetLocal { lines.append(recommended) }
             if phase == .removing(model.id) { return lines + [.status(.plain, text("Removendo…", "Removing…"))] }
             let failure: WindowsVoiceModels.Failure? = if case .failed(model.id, let failure) = phase { failure } else { isDamaged ? .damaged : nil }
             let why = failure.map { SettingsLine.status(.bad, $0.text(preferredLanguages: languages)) }
@@ -760,9 +784,8 @@ extension WindowsSettings {
         }
     }
 
-    var microphoneTestLines: [SettingsLine] {
-        let granted = permissions.microphone == .granted
-        let detail = if !granted {
+    private var microphoneTestLines: [SettingsLine] {
+        let detail = if permissions.microphone != .granted {
             text("Libere o microfone nas permissões para testar.", "Allow the microphone in permissions to test.")
         } else if hearing.micTesting {
             text("Fale algo para ver o nível. O áudio não sai deste computador.",
@@ -770,27 +793,24 @@ extension WindowsSettings {
         } else {
             text("Veja se o microfone está captando sua voz.", "See whether the microphone picks up your voice.")
         }
-        var lines: [SettingsLine] = [.row(text("Nível do microfone", "Microphone level"), detail)]
-        if granted {
-            if welcome || !hearing.wakeTest.isTesting {
-                lines.append(.level)
-            }
-            lines.append(.button(
-                "voice.micTest",
-                hearing.micTesting ? text("Parar teste", "Stop Test") : text("Testar microfone", "Test Microphone")
-            ))
-        } else {
-            lines.append(.status(.plain, text("Microfone sem permissão", "Microphone not allowed")))
+        // One level at a time: the test of the name has its own.
+        return [.row(text("Nível do microfone", "Microphone level"), detail)] + microphoneTestControls(level: !hearing.wakeTest.isTesting)
+    }
+
+    /// At the top of step 3 of the guide: the wave and the button, as on the Mac.
+    var welcomeMicrophoneLines: [SettingsLine] { [.row("", on: .bare)] + microphoneTestControls(level: true) }
+
+    private func microphoneTestControls(level: Bool) -> [SettingsLine] {
+        guard permissions.microphone == .granted else { return [.status(.plain, text("Microfone sem permissão", "Microphone not allowed"))] }
+        let button = SettingsLine.button(
+            "voice.micTest", hearing.micTesting ? text("Parar teste", "Stop Test") : text("Testar microfone", "Test Microphone")
+        )
+        let notice: [SettingsLine] = switch hearing.micTestNotice {
+        case .busy: [.row("", on: .bare), .status(.plain, text("O Versailles já está ouvindo.", "Versailles is already listening."))]
+        case .failed: [.row("", on: .bare), .status(.bad, text("Não foi possível testar o microfone.", "Couldn't test the microphone."))]
+        case nil: []
         }
-        switch hearing.micTestNotice {
-        case .busy:
-            lines += [.row(""), .status(.plain, text("O Versailles já está ouvindo.", "Versailles is already listening."))]
-        case .failed:
-            lines += [.row(""), .status(.bad, text("Não foi possível testar o microfone.", "Couldn't test the microphone."))]
-        case nil:
-            break
-        }
-        return lines
+        return (level ? [.level] : []) + [button] + notice
     }
 
     private func wakePhraseLines(_ editor: WindowsWakePhrasesEditor) -> [SettingsLine] {
@@ -871,18 +891,20 @@ extension WindowsSettings {
     }
 
     var speechLines: [SettingsLine] {
-        let title = text("Usar seu provedor como reserva", "Use your provider as a reserve")
+        let title = text("Nuvem (sua chave)", "Cloud (your key)")
         guard canHearOnline else {
             return [.row(title, lender == nil
                 ? text("Salve antes um provedor, na seção Provedores.", "Save a provider first, in the Providers section.")
-                : text("O Versailles não sabe mandar áudio para o seu provedor.", "Versailles does not know how to send audio to your provider."))]
+                : text("O Versailles não sabe mandar áudio para o seu provedor.", "Versailles does not know how to send audio to your provider."),
+                mark: .cloud, on: .bare)]
         }
         return [
             .row(title, text("Quando não há modelo neste computador, ou ele falha. O áudio é enviado ao provedor.",
-                             "When there is no model on this computer, or it fails. The audio is sent to the provider.")),
+                             "When there is no model on this computer, or it fails. The audio is sent to the provider."), mark: .cloud, on: .bare),
+        ] + (recommendation?.recommended == .cloudBYOK ? [recommended] : []) + [
             .text("speech.model", value: hearing.refused?.model ?? hearing.online?.model ?? "", width: 150, hint: WindowsProviderForm.speechModel),
             .toggle("speech.enabled", hearing.online?.enabled ?? false),
-        ] + (hearing.refused.map { [.row(""), .status(.bad, $0.why)] } ?? [])
+        ] + (hearing.refused.map { [.row("", on: .bare), .status(.bad, $0.why)] } ?? [])
     }
 
     private var speechReplyLines: [SettingsLine] {
@@ -895,9 +917,9 @@ extension WindowsSettings {
         return [
             .row(title, text("Quando o modo silencioso está desligado, envia o texto da resposta ao provedor.",
                              "When silent mode is off, sends the reply text to your provider.")),
+            .toggle("tts.enabled", hearing.onlineReply?.enabled ?? false, side: .left),
             .text("tts.model", value: hearing.refusedReply?.model ?? hearing.onlineReply?.model ?? "", width: 150, hint: WindowsProviderForm.speechReplyModel),
             .text("tts.voice", value: hearing.refusedReply?.voice ?? hearing.onlineReply?.options["voice"] ?? "", width: 110, hint: WindowsProviderForm.speechReplyVoice),
-            .toggle("tts.enabled", hearing.onlineReply?.enabled ?? false),
         ] + (hearing.refusedReply.map { [.row(""), .status(.bad, $0.why)] } ?? [])
     }
 }

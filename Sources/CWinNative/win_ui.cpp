@@ -33,6 +33,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "gdiplus.lib")
@@ -811,8 +812,7 @@ void drawPillFace(UiEngine* e, Graphics& g, const RectF& card, const PillLayout&
         g.DrawString(label.c_str(), -1, &fonts.button, r, &center, &brush);
     };
     if (state == 4) {
-        const int left = max(0, static_cast<int>(std::ceil(e->confirmDeadline - now)));
-        button(L.denyButton, false, 3, say(L"Cancelar ", L"Cancel ") + std::to_wstring(left));
+        button(L.denyButton, false, 3, say(L"Cancelar", L"Cancel"));
         button(L.approveButton, true, 2, say(L"Confirmar", L"Confirm"));
     } else if (L.stopButton.right > L.stopButton.left) {
         button(L.stopButton, false, 1, L"");
@@ -2006,6 +2006,8 @@ void nameInvocationBar(UiEngine* e) {
     SetWindowTextW(e->invocationHwnd, label.c_str());
 }
 
+void nameTheMicrophone(UiEngine* e);
+
 // The bar listens, or no longer does.
 void setInvocationListening(UiEngine* e, bool listening) {
     e->invocationListening = listening;
@@ -2014,6 +2016,7 @@ void setInvocationListening(UiEngine* e, bool listening) {
     if (listening) SetTimer(e->invocationHwnd, IDT_INVOCATION_VOICE, 33, nullptr);
     else KillTimer(e->invocationHwnd, IDT_INVOCATION_VOICE);
     nameInvocationBar(e);
+    nameTheMicrophone(e);
     syncInvocationLayout(e);
     RedrawWindow(e->invocationHwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
@@ -2523,16 +2526,20 @@ void giveFocusBack(UiEngine* e) {
     }
 }
 
-// The microphone has no word beside it: its name is under the pointer.
+// What a click on the microphone does now.
+const wchar_t* microphoneName(const UiEngine* e) { return e->invocationListening ? say(L"Parar", L"Stop") : say(L"Ativar escuta", L"Start Listening"); }
+
+// The microphone has no word beside it: its name is under the pointer, and for a screen reader.
 void nameTheMicrophone(UiEngine* e) {
-    if (e->invocationTips) return;
+    const HWND microphone = GetDlgItem(e->invocationHwnd, ID_INV_VOICE);
+    SetWindowTextW(microphone, microphoneName(e));
     const HINSTANCE module = GetModuleHandleW(nullptr);
-    e->invocationTips = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TRANSPARENT, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-                                        0, 0, 0, 0, e->invocationHwnd, nullptr, module, nullptr);
-    TTTOOLINFOW tool{static_cast<UINT>(TTTOOLINFOW_V2_SIZE), TTF_IDISHWND | TTF_SUBCLASS, e->invocationHwnd,
-                     reinterpret_cast<UINT_PTR>(GetDlgItem(e->invocationHwnd, ID_INV_VOICE))};
-    tool.lpszText = const_cast<wchar_t*>(say(L"Falar", L"Speak"));
-    SendMessageW(e->invocationTips, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+    const bool isNew = !e->invocationTips;
+    if (isNew) e->invocationTips = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TRANSPARENT, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                                                   0, 0, 0, 0, e->invocationHwnd, nullptr, module, nullptr);
+    TTTOOLINFOW tool{static_cast<UINT>(TTTOOLINFOW_V2_SIZE), TTF_IDISHWND | TTF_SUBCLASS, e->invocationHwnd, reinterpret_cast<UINT_PTR>(microphone)};
+    tool.lpszText = const_cast<wchar_t*>(microphoneName(e));
+    SendMessageW(e->invocationTips, isNew ? TTM_ADDTOOLW : TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool));
 }
 
 void showInvocationBar(UiEngine* e, int focusVoice) {
@@ -2649,7 +2656,7 @@ void drawInvocationButton(Graphics& g, const RectF& r, int variant, const UiEngi
     const Color ink = drawGlassButton(g, r, variant == kBtnGlassSend, state.hovered);
     if (variant == kBtnGlassSend) dobra::sendIcon(g, middle, s, ink);
     else if (variant == kBtnGlassClose) dobra::closeIcon(g, middle, s, ink);
-    else if (listening) dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), dobra::seconds());
+    else if (listening) dobra::voiceBars(g, middle.X - 19.5f * s, middle.Y, s, g_engine->audioLevel.load(), dobra::seconds(), liquid::highContrast() ? &ink : nullptr);
     else if (liquid::highContrast()) dobra::microphoneIcon(g, middle, s, ink);
     else dobra::microphoneMark(g, middle.X - 10 * s, middle.Y - 10 * s, 20 * s);
 }
@@ -2703,7 +2710,7 @@ void createInvocationBar(UiEngine* e) {
         createBarButton(e->invocationHwnd, name, id, r.left, r.top, r.right - r.left, r.bottom - r.top, variant, editFont, wc.hInstance);
     };
     button(say(L"Enviar", L"Send"), ID_INV_SEND, L.btnSend, kBtnGlassSend);
-    button(say(L"Falar", L"Speak"), ID_INV_VOICE, L.btnVoice, kBtnGlassMic);
+    button(microphoneName(e), ID_INV_VOICE, L.btnVoice, kBtnGlassMic);
     button(say(L"Fechar", L"Close"), ID_INV_CLOSE, L.btnClose, kBtnGlassClose);
     versailles_win_bar_keys_install(reinterpret_cast<uintptr_t>(e->invocationHwnd));
     // Installed above bar_keys so `@` mention suggestions keep priority on Tab.
@@ -3223,6 +3230,7 @@ DWORD WINAPI uiThreadProc(LPVOID param) {
     if (e->invocationEdit) {
         RemoveWindowSubclass(e->invocationEdit, invocationEditSubclassProc, 1);
     }
+    if (e->invocationTips) DestroyWindow(std::exchange(e->invocationTips, nullptr));
     if (e->invocationHwnd) DestroyWindow(e->invocationHwnd);
     if (e->invocationGlass) DestroyWindow(e->invocationGlass);
     if (e->mentionHwnd) DestroyWindow(e->mentionHwnd);

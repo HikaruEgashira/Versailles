@@ -689,7 +689,7 @@ extension WindowsSettings {
         var lines: [SettingsLine] = [
             .window(title: text("Bem-vindo ao Versailles", "Welcome to Versailles"), at: next),
             .setup(step: stepNum, of: 7, label: progressLabel, storyWidth: storyWidth,
-                   title: story.title, body: story.body, detail: story.detail),
+                   title: story.title.replacingOccurrences(of: " e ", with: " e\u{00A0}"), body: story.body, detail: story.detail),
         ]
         lines += welcomeStepContent(for: step, locale: locale)
         lines += welcomeFooter(for: step, locale: locale)
@@ -785,36 +785,32 @@ extension WindowsSettings {
             return [.scene(.calendar, label: label, extra: "\(friday)\n\(prompt)")]
 
         case .permissions:
-            return permissionsContentLines
+            #if os(Linux)
+            return permissionsContentLines // its page counts other permissions, and has its own way to look again
+            #else
+            return [.column(.left), permissionsRing] + permissionsCheckLines + [.column(.right)] + permissionsContentLines
+            #endif
 
         case .voice:
-            var lines: [SettingsLine] = [.group(text("Microfone", "Microphone"))] + microphoneTestLines
+            var lines = welcomeMicrophoneLines
             if isLocalVoiceAllowedOnThisPC {
-                if let reason = welcomeState.recommendation?.reason {
-                    lines.append(.note(reason))
-                }
-                lines += [.group(text("Voz neste computador", "Voice on this computer"))] + modelLines(hearing.phase, damaged: hearing.damaged)
-                lines.append(.note(voiceMemoryNote))
+                lines += modelLines(hearing.phase, damaged: hearing.damaged)
             } else {
                 // Decision 1: below 5.5 GiB on Windows, explain why in one sentence; allow cloud voice if enabled, else skip.
-                let reason = lowMemoryReason ?? text(
-                    "O Parakeet local pede pelo menos 6 GB de memória. Por enquanto, use a voz pela internet ou pule.",
-                    "Local Parakeet needs at least 6 GB of memory. For now, use voice over the internet or skip."
-                )
                 lines += [
-                    .group(text("Voz neste computador", "Voice on this computer")),
-                    .row(text("Pouca memória para voz local", "Not enough memory for local voice"), reason),
+                    .row(text("Pouca memória para voz local", "Not enough memory for local voice"), lowMemoryReason ?? text(
+                        "O Parakeet local pede pelo menos 6 GB de memória. Por enquanto, use a voz pela internet ou pule.",
+                        "Local Parakeet needs at least 6 GB of memory. For now, use voice over the internet or skip."
+                    ), mark: .attention),
                     .status(.plain, text("Indisponível", "Unavailable")),
                 ]
             }
-            if canHearOnline {
-                lines += [.group(text("Voz pela internet", "Voice over the internet"))] + speechLines
+            if canHearOnline { lines += speechLines }
+            lines += [silentLine, .toggle("replies.silent", SilentReplies.isOn(in: defaults), side: .left)]
+            if isLocalVoiceAllowedOnThisPC {
+                if let reason = welcomeState.recommendation?.reason { lines.append(.note(reason)) }
+                lines.append(.note(voiceMemoryNote))
             }
-            lines += [
-                .group(text("Respostas", "Replies")),
-                .row(text("Modo silencioso", "Silent mode"), text("Desativa as respostas faladas.", "Turns off spoken replies.")),
-                .toggle("replies.silent", SilentReplies.isOn(in: defaults)),
-            ]
             return lines
 
         case .providers:
@@ -833,44 +829,40 @@ extension WindowsSettings {
 
     private func welcomeDemoLines(locale: OnboardingLocale) -> [SettingsLine] {
         let demoCommand = OnboardingStrings.demoCommand(locale: locale)
-        var lines: [SettingsLine] = []
-
-        if canTestBySpeaking, !welcomeState.state.demoCompleted, welcomeState.spokenPhase != .opened {
-            if let keys = shortcut.inForce?.names(languages) {
-                lines.append(.keys(keys))
-            }
-            let (headline, detail, tone, showSound) = spokenTestStatusText(demoCommand: demoCommand)
-            lines.append(.row(headline, detail ?? ""))
-            lines.append(.status(tone, welcomeTestBadgeText(tone: tone)))
-            if showSound {
-                lines.append(.button("permission.sound", text("Abrir Som no Windows", "Open Sound in Windows")))
-            }
-            lines.append(.row(text("Sem microfone agora?", "No microphone right now?"),
-                              text("Você também pode testar sem falar.", "You can also test without speaking.")))
-            lines.append(.button("welcome.demo", text("Testar sem falar", "Test without speaking"), .link, enabled: !welcomeState.demoRunning))
-        } else {
-            let openLabel = welcomeState.state.demoCompleted
-                ? text("Calculadora aberta. Seis vezes sete é quarenta e dois.", "Calculator open. Six times seven is forty-two.")
-                : text("Calculadora", "Calculator")
-            lines.append(.scene(.calculator, label: openLabel, extra: welcomeState.state.demoCompleted ? "1" : "0"))
-            if !welcomeState.state.demoCompleted {
-                lines.append(.row(text("Primeiro pedido", "First request"),
-                                  welcomeState.demoRunning ? text("Abrindo a Calculadora…", "Opening Calculator…") : ""))
-                lines.append(.button("welcome.demo", text("Testar", "Test") + " “\(demoCommand)”", .plain, enabled: !welcomeState.demoRunning))
-            }
+        let speaks = canTestBySpeaking && !welcomeState.state.demoCompleted && welcomeState.spokenPhase != .opened
+        var lines: [SettingsLine] = [.column(.left)]
+        if speaks {
+            lines += [
+                .row("", text("Sem microfone agora?", "No microphone right now?"), on: .bare),
+                .button("welcome.demo", text("Testar sem falar", "Test without speaking"), .link, enabled: !welcomeState.demoRunning),
+            ]
+        } else if !welcomeState.state.demoCompleted {
+            lines += [
+                .row("", on: .bare),
+                .button("welcome.demo", text("Testar", "Test") + " “\(demoCommand)”", enabled: !welcomeState.demoRunning),
+            ]
+            if welcomeState.demoRunning { lines.append(.status(.plain, text("Abrindo a Calculadora…", "Opening Calculator…"))) }
         }
-
         // A83: browser history + error log opt-in (off by default).
         lines += [
-            .group(text("Privacidade", "Privacy")),
-            .row(text("Usar o histórico do navegador", "Use browser history"),
-                 text("Para abrir sites pelo nome. A leitura é só neste computador e nada sai dele.",
-                      "To open sites by name. It is read only on this computer, and nothing leaves it.")),
-            .toggle("welcome.history", PrivacySettings.isUsingBrowserHistory(in: defaults)),
-            .row(FailureReportStrings.consentTitle(preferredLanguages: languages, on: .current),
-                 FailureReportStrings.consentBody(preferredLanguages: languages, on: .current)),
-            .toggle("welcome.failureLog", defaults.bool(forKey: FailureLogStore.defaultsKey)),
+            .row(text("Usar o histórico do navegador", "Use browser history"), on: .bare),
+            .toggle("welcome.history", PrivacySettings.isUsingBrowserHistory(in: defaults), side: .left),
+            .note(text("Para abrir sites pelo nome. A leitura é só neste computador e nada sai dele.",
+                       "To open sites by name. It is read only on this computer, and nothing leaves it.")),
+            .row(FailureReportStrings.consentTitle(preferredLanguages: languages, on: .current), on: .bare),
+            .toggle("welcome.failureLog", defaults.bool(forKey: FailureLogStore.defaultsKey), side: .left),
+            .note(FailureReportStrings.consentBody(preferredLanguages: languages, on: .current)),
+            .column(.right),
         ]
+        guard speaks else {
+            return lines + [.scene(.calculator, label: welcomeState.state.demoCompleted
+                ? text("Calculadora aberta. Seis vezes sete é quarenta e dois.", "Calculator open. Six times seven is forty-two.")
+                : text("Calculadora", "Calculator"), extra: welcomeState.state.demoCompleted ? "1" : "0")]
+        }
+        if let keys = shortcut.inForce?.names(languages) { lines.append(.keys(keys)) }
+        let (headline, detail, tone, showSound) = spokenTestStatusText(demoCommand: demoCommand)
+        lines += [.row(headline, detail ?? ""), .status(tone, welcomeTestBadgeText(tone: tone))]
+        if showSound { lines.append(.button("permission.sound", text("Abrir Som no Windows", "Open Sound in Windows"))) }
         return lines
     }
 

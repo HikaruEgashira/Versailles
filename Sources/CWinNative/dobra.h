@@ -449,10 +449,11 @@ inline void thinkingRing(Graphics& g, REAL x, REAL y, REAL s, double now) {
     g.DrawImage(&bitmap, static_cast<INT>(x + 0.5f), static_cast<INT>(y + 0.5f), size, size);
 }
 
-// The seven bars of the voice (VoiceMeter).
-inline void voiceBars(Graphics& g, REAL x, REAL middle, REAL s, double level, double now) {
+// The seven bars of the voice (VoiceMeter). `ink`: over a color of the system, its own.
+inline void voiceBars(Graphics& g, REAL x, REAL middle, REAL s, double level, double now, const Color* ink = nullptr) {
     LinearGradientBrush brush(PointF(0, middle - 15 * s), PointF(0, middle + 15 * s), Color(), Color());
     setStops(brush, inks().light ? evenly({rgb(0x0e47b0), rgb(0x176ae0), rgb(0x2382eb)}) : evenly({rgb(0xffffff), rgb(kReflection), rgb(0x7096ff)}));
+    if (ink) setStops(brush, evenly({*ink, *ink}));
     const double t = std::fmod(now, 1000) * 10;
     for (int i = 0; i < 7; ++i) {
         const double gain = 0.55 + 0.26 * std::sin(i * 0.85 + t) + 0.19 * std::cos(i * 2.2 - t * 1.54);

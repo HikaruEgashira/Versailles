@@ -88,14 +88,14 @@ import VersaillesTestSupport
         defer { bench.end() }
         await bench.settings.start()
         await bench.take("shortcut.test", "shortcut.test")
-        #expect(await Self.page(bench) == [Self.button, .row(""), .status(.plain, "Abrindo a Calculadora…")])
+        #expect(await Self.page(bench) == [Self.button, .row("", on: .bare), .status(.plain, "Abrindo a Calculadora…")])
         let test = await bench.settings.shortcut.test
         answer.yield(result)
         await test?.value
-        #expect(await Self.page(bench) == [Self.button, .row(""), says])
+        #expect(await Self.page(bench) == [Self.button, .row("", on: .bare), says])
         #expect(opened.take() == ["opened"], "one at a time")
         await bench.take("shortcut.record\t6,120")
-        #expect(await Self.page(bench) == [Self.button], "of the shortcut before")
+        #expect(await Self.page(bench) == [Self.button, .button("shortcut.restore", "Voltar ao padrão")], "of the shortcut before")
     }
 
     @Test func closingTheWindowForgetsIt() async throws {

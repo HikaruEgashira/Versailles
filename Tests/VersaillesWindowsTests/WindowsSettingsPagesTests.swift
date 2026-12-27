@@ -130,13 +130,17 @@ extension WindowsPillTests {
             settings.open(lines, section)
             let read = try settings.read().filter { line in ["RadioButton", "ComboBox", "Edit", "CheckBox", "Button", "List"].contains { line.hasPrefix("\($0) | ") } }
             // The arrow of a list is a button of Windows, with the same name in every list.
-            let alike = read.count - Set(read).count, arrows = max(0, settings.controls("COMBOBOX").count - 1)
+            // Two tabs of Provedores have the name of another section, as on the Mac: those of the window are left out.
+            let ofThePage = read.dropFirst(settings.tabs.count - 1)
+            let alike = ofThePage.count - Set(ofThePage).count, arrows = max(0, settings.controls("COMBOBOX").count - 1)
             #expect(!read.contains { $0.contains(" | ?") } && alike == arrows, "\(section.rawValue): \(read)")
 
             var reached: Set<HWND> = [], stop = GetNextDlgTabItem(settings.window, nil, false)
             while let here = stop, reached.insert(here).inserted { stop = GetNextDlgTabItem(settings.window, here, false) }
             // Of a group of options, Tab goes to the chosen one and the arrows to the others.
             let expected = ["BUTTON", "COMBOBOX", "EDIT", "LISTBOX"].flatMap(settings.controls).filter { IsWindowEnabled($0) }.filter { control in
+                // Of the two halves of a handle, Tab goes to the first: the arrows move the row both ways.
+                if ["Mover para baixo", "Move Down"].contains(settings.text(control)) { return false }
                 let isOption = GetWindowLongW(control, GWL_STYLE) & BS_TYPEMASK == BS_AUTORADIOBUTTON
                 return !isOption || SendMessageW(control, UINT(BM_GETCHECK), 0, 0) == LRESULT(BST_CHECKED)
             }
@@ -192,7 +196,9 @@ extension WindowsPillTests {
                 #expect(settings.misplaced(scale: scale) == [], "\(name) at \(scale)")
             }
             let read = try settings.read().filter { line in ["RadioButton", "ComboBox", "Edit", "CheckBox", "Button", "List"].contains { line.hasPrefix("\($0) | ") } }
-            let alike = read.count - Set(read).count, arrows = max(0, settings.controls("COMBOBOX").count - 1)
+            // Two tabs of Provedores have the name of another section, as on the Mac: those of the window are left out.
+            let ofThePage = read.dropFirst(settings.tabs.count - 1)
+            let alike = ofThePage.count - Set(ofThePage).count, arrows = max(0, settings.controls("COMBOBOX").count - 1)
             #expect(!read.contains { $0.contains(" | ?") } && alike == arrows, "\(name): \(read)")
         }
     }

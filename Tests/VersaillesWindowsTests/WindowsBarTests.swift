@@ -232,7 +232,7 @@ extension WindowsPillTests {
     }
 
     /// Whoever cannot see the bar hears them.
-    @Test(arguments: [(["pt-BR"], ["Enviar", "Falar", "Fechar"]), (["en-US", "pt-BR"], ["Send", "Speak", "Close"])])
+    @Test(arguments: [(["pt-BR"], ["Enviar", "Ativar escuta", "Fechar"]), (["en-US", "pt-BR"], ["Send", "Start Listening", "Close"])])
     func theBarSpeaksTheLanguageOfThePerson(_ languages: [String], _ names: [String]) {
         let bar = HiddenBar(languages: languages)
         defer { bar.host.stop() }
@@ -446,33 +446,43 @@ extension WindowsPillTests {
         #expect(listening < hHint, "no TalkHint while the bar listens")
     }
 
-    /// A circle with the microphone, and the wider voice in its place while the open bar listens: the close button never moves.
-    @Test func theMicrophoneIsACircleThatGivesItsPlaceToTheVoice() async throws {
-        let bar = HiddenBar()
+    /// A circle with the microphone, and the wider voice in its place while the open bar listens: the close button never moves. Its name is what a
+    /// click does.
+    @Test(arguments: [(["pt-BR"], 96, "Ativar escuta", "Parar", "Fechar"), (["en-US"], 192, "Start Listening", "Stop", "Close")])
+    func theMicrophoneIsACircleThatGivesItsPlaceToTheVoice(_ languages: [String], _ scale: Int, _ idle: String, _ stop: String, _ shut: String) async throws {
+        let bar = HiddenBar(languages: languages)
         defer {
             bar.host.hideInvocation()
             bar.host.stop()
         }
         let window = try #require(ownWindow("VersaillesInvocationBar"))
         func place(_ name: String) throws -> RECT {
+            let button: HWND? = bar.controls("BUTTON").first { bar.text($0) == name }
             var r = RECT()
-            GetWindowRect(try #require(bar.controls("BUTTON").first { bar.text($0) == name }), &r)
+            GetWindowRect(try #require(button), &r)
             return r
         }
         bar.host.showInvocation(focusVoice: false)
         for _ in 0..<100 where !IsWindowVisible(window) { try? await Task.sleep(for: .milliseconds(20)) }
-        let circle = try place("Falar"), close = try place("Fechar")
-        #expect(circle.right - circle.left == circle.bottom - circle.top)
+        var there = RECT()
+        GetWindowRect(window, &there)
+        withUnsafeMutablePointer(to: &there) { _ = SendMessageW(window, UINT(WM_DPICHANGED), WPARAM(scale << 16 | scale), LPARAM(Int(bitPattern: $0))) }
+        let circle = try place(idle), close = try place(shut)
+        #expect(circle.right - circle.left == circle.bottom - circle.top && circle.right - circle.left == LONG(28 * scale / 96))
         #expect(circle.right < close.left)
 
         bar.host.showInvocation(focusVoice: true)
-        var voice = circle
-        for _ in 0..<40 where voice.left == circle.left {
-            try? await Task.sleep(for: .milliseconds(25))
-            voice = try place("Falar")
+        func named(_ name: String) async throws -> RECT {
+            for _ in 0..<40 where !bar.controls("BUTTON").map(bar.text).contains(name) { try? await Task.sleep(for: .milliseconds(25)) }
+            return try place(name)
         }
-        #expect(voice.left < circle.left && voice.right == circle.right)
-        #expect(try place("Fechar").left == close.left)
+        let voice = try await named(stop)
+        #expect(voice.right - voice.left == LONG(39 * scale / 96) && voice.right == circle.right)
+        #expect(try place(shut).left == close.left)
+
+        SendMessageW(window, UINT(WM_COMMAND), WPARAM(GetDlgCtrlID(bar.controls("BUTTON").first { bar.text($0) == stop })), 0)
+        let again = try await named(idle)
+        #expect(again.left == circle.left && again.right == circle.right, "the circle comes back")
     }
 
     @Test @MainActor func aWakeCallLeavesTypedTextAloneAndGivesUpTheCall() async throws {

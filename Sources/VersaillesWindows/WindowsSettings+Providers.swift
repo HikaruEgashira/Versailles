@@ -80,6 +80,8 @@ struct ProviderPageState {
     /// Where the Claude subscription stands, checked when its editor opens and after its own actions.
     var claudeState: ClaudeCodeSubscriptionModel.State?
     var mode: Mode = .list
+    /// What the page shows: one group at a time, as on the Mac.
+    var tab = ProviderFunctionGroup.decision
     /// In-flight network work (connection test or model listing), cancelled on navigation or edits.
     var activeTask: Task<Void, Never>?
 }
@@ -92,6 +94,11 @@ extension WindowsSettings {
             cancelProviderTask()
             provider.notice = nil
             provider.mode = .add
+        case "provider.tab":
+            guard let tab = ProviderFunctionGroup(rawValue: value) else { return .quiet }
+            await show(tab)
+        case "provider.decisions":
+            await show(.decision)
         case "provider.back":
             cancelProviderTask()
             provider.mode = .list
@@ -187,12 +194,8 @@ extension WindowsSettings {
                 await takeChatGPT(action)
             } else if let suffix = id.dropPrefix("provider.edit:") {
                 await openProviderEditor(ProviderID(rawValue: suffix))
-            } else if let suffix = id.dropPrefix("provider.up:") {
-                await moveProvider(ProviderID(rawValue: suffix), by: -1)
-            } else if let suffix = id.dropPrefix("provider.down:") {
-                await moveProvider(ProviderID(rawValue: suffix), by: 1)
-            } else if let suffix = id.dropPrefix("provider.toggle:") {
-                await toggleProvider(ProviderID(rawValue: suffix), enabled: value == "1")
+            } else if let suffix = id.dropPrefix("provider.move:") {
+                await moveProvider(ProviderID(rawValue: suffix), by: Int(value) ?? 0)
             } else if let suffix = id.dropPrefix("provider.addKind:"), let kind = NewProvider(rawValue: suffix) {
                 await openNewProviderForm(kind)
             } else if let suffix = id.dropPrefix("provider.addPreset:") {
@@ -415,11 +418,21 @@ extension WindowsSettings {
 
     // MARK: - Actions on the list
 
+    /// Another tab closes what was open in this one.
+    private func show(_ tab: ProviderFunctionGroup) async {
+        cancelProviderTask()
+        provider.notice = nil
+        provider.mode = .list
+        provider.tab = tab
+        await readChatGPT()
+    }
+
     private func openProviderEditor(_ id: ProviderID) async {
         guard let entry = provider.configuration.providers.first(where: { $0.id == id }) else { return }
         cancelProviderTask()
         provider.notice = nil
         let saved = await hasSavedKey(for: entry)
+        provider.tab = entry.functionGroup
         provider.mode = .edit(.init(original: entry, entry: entry, hasSavedKey: saved))
         if entry.type == .claudeCodeSubscription { provider.claudeState = await outside.claudeState() }
         await loadChatGPT()
@@ -443,26 +456,6 @@ extension WindowsSettings {
         }
     }
 
-    private func toggleProvider(_ id: ProviderID, enabled: Bool) async {
-        guard !provider.isUnreadable else { return }
-        var proposed = provider.configuration
-        guard let index = proposed.providers.firstIndex(where: { $0.id == id }) else { return }
-        if enabled, proposed.providers[index].type == .claudeCodeSubscription, !(await outside.acceptsClaudeRisk()) {
-            provider.notice = .init(tone: .bad, message: text("Sem aceitar o risco, nada foi salvo.", "Without accepting the risk, nothing was saved."))
-            return
-        }
-        proposed.providers[index].enabled = enabled
-        if let error = await persistConfiguration(proposed, key: nil, secretRefs: []) {
-            provider.notice = .init(tone: .bad, message: error)
-        } else {
-            provider.notice = nil
-            if !enabled, proposed.providers[index].type == .claudeCodeSubscription {
-                await outside.revokeClaudeRisk()
-                provider.claudeState = .riskNotAccepted
-            }
-        }
-    }
-
     private func addPreset(_ id: ProviderID) async {
         guard !provider.isUnreadable,
               let preset = provider.configuration.remainingPresets(on: .current).first(where: { $0.id == id }) else { return }
@@ -478,6 +471,8 @@ extension WindowsSettings {
     private func openNewProviderForm(_ kind: NewProvider) async {
         cancelProviderTask()
         provider.notice = nil
+        // A service that decides and writes opens where the person is.
+        provider.tab = kind.sharedKeyService == nil ? .text : provider.tab == .voice ? .decision : provider.tab
         if let service = kind.sharedKeyService {
             let missing = provider.configuration.missingUses(of: service)
             if !missing.isEmpty {
@@ -1072,11 +1067,7 @@ extension WindowsSettings {
     // MARK: - Page rendering (`SettingsLine`)
 
     var providersPage: [SettingsLine] {
-        [
-            .page(.providers, title: text("Provedores", "Providers"),
-                  detail: text("Quem entende o pedido e escreve as respostas. Pode receber seu comando, textos e imagens da tela.",
-                               "Who understands the request and writes the answers. It may get your command, texts and images of the screen.")),
-        ] + providerContentLines
+        [.page(.providers, title: text("Provedores", "Providers"))] + providerContentLines
     }
 
     /// Shared between the Providers tab and step 4 of the welcome guide.
@@ -1086,6 +1077,12 @@ extension WindowsSettings {
             lines += [.row(""), .status(.bad, unreadableMessage)]
         }
 
+        lines += [
+            .tabs("provider.tab", value: provider.tab.rawValue, ProviderFunctionGroup.displayOrder.map {
+                .init(value: $0.rawValue, title: $0.title(preferredLanguages: languages))
+            }),
+            .icon("provider.add", text("Adicionar provedor", "Add provider"), .add),
+        ]
         switch provider.mode {
         case .list:
             lines += listLines
@@ -1100,54 +1097,43 @@ extension WindowsSettings {
         return lines
     }
 
+    private func explanation(of group: ProviderFunctionGroup) -> SettingsLine {
+        .row("", group.explanation(preferredLanguages: languages), on: .bare)
+    }
+
     private var listLines: [SettingsLine] {
-        var lines: [SettingsLine] = []
+        var lines = [explanation(of: provider.tab)]
 
         if let problem = provider.decisionKeyProblem {
             lines += [
-                .group(text("Acesso à chave", "Key access")),
                 .row(text("Cofre de chaves do Windows", "Windows Credential Manager"),
-                     problem.message(preferredLanguages: languages, on: .current)),
+                     problem.message(preferredLanguages: languages, on: .current), mark: .attention),
                 .status(.bad, problem.shortLabel(preferredLanguages: languages, on: .current)),
             ]
-        } else if !provider.hasDecisionKey, !provider.localOnly || provider.localOnlyUnreadable {
-            lines += decisionMissingLines
+        } else if !provider.localOnly || provider.localOnlyUnreadable,
+                  let missing = DecisionKeyHelp.missing(in: provider.tab, keyPresent: provider.hasDecisionKey, keyUnreadable: false) {
+            lines += decisionMissingLines(missing)
         }
 
-        if provider.localOnly || provider.onboardingCompleted || !provider.hasSavedFile {
+        // The guide has a button for this at the bottom.
+        if provider.tab == .decision, !welcome, provider.localOnly || provider.onboardingCompleted || !provider.hasSavedFile {
             lines += localOnlyLines
         }
 
         if let notice = provider.notice {
-            lines += [.row(""), .status(notice.tone, notice.message)]
+            lines += [.row("", on: .bare), .status(notice.tone, notice.message)]
         }
 
-        let sections = provider.configuration.groupedForUI(preferredLanguages: languages)
-        for (sectionIndex, section) in sections.enumerated() {
-            lines.append(.group(section.title))
-            if sectionIndex == 0 {
-                lines.append(.icon("provider.add", text("Adicionar provedor", "Add provider"), .add))
-            }
-            lines.append(.note(section.explanation))
-
-            if section.entries.isEmpty {
-                lines.append(.row(
-                    text("Nenhum provedor neste grupo", "No providers in this group"),
-                    text("Use Adicionar provedor para incluir um.", "Use Add provider to include one.")
-                ))
-            } else {
-                for item in section.entries {
-                    lines += providerRowLines(item, count: section.entries.count)
-                }
-                if section.entries.count > 1 {
-                    lines.append(.note(text("Use as setas para ordenar as reservas. Se o principal falhar, o Versailles tenta a próxima reserva.",
-                                            "Use the arrows to reorder backups. If the primary fails, Versailles tries the next backup.")))
-                }
-            }
+        let entries = provider.configuration.groupedForUI(preferredLanguages: languages).first { $0.group == provider.tab }?.entries ?? []
+        for item in entries { lines += providerRowLines(item, count: entries.count) }
+        if entries.count > 1 {
+            lines.append(.note(text("Arraste pela alça ou use as setas para ordenar as reservas.",
+                                    "Drag the handle or use the arrow keys to reorder backups.")))
         }
-
-        lines.append(.note(text("Provedores de decisão e geração podem receber seu comando, textos e imagens da tela.",
-                                "Decision and text providers may receive your command, text and images from your screen.")))
+        if !welcome {
+            lines.append(.row("", text("Provedores de decisão e geração podem receber seu comando, textos e imagens da tela.",
+                                       "Decision and text providers may receive your command, text and images from your screen."), on: .bare))
+        }
         return lines
     }
 
@@ -1167,63 +1153,47 @@ extension WindowsSettings {
 
     private var localOnlyLines: [SettingsLine] {
         var lines: [SettingsLine] = [
-            .row(text("Usar só o modo local, sem internet", "Use only local mode, no internet")),
-            .toggle("provider.localOnly", provider.localOnly,
-                    enabled: !provider.localOnlyUnreadable),
+            .row("", text("Usar só o modo local, sem internet", "Use only local mode, no internet"), on: .bare),
+            .toggle("provider.localOnly", provider.localOnly, enabled: !provider.localOnlyUnreadable, side: .left),
             .note(text("Comandos simples, como abrir um app ou rolar a página, funcionam. Pedidos que precisam de um modelo, não. A transcrição e a voz são escolhidas à parte.",
                        "Simple commands, like opening an app or scrolling the page, work. Requests that need a model don't. Transcription and voice are chosen separately.")),
         ]
         if provider.localOnlyUnreadable {
-            lines.append(.status(.bad, text(
+            lines += [.row("", on: .bare), .status(.bad, text(
                 "Não deu para ler a sua escolha de modo local, então o Versailles só faz comandos simples. Para escolher de novo, abra o Assistente inicial na página Geral e vá até o fim.",
                 "Your local-mode choice could not be read, so Versailles only does simple commands. To choose again, open the Welcome guide on the General page and go through to the end."
-            )))
+            ))]
         }
         return lines
     }
 
-    private var decisionMissingLines: [SettingsLine] {
-        var lines: [SettingsLine] = [
-            .group(text("Falta quem decide", "Decision key missing")),
-            .row(text("Nenhum provedor de decisão pronto", "No decision provider ready"),
-                 DecisionKeyHelp.text(.key, preferredLanguages: languages, on: .current)),
-        ]
+    /// As `DecisionKeyNote` on the Mac.
+    private func decisionMissingLines(_ missing: DecisionKeyHelp.Missing) -> [SettingsLine] {
+        let words = SettingsLine.row(DecisionKeyHelp.text(missing, preferredLanguages: languages, on: .current), on: .bare)
         if let service = editing.writerThatCanDecide {
-            lines.append(.button(
+            return [words, .row("", on: .bare), .button(
                 "provider.decideWith:\(service.rawValue)",
                 text("Usar a chave do \(service.displayName) para decidir", "Use the \(service.displayName) key for deciding"),
                 .main
-            ))
-        } else {
-            lines.append(.row(
-                text("Conseguir uma chave", "Get a key"),
-                DecisionKeyHelp.geminiFreeTier(preferredLanguages: languages)
-            ))
-            lines.append(.row(""))
-            for source in DecisionKeyHelp.sources {
-                lines.append(.button("provider.keyPage:\(source.entry.id.rawValue)", source.name, .link))
-            }
+            )]
         }
-        return lines
+        guard missing == .key else {
+            return [words, .row("", on: .bare), .button("provider.decisions", text("Ver provedores de decisão", "See decision providers"))]
+        }
+        return [words, .row("", text("Conseguir uma chave:", "Get a key:"), on: .bare)]
+            + DecisionKeyHelp.sources.map { .button("provider.keyPage:\($0.entry.id.rawValue)", $0.name, .link) }
+            + [.note(DecisionKeyHelp.geminiFreeTier(preferredLanguages: languages))]
     }
 
     private func providerRowLines(_ item: ProviderOrderEntry, count: Int) -> [SettingsLine] {
         let entry = item.provider
-        let name = uniqueDisplayName(of: entry)
         let role = item.isPrimary ? text("Principal", "Primary") : text("Reserva \(item.indexInGroup)", "Backup \(item.indexInGroup)")
         let modelName = entry.type == .claudeCodeSubscription ? ClaudeCodeLabels.model(entry.model) : entry.model
-        let detail = "\(role) · \(modelName)"
-        var row: [SettingsLine] = [
-            .row(name, detail),
+        let handle = SettingsLine.handle("provider.move:\(entry.id.rawValue)", up: text("Mover para cima", "Move Up"), down: text("Mover para baixo", "Move Down"))
+        return [.row(uniqueDisplayName(of: entry), "\(role) · \(modelName)", on: .line)] + (count > 1 ? [handle] : []) + [
             badge(for: entry),
+            .button("provider.edit:\(entry.id.rawValue)", text("Configurar", "Configure")),
         ]
-        if count > 1 {
-            row.append(.icon("provider.up:\(entry.id.rawValue)", text("Subir", "Move up"), .up, enabled: item.indexInGroup > 0))
-            row.append(.icon("provider.down:\(entry.id.rawValue)", text("Descer", "Move down"), .down, enabled: item.indexInGroup < count - 1))
-        }
-        row.append(.toggle("provider.toggle:\(entry.id.rawValue)", entry.enabled))
-        row.append(.button("provider.edit:\(entry.id.rawValue)", text("Configurar", "Configure")))
-        return row
     }
 
     private func editLines(_ state: ProviderPageState.EditState) -> [SettingsLine] {
@@ -1235,9 +1205,9 @@ extension WindowsSettings {
             : text("Cole sua chave de API", "Paste your API key")
 
         var lines: [SettingsLine] = [
+            explanation(of: entry.functionGroup),
             .group(name),
             .button("provider.back", text("Voltar à lista", "Back to list"), .link),
-            .note(entry.functionGroup.explanation(preferredLanguages: languages)),
             .row(text("Ativo", "Enabled"), state.hasUnsavedChanges ? text("Alterações ainda não salvas.", "Unsaved changes.") : ""),
         ]
         if !state.hasUnsavedChanges, entry.type != .claudeCodeSubscription {
