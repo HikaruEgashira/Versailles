@@ -50,6 +50,14 @@ struct SpokenWindow {
         return result
     }
 
+    /// "Abriu terminal na direita": with a place for the window right after the whole name of an application, nobody tells what
+    /// happened, and the verb was "abre". Only for words said to the assistant on purpose.
+    static func withTheVerbHeardWrong(_ text: String, using fastPath: FastPathEngine) -> String {
+        guard let verb = LiveSpeechTokens(text).tokens.first, SpokenImperatives.soundsLikeOpen(verb.word), !text.contains("?") else { return text }
+        let asked = text.replacingCharacters(in: verb.range, with: text[verb.range].first?.isUppercase == true ? "Abre" : "abre")
+        return prefix(of: asked, using: fastPath).first?.place == nil ? text : asked
+    }
+
     /// The application called by the words in `range`, and the order that begins at `start` up to its name.
     private static func named(_ range: Range<Int>, in tokens: LiveSpeechTokens, from start: Int,
                               _ resolver: any FastPathApplicationResolving) -> (application: FastPathApplication, order: String)? {
