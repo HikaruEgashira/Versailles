@@ -176,6 +176,9 @@
 /* A row of one line there is lower, and has no edge. What is said of it is nearer to it than to the next one. */
 .page-privacy .panel > row.short, .page-privacy .panel > row.short:hover { padding: 9px 12px; box-shadow: none; }
 .page-privacy .caption { margin-bottom: 8px; }
+/* A little over the middle, and its first words are cut in two lines at the same place. */
+.page-setup4 > box:last-child { margin-bottom: 11px; }
+.page-setup4 > box:last-child .detail.strong { margin-right: 36px; }
 .under-title { margin-bottom: 5px; }
 .ask-before { font-size: var(--body); font-weight: calc(500 + var(--heavier)); }
 .badge {
