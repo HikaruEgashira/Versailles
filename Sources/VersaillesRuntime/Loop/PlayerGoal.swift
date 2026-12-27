@@ -25,6 +25,8 @@ struct PlayerGoal: Equatable, Sendable {
     var heard: Bool?
     private let since: ContinuousClock.Instant
 
+    init(_ end: End, at now: ContinuousClock.Instant) { (self.end, since) = (end, now) }
+
     /// The button that `transcript`, a play or a pause and nothing else, was answered with. Nil for any other step.
     init?(_ transcript: Transcript, pressed action: Action, on snapshot: AccessibilitySnapshot?, at now: ContinuousClock.Instant) {
         guard case let .performElementAction(id, _) = action, let button = snapshot?.elements.first(where: { $0.id == id }), let frame = button.frame else { return nil }

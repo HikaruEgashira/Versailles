@@ -225,7 +225,7 @@ extension TurnRouterEngine: ScreenlessRouting {
         if [.nothing, .wholeScreen].contains(need), need == .wholeScreen || !hasItsSearchReady(transcript), let video = fastPath.videoRequest(in: transcript), need == .wholeScreen || video.which != .this || video.isOfThePost,
            !fastPath.evaluate(transcript: transcript, sessionOpen: context.sessionOpen, snapshot: nil, lastActionLine: nil).stop { return .tree }
         guard need == .wholeScreen else { return need }
-        if AskedDeletion.thing(in: transcript.text) != nil { return .tree }
+        if AskedDeletion.thing(in: transcript.text) != nil || OpenThenAct(transcript, front: nil) != nil { return .tree }
         if AskedToWatch.plain(transcript.text) != nil || OrdinalReference.parse(transcript.text) != nil || OrdinalReference.position(inTheList: transcript.text) != nil || OrdinalReference.number(alone: transcript.text) != nil
             || ShownByName.Offer.place(askedFor: transcript.text) != nil || fastPath.webSearchQuery(in: transcript) != nil
             || fastPath.longDictation(in: transcript) != nil { return .tree }
@@ -245,6 +245,7 @@ extension TurnRouterEngine: ScreenlessRouting {
         if decision.route != .ignore, windowSteps(transcript, on: snapshot) != nil { return true }
         if decision.route != .ignore, SeveralSums.read(transcript.text)?.actions(front: snapshot.app, opened: context.openedByThisRequest) != nil { return true }
         if decision.route != .ignore, decision.intent == nil, decision.actions.isEmpty, numberedStep(transcript, on: snapshot, generation: nil) != nil { return true }
+        if decision.route != .ignore, openThenActStep(transcript, on: snapshot, pointer: context.pointer, generation: nil) != nil { return true }
         // Pressed where the page lists it, asked about when it lists two, or searched for: no model in any of them.
         if decision.route != .ignore, decision.intent == nil,
            let play = PlayByName.read(transcript, front: snapshot.app, windowTitle: snapshot.windowTitle), play.covers(decision.actions) {
