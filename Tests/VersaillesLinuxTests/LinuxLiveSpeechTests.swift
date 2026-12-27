@@ -215,6 +215,25 @@ private final class UnansweredOverlay: Overlay {
         }
     }
 
+    /// Closed by the person, nothing more is wanted. Closed because nobody used it, what was asked still is.
+    @Test("a whole request that waits outlives a bar that closes by itself", arguments: [true, false])
+    func theBarCloses(byItself: Bool) async throws {
+        let app = try await App(), assembly = app.assembly
+        app.hands.gate.shut()
+        let first = Task { await assembly.submitText("abre a calculadora") }
+        try await eventually("the first one is being done") { app.hands.gate.isReached }
+        let live = try #require(app.assembly.voiceOfTheSession?.live), now = Date()
+        await live.opened(runsEarly: true, held: false)
+        #expect(await live.takes(Transcript(id: UUID(), text: "Abre o relógio.", isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                            providerID: "teste", origin: .shortcut), soundPlaying: false, saidTo: nil))
+        if byItself { await app.assembly.closeUnused(nil) } else { await app.assembly.closeTheRequest() }
+        app.hands.gate.open()
+        await first.value
+        try await app.rests()
+        #expect(await app.opened == (byItself ? ["Calculadora", "Relógio"] : ["Calculadora"]))
+        await app.end()
+    }
+
     @Test func theFirstPartRunsWhileThePersonTalks() async throws {
         let app = try await App()
         try await app.press()

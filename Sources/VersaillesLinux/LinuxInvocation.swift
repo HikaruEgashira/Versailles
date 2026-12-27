@@ -4,7 +4,7 @@ import VersaillesPlatform
 import VersaillesRuntime
 
 /// How the field of the bar is. Never what is written in it.
-enum InvocationField: String, Sendable {
+enum InvocationField: String, Decodable, Sendable {
     /// Nothing in it, with the keyboard.
     case blank
     /// Typed into, and there is still nothing to read in it.
@@ -32,6 +32,8 @@ final class LinuxInvocation: Sendable {
         /// Whoever counts how long the microphone waits.
         var hears: (@Sendable (VoiceEvent) -> Void)?
         var clickedElsewhere: (@Sendable () -> Void)?
+        /// Tells the person that a request was in the way of what they said.
+        var missedWords: (@Sendable () -> Void)?
         /// Ends the answer being said, before the session that asked goes.
         var settlesTheAnswer: (@Sendable () async -> Void)?
     }
@@ -52,6 +54,11 @@ extension WindowsSessionAssembly {
             guard invocation.withLock({ $0.hands }) == nil else { return }
             let hands = WindowsInvocation(uiHost, self)
             invocation.withLock { $0.hands = hands }
+            // Let go before what was said is for anybody, only a tap or another key are waiting: with something said, it still has to be kept.
+            voiceSession.hold.takesAPress { [weak hands, listening] in
+                guard let hands, hands.isHolding else { return false }
+                return !hands.isSpeaking || listening.keepsTheHold
+            }
         }
     }
 
@@ -66,8 +73,8 @@ extension WindowsSessionAssembly {
         }
     }
 
-    /// Another key joined while the bar was opening.
-    var isCalledOff: Bool { invocation.withLock { $0.hands }?.isCalledOff ?? false }
+    /// Another key joined while the bar was opening: it closes, and the keys are free.
+    func endsCalledOff() -> Bool { invocation.withLock { $0.hands }?.endsCalledOff() ?? false }
 
     func noteSession(_ state: AgentState) {
         invocation.withLock {
@@ -88,6 +95,8 @@ extension WindowsSessionAssembly {
 
     func hearsForTheBar(_ heard: @escaping @Sendable (VoiceEvent) -> Void) { invocation.withLock { $0.hears = heard } }
     func whenClickedElsewhere(_ clicked: @escaping @Sendable () -> Void) { invocation.withLock { $0.clickedElsewhere = clicked } }
+    func whenWordsAreMissed(_ tell: @escaping @Sendable () -> Void) { invocation.withLock { $0.missedWords = tell } }
+    func missedWords() { invocation.withLock { $0.missedWords }?() }
     func settlesTheAnswer(_ settle: @escaping @Sendable () async -> Void) { invocation.withLock { $0.settlesTheAnswer = settle } }
     func answerSettles() async { await invocation.withLock { $0.settlesTheAnswer }?() }
 
@@ -115,15 +124,26 @@ extension WindowsSessionAssembly {
     func lowerTheSound(after delay: Duration) { listeningVolume.listeningBegan(after: delay) }
     func soundMayComeBack() { listeningVolume.listeningEnded() }
 
+    /// The shortcut went down with the microphone open: what it hears is a request made with the shortcut, and only the release ends it.
+    func joinTheListening() async {
+        await voiceOfTheSession?.joins()
+        // The microphone left open after a request counts its time down no more, and says that it listens.
+        guard voiceSession.openWindow.closed(), let uiOverlay, await currentSession()?.state == .listening else { return }
+        uiOverlay.hideOpenMicrophone()
+        await uiOverlay.show(state: .listening, detail: nil)
+    }
+    /// The keys were for something else.
+    func leaveTheListening() async { await voiceOfTheSession?.leaves() }
+
     /// The bar closed, by hand or by itself: what runs of a sentence still being said stops too, as on the Mac.
-    func closeTheRequest() async {
+    func closeTheRequest(byItself: Bool = false) async {
         await endListening()
-        await voiceOfTheSession?.live?.leave()
+        await voiceOfTheSession?.live?.leave(byItself: byItself)
     }
 
     /// The microphone closes by itself, and the pill says why when there is something to say. Not over what came meanwhile.
     func closeUnused(_ why: String?) async {
-        await closeTheRequest()
+        await closeTheRequest(byItself: true)
         guard let why, await currentSession()?.state == .idle else { return }
         await overlay.show(state: .interrupted, detail: why)
     }

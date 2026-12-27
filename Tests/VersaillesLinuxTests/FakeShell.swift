@@ -91,12 +91,12 @@ final class FakeShell: @unchecked Sendable {
         }
     }
 
-    /// Tells the program something, as `Program.tell` does. The number of the message, for the ones about it.
+    /// Tells the program something, as `Program.tell` does. The number of the message, for the ones about it. `at`: when it was, if not now.
     @discardableResult
-    func tell(_ kind: String, _ details: String = "{}", lasts: Duration? = nil, about: UInt64? = nil) -> UInt64 {
+    func tell(_ kind: String, _ details: String = "{}", lasts: Duration? = nil, about: UInt64? = nil, at when: UInt64? = nil) -> UInt64 {
         let id = last.withLock { $0 += 1; return $0 }
-        let at = DispatchTime.now().uptimeNanoseconds / 1000
-        let until = lasts.map { #","until":\#(at + UInt64($0 / .microseconds(1)))"# } ?? "", before = about.map { #","about":\#($0)"# } ?? ""
+        let now = DispatchTime.now().uptimeNanoseconds / 1000, at = when ?? now
+        let until = lasts.map { #","until":\#(now + UInt64($0 / .microseconds(1)))"# } ?? "", before = about.map { #","about":\#($0)"# } ?? ""
         send(#"{"version":1,"id":\#(id),"at":\#(at)\#(until)\#(before),"kind":"\#(kind)","details":\#(details)}"#)
         return id
     }

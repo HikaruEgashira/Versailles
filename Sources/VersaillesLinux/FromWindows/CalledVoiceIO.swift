@@ -53,6 +53,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private var reason = Reason.answer
     /// The presses whose microphone is on its way, by how it is held.
     private var pressing: [Bool] = []
+    /// Whose the open microphone was before the shortcut went down over it.
+    private var beforeTheHold: (next: Next, called: RequestOrigin, conversing: Bool, untilTold: Bool, reason: Reason)?
     /// Replies being read aloud.
     private var readings = 0
     /// Told of everything that went on to the session.
@@ -99,8 +101,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// Of one microphone: the first that opens because of it.
     private final class Press: Sendable {
         private let origin: OSAllocatedUnfairLock<RequestOrigin?>
-        let held: Bool
-        init(_ origin: RequestOrigin, held: Bool) { (self.origin, self.held) = (.init(initialState: origin), held) }
+        let held: Bool, isLate: Bool
+        init(_ origin: RequestOrigin, held: Bool, isLate: Bool) { (self.origin, self.held, self.isLate) = (.init(initialState: origin), held, isLate) }
         func take() -> RequestOrigin? {
             origin.withLock {
                 defer { $0 = nil }
@@ -112,20 +114,52 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     /// The person pressed the button, or said the name: a conversation starts, and the microphone that `open` opens is for their
     /// request. No other is, that opens meanwhile or after it. `held`: until `finishUtterance`, whatever the pauses. `untilTold`: "Ativar
-    /// escuta".
-    func press<Failure>(by origin: RequestOrigin = .shortcut, held: Bool = false, untilTold: Bool = false,
+    /// escuta". `isLate`: said long ago, and nothing of it runs before the person is asked (`LateRequest`).
+    func press<Failure>(by origin: RequestOrigin = .shortcut, held: Bool = false, untilTold: Bool = false, isLate: Bool = false,
                         _ open: () async throws(Failure) -> Void) async throws(Failure) {
         lock.withLock {
             (conversing, self.untilTold) = (true, untilTold)
             pressing.append(held)
         }
         defer { lock.withLock { _ = pressing.firstIndex(of: held).map { pressing.remove(at: $0) } } }
-        let press = Press(origin, held: held)
+        let press = Press(origin, held: held, isLate: isLate)
         let result = await Self.$press.withValue(press) { () async -> Result<Void, Failure> in
             do throws(Failure) { return .success(try await open()) } catch { return .failure(error) }
         }
         _ = press.take()
         try result.get()
+    }
+    /// The same, over a session that may refuse: `open` is false when another request goes on instead, whose conversation stays as it was.
+    /// "Ativar escuta" listens after that one. Returns the same.
+    func asks(by origin: RequestOrigin = .shortcut, held: Bool = false, untilTold: Bool = false, isLate: Bool = false,
+              _ open: () async -> Bool) async -> Bool {
+        let before = lock.withLock { (conversing, self.untilTold, ended) }
+        var isOver = true
+        await press(by: origin, held: held, untilTold: untilTold, isLate: isLate) { isOver = await open() }
+        if !isOver, !untilTold { lock.withLock { if ended == before.2 { (conversing, self.untilTold) = (before.0, before.1) } } }
+        return isOver
+    }
+    /// The shortcut went down over the microphone that is open. What goes on after it is what goes on after any request with the shortcut.
+    func joins() async {
+        await live?.isHeldNow(true)
+        await base.setManualEndpointing(true)
+        // Only now: whoever is told so counts on no pause ending it.
+        lock.withLock {
+            beforeTheHold = (next, called, conversing, untilTold, reason)
+            (next, called, conversing, untilTold, reason) = (.request, .shortcut, true, false, .request(held: true))
+        }
+    }
+    /// Another key joined: it is whose it was.
+    func leaves() async {
+        let isBack = lock.withLock { () -> Bool in
+            guard let before = beforeTheHold, open else { return false }
+            (next, called, conversing, untilTold, reason) = before
+            beforeTheHold = nil
+            return true
+        }
+        guard isBack else { return }
+        await live?.isHeldNow(false)
+        await base.setManualEndpointing(false)
     }
     /// The request came with the name: the conversation starts after it.
     func converse() { lock.withLock { conversing = true } }
@@ -139,6 +173,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     }
     /// The shortcut came up: what was said until then is the request.
     func finishUtterance() async {
+        lock.withLock { beforeTheHold = nil }
         await live?.released()
         await base.finishUtterance()
     }
@@ -186,8 +221,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     }
     var isOpen: Bool { lock.withLock { open } }
     var isListening: Bool { isOpen }
-    /// Somebody is in the middle of a sentence.
-    var isHearing: Bool { lock.withLock { open && talking } }
+    /// Somebody is in the middle of a sentence, or holds the shortcut to say one.
+    var isHearing: Bool { lock.withLock { open && (talking || beforeTheHold != nil) } }
 
     var events: AsyncStream<VoiceEvent> {
         let (events, passed) = AsyncStream<VoiceEvent>.makeStream()
@@ -349,12 +384,12 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             next = origin == nil ? opening : .request
             reason = origin != nil ? .request(held: held) : opening == .anybody ? .conversation : .answer
             // Opened by nobody else: the session itself, for the answer to what it just asked.
-            opening = .answer
+            (opening, beforeTheHold) = (.answer, nil)
             called = origin ?? called
             open = true
             // After the name, whose words they are is only known at the end.
             isAsked = origin == .shortcut
-            return (isAsked, isAsked || next == .anybody)
+            return (isAsked, isAsked && press?.isLate != true || next == .anybody)
         }
         let presence = recognizer?.presence ?? { 0 }
         guard let present = presence() else {

@@ -58,10 +58,12 @@ extension WindowsSessionAssembly {
                 if call.isUnfinished, !call.isByTheSound, tail.offersACall { tail.hearTheCallAgain() }
             }
             guard goesFirst else { return false }
-            await LinuxVoiceSession.$asked.withValue(locks) {
-                await voice.press(by: call.origin) { await session.beginListening(locale: nil) }
+            let listens = await LinuxVoiceSession.$asked.withValue(locks) {
+                await voice.asks(by: call.origin) { await session.beginListening(locale: nil, cutsARequest: false) }
             }
-            return true
+            // Another request came first, and its end says that this call was not heard.
+            if !listens { missedWords() }
+            return listens
         }
         voice.converse()
         let now = Date()

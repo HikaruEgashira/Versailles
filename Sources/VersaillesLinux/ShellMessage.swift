@@ -43,6 +43,8 @@ struct ShellMessage: Equatable, Sendable {
         /// What is written in the bar up to `caret`, when there is an `@` in it: which programs to offer (`LinuxUIHost.tag`). Both count in
         /// UTF-16 units, with one `AppMentionComposer.attachmentScalar` for each program already tagged.
         case mention(turn: Int, text: String, caret: Int)
+        /// How the field of the bar is now.
+        case field(InvocationField)
         /// What the message it is about said does not hold any more.
         case takenBack
     }
@@ -73,7 +75,7 @@ private extension ShellMessage.Event {
 
 extension ShellMessage: Decodable {
     private enum Key: CodingKey { case version, id, at, until, about, kind, details }
-    private enum Detail: CodingKey { case phase, here, why, change, id, window, takesText, x, y, text, apps, turn, caret }
+    private enum Detail: CodingKey { case phase, here, why, change, id, window, takesText, x, y, text, apps, turn, caret, state }
     private struct Tagged: Decodable { var id: String, name: String }
 
     init(from decoder: Decoder) throws {
@@ -112,6 +114,7 @@ extension ShellMessage: Decodable {
         case "mention":
             event = .mention(turn: try details.decode(Int.self, forKey: .turn), text: try details.decode(String.self, forKey: .text),
                              caret: try details.decode(Int.self, forKey: .caret))
+        case "field": event = .field(try details.decode(InvocationField.self, forKey: .state))
         case "voice": event = .action(.invocationVoiceToggle)
         case "settings": event = .action(.openSettings)
         case "welcome": event = .action(.openOnboarding)

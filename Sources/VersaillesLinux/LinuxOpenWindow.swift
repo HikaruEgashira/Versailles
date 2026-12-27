@@ -28,10 +28,13 @@ final class LinuxOpenWindow: Sendable {
         }
     }
 
-    func closed() {
+    /// Whether it was open.
+    @discardableResult
+    func closed() -> Bool {
         state.withLock {
-            $0.window = nil
+            defer { $0.window = nil }
             $0.reading?.cancel()
+            return $0.window != nil
         }
     }
 

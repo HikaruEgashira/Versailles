@@ -76,8 +76,15 @@ public final class WindowsInvocation: @unchecked Sendable {
 
     private var keys: WindowsHoldToTalk? { hold.withLock { $0 } }
     private var limits: UnusedInvocation? { unused.withLock { $0 } }
-    /// Another key joined while the bar was opening: it is to close, and not to listen.
-    var isCalledOff: Bool { keys?.isCalledOff ?? false }
+    var isHolding: Bool { keys?.isHolding ?? false }
+    var isSpeaking: Bool { keys?.isSpeaking ?? false }
+    /// Another key joined while the bar was opening, or it was only a tap that stopped a request: the bar goes, and nothing listens.
+    func endsCalledOff() -> Bool {
+        guard keys?.endsCalledOff() == true else { return false }
+        limits?.ends()
+        host.hideInvocation()
+        return true
+    }
 
     // MARK: - The shortcut
 
@@ -129,10 +136,7 @@ public final class WindowsInvocation: @unchecked Sendable {
                 if action == .openInstead {
                     await assembly.interrupt(source: .heldShortcut)
                     // Only a tap: it is stopped, and that is all.
-                    if keys.endsCalledOff() {
-                        limits?.ends()
-                        return host.hideInvocation()
-                    }
+                    if endsCalledOff() { return }
                 }
                 let inTurn = { @Sendable [self, assembly] (turn: @escaping @Sendable () async -> Void) async -> Bool in
                     // One that was stopped before this began, and is still ending, says nothing of what is said now.
