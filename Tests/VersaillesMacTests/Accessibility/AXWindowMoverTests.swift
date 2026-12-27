@@ -283,7 +283,7 @@ struct AXWindowMoverTests {
             var index = 0, puts: [Double] = []
             func passed() -> Double { Double(index) / 10 }
             _ = AXWindowMover.keep(
-                isThere: isThere, at: .left, window: { passed() >= goes ? (saved, Self.area) : isThere ? (placed, Self.area) : nil }, appeared: {}, isTouched: { false },
+                isThere: isThere, at: .left, window: { !puts.isEmpty || isThere && passed() < goes ? (placed, Self.area) : passed() >= goes ? (saved, Self.area) : nil }, appeared: {}, isTouched: { false },
                 isCancelled: { isCancelled && passed() >= goes }, passed: passed,
                 put: {
                     puts.append(passed())

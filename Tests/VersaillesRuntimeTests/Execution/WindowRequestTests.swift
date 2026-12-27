@@ -280,9 +280,9 @@ struct WindowRequestTests {
         (MenuCommandOutcome.pressed, true, true, 1, 0, true), (.pressed, false, true, 1, 1, true), (.notPressed, false, true, 1, 1, false),
         (.pressed, true, false, 0, 1, true), (.notPressed, true, false, 1, 1, true), (.notPressed, false, false, 1, 1, false),
     ])
-    func whichWayFirst(_ outcome: MenuCommandOutcome, moves: Bool, isFirst: Bool, moved: Int, asked: Int, isThere: Bool) async {
+    func whichWayFirst(_ outcome: MenuCommandOutcome, moves: Bool, isFirst: Bool, moved: Int, asked: Int, isThere: Bool) async throws {
         let menu = Menu(outcome, moves: moves, isFirst: isFirst)
-        #expect(await WindowPlace.topRight.place(Self.front, by: menu) == isThere)
+        #expect(try await WindowPlace.topRight.place(Self.front, by: menu) == isThere)
         #expect(await menu.moved == Array(repeating: .topRight, count: moved))
         #expect(await menu.asked.count == asked)
     }
