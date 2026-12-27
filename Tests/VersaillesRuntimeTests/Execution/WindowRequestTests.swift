@@ -256,7 +256,23 @@ struct WindowRequestTests {
         await coordinator.runTurn(transcript: transcript)
         #expect(await executor.executedSteps.isEmpty)
         #expect(await coordinator.lastTurnDid.hasOpened == isThere)
+        // Nobody kept where the window was: it is not told as undone.
+        if isThere { #expect(await !coordinator.lastTurnDid.takeBack()) }
         await coordinator.stop()
+    }
+
+    /// Said on, the sentence may take back what ran at a pause in it (`WaysBack`).
+    @Test("A window goes back with an application that the same request started, and not with one that was open already", arguments: [true, false])
+    func takenBack(isStarted: Bool) async throws {
+        let applications = FakeApplicationController(runningApplications: [Self.front]), executor = FakeStepExecutor(), context = StepGateContext()
+        let steps = [Action.openApplication(name: "Lumora"), .press(try #require(WindowPlace.right.keys(on: .mac)))].map { WaysBack.Step(action: $0, context: context) }
+        let ways = WaysBack(steps: steps, opening: .init(app: Self.front, launchedSince: isStarted ? Date() : nil))
+        let isBack = await ways.takeBack(with: .init(
+            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+            gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: Self.screen()), voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus(),
+            applications: applications))
+        #expect(isBack == isStarted)
+        #expect(await executor.forgottenWindows == 1, "no window is moved behind it any more")
     }
 
     /// (the menu's answer, whether the window goes by itself, whether that comes first) and what is tried, in order, each once.

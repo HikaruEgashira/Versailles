@@ -9518,6 +9518,7 @@ public actor SessionCoordinator {
     private func notePlacedWindow(_ transcript: Transcript, front: AppRef?) {
         guard system == .mac, let front, let keys = WindowRequest.placement(of: front, transcript.text, applications: applicationResolver, on: system) else { return }
         turnLocalSteps.append(.press(keys))
+        turnWaysBack.leavesAWindowPlaced = true
     }
 
     /// Kept before the step runs.

@@ -28,6 +28,8 @@ struct WaysBack: Sendable {
 
     var steps: [Step] = []
     var opening: Opening?
+    /// The window in front was put in its place with no step (`WindowPlace.place`), and nobody kept where it was.
+    var leavesAWindowPlaced = false
     /// What the words of the next request may go on from, as it was.
     var recent: RecentRequest.Moment?
     var said: String?
@@ -45,7 +47,9 @@ struct WaysBack: Sendable {
     /// Everything back as it was before the turn, the last step first. False when something has no way back or did not go: nothing is
     /// tried when it is known from the start.
     func takeBack(with dependencies: SessionCoordinator.Dependencies) async -> Bool {
-        guard steps.allSatisfy(hasAWayBack) else { return false }
+        // None is moved from here on (`MenuCommandPressing.keepWindow`).
+        await dependencies.executor.forgetWindows()
+        guard !leavesAWindowPlaced, steps.allSatisfy(hasAWayBack) else { return false }
         var isBack = true
         for step in steps.reversed() where Self.otherTab(step.action) != nil {
             guard isBack else { return false }
@@ -71,8 +75,10 @@ struct WaysBack: Sendable {
     private var soundBefore: SoundLevel? { steps.first { Self.changesTheSound($0.action) }?.sound }
 
     private func isOfTheOpening(_ action: Action) -> Bool {
-        guard opening != nil else { return false }
+        guard let opening else { return false }
         return switch action {
+        // Its window goes with an application that this turn started, and stays in its new place with one that was open.
+        case let .press(combo) where WindowPlace(combo) != nil: opening.launchedSince != nil
         case .openApplication, .openURL: true
         // The keys of a folder, in the Finder this same turn brought.
         case .press: steps.first.map { if case .openApplication = $0.action { true } else { false } } == true
