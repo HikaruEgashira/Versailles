@@ -61,12 +61,14 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
     private struct SnapshotJSON: Decodable {
         var truncated: Bool
         var offscreenLeftOut: Bool
+        var pageLeftOut: Bool?
         var focusedId: String?
         var elements: [ElementJSON]
 
         enum CodingKeys: String, CodingKey {
             case truncated, elements
             case offscreenLeftOut = "offscreen_left_out"
+            case pageLeftOut = "page_left_out"
             case focusedId = "focused_id"
         }
     }
@@ -254,6 +256,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
             focusedElement: decoded.focusedId.map(ElementID.init(rawValue:))
         )
         snapshot.offscreenLeftOut = decoded.offscreenLeftOut
+        snapshot.pageLeftOut = decoded.pageLeftOut
         snapshot.pageFingerprint = Self.page(in: decoded.elements)
         snapshot.windowIdentity = rootWindow.map { UInt64($0.handle) }
         return snapshot

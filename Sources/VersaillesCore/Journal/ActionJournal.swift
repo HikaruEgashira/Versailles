@@ -383,7 +383,23 @@ public actor ActionJournal {
             return "set-value @\(elementID.rawValue) (\(value.count) chars)"
 
         default:
-            return (try? action.line).map { Redactor.redact($0) }
+            return (try? onWholePoints(action).line).map { Redactor.redact($0) }
+        }
+    }
+
+    /// `action` with its places on whole points, only to be written down. A place taken from a picture has some 15 decimals: a run of digits
+    /// that passes for a payment card, and then the place is what gets hidden.
+    private static func onWholePoints(_ action: Action) -> Action {
+        func whole(_ point: Point) -> Point { Point(x: point.x.rounded(), y: point.y.rounded()) }
+        func whole(_ target: ActionTarget) -> ActionTarget {
+            if case let .point(point) = target { .point(whole(point)) } else { target }
+        }
+        return switch action {
+        case let .click(target, button, count): .click(target: whole(target), button: button, count: count)
+        case let .moveMouse(to): .moveMouse(to: whole(to))
+        case let .drag(from, to): .drag(from: whole(from), to: whole(to))
+        case let .scroll(target, dx, dy): .scroll(target: whole(target), dx: dx.rounded(), dy: dy.rounded())
+        default: action
         }
     }
 
@@ -515,10 +531,7 @@ public actor ActionJournal {
     }
 
     private static func formatCoordinate(_ value: Double) -> String {
-        if value.isFinite && value.rounded() == value {
-            return String(Int(value))
-        }
-        return String(value)
+        Int(exactly: value.rounded()).map(String.init) ?? String(value)
     }
 
     private static func estimateBytes(for entry: JournalEntry, payloadBytes: Int) -> Int {

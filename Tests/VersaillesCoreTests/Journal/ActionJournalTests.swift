@@ -298,6 +298,38 @@ struct ActionJournalTests {
         _ = e2
     }
 
+    /// A place taken from a picture has some 15 decimals, and about one in twelve passes for a card: the record then hid where the click was.
+    @Test func aPlaceIsWrittenOnWholePointsAndNeverTakenForACard() throws {
+        let place = Point(x: 26.18181818181818, y: 845.8333333333333), whole = "26,846"
+        let privacy = PrivacyRedactor()
+        #expect(privacy.redactText("click 26.18181818181818,700").text == "click <redacted:credit-card>,700", "what it was")
+        func line(_ action: Action) -> String? { ActionJournal.sanitizedActionLine(for: action).map { privacy.redactText($0).text } }
+        #expect(line(.click(target: .point(place), button: .left, count: 1)) == "click \(whole)")
+        #expect(line(.moveMouse(to: place)) == "move \(whole)")
+        #expect(line(.drag(from: place, to: Point(x: 1_100.4, y: 12.090909090909092))) == "drag \(whole) 1100,12")
+        #expect(line(.scroll(target: .point(place), dx: 0, dy: -26.18181818181818)) == "scroll \(whole) 0,-26")
+        #expect(line(.typeText(text: "oi", into: .point(place))) == "type (2 chars) \(whole)")
+        // Only what is written down is rounded: the action keeps its place.
+        #expect(try Action.moveMouse(to: place).line == "move 26.18181818181818,845.8333333333333")
+
+        for column in 0..<1_100 {
+            for scale in [950.0 / 1_100, 1_440.0 / 1_100, 1_920.0 / 1_100, 23.0 / 24] {
+                let x = Double(column) * scale, y = Double(1_099 - column) * scale
+                for action in [Action.click(target: .point(Point(x: x, y: y)), button: .left, count: 1), .drag(from: Point(x: x, y: y), to: Point(x: y, y: x))] {
+                    #expect(line(action)?.contains("redacted") == false, "\(x),\(y)")
+                }
+            }
+        }
+    }
+
+    /// What hides a card is as it was, in the line of an action too.
+    @Test func aCardInTheLineOfAnActionIsStillHidden() throws {
+        for card in ["4111 1111 1111 1111", "4111-1111-1111-1111", "4111.1111.1111.1111", "4111111111111111"] {
+            let line = try #require(ActionJournal.sanitizedActionLine(for: .openApplication(name: card)))
+            #expect(PrivacyRedactor().redactText(line).text == #"open "<redacted:credit-card>""#)
+        }
+    }
+
     @Test func sensitivePortugueseTextAndCardNeverAppearInSummaryDescriptionDumpOrJSON() async throws {
         let journal = ActionJournal()
         let password = "minha senha e hunter2-super-secreta"

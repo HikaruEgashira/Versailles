@@ -140,6 +140,8 @@ actor VideoStand: Observer {
         var tellsTime = true
         /// How long its sound stays open after a pause.
         var soundStays: Duration = .zero
+        /// For how long after something is done to it the readings have the page and place nothing of it.
+        var isUnreadFor: Duration = .zero
     }
 
     private(set) var page: Page
@@ -224,6 +226,14 @@ actor VideoStand: Observer {
     }
 
     var snapshot: AccessibilitySnapshot {
+        var screen = placed
+        if !done.isEmpty, time.elapsed - doneAt < page.isUnreadFor, let web = screen.elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) {
+            for index in screen.elements.indices where index > web { screen.elements[index].frame = nil }
+        }
+        return screen
+    }
+
+    private var placed: AccessibilitySnapshot {
         let browser = page.browser
         if page.isList {
             let titles = [Self.title, "Pão de ervas sem sovar em vinte minutos", "Como montar um telescópio caseiro", "O jardim que cresce na janela",

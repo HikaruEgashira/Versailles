@@ -896,6 +896,8 @@ struct WalkState {
     bool isKept = true;
     bool includeOffscreen = true;
     bool leftOut = false;
+    // The same, of what is inside a page alone.
+    bool pageLeftOut = false;
     // The first window read: what is out of sight but partly in it still shows.
     RECT windowRect{};
     bool hasWindowRect = false;
@@ -941,6 +943,7 @@ void walkNode(WalkState& state, IUIAutomationElement* element, int depth, int pa
     // one only partly out of sight still shows its edge: the first result of a page, cut by the bottom of the window.
     if (!state.includeOffscreen && depth > 0 && node.offscreen) {
         state.leftOut = true;
+        if (state.readingPage) state.pageLeftOut = true;
         if (node.hasRect && node.rect.right > node.rect.left && node.rect.bottom > node.rect.top
             && !(state.hasWindowRect && intersectsWindow(node.rect, state.windowRect))) return;
     }
@@ -1007,6 +1010,7 @@ void walkChildren(WalkState& state, IUIAutomationElement* element, int depth, in
         if (!state.includeOffscreen && cachedBool(child.get(), UIA_IsOffscreenPropertyId, hidden) && hidden) {
             if (anyShown && ++outOfSight > kOutOfSightInARow) {
                 state.leftOut = true;
+                if (state.readingPage) state.pageLeftOut = true;
                 break;
             }
         } else {
@@ -1078,7 +1082,10 @@ bool readControls(WalkState& state, IUIAutomation* uia, const WalkState::Page& p
         NodeInfo node = readNode(control.get(), state.cache, page.depth + 1, state.focusedId, "", true, state.isKept);
         if (node.runtimeId.empty()) continue;
         if (!state.includeOffscreen && node.offscreen
-            && !(node.hasRect && hasPageRect && intersectsWindow(node.rect, pageRect))) continue;
+            && !(node.hasRect && hasPageRect && intersectsWindow(node.rect, pageRect))) {
+            state.pageLeftOut = true;
+            continue;
+        }
         node.parentIndex = page.index;
         state.nodes.push_back(std::move(node));
     }
@@ -1140,11 +1147,14 @@ bool isInRootTree(IUIAutomation* uia, IUIAutomationTreeWalker* walker, IUIAutoma
     return false;
 }
 
-std::string elementsJson(const std::vector<NodeInfo>& nodes, bool truncated = false, bool leftOut = false, const std::string& focusedId = "") {
+std::string elementsJson(const std::vector<NodeInfo>& nodes, bool truncated = false, bool leftOut = false, bool pageLeftOut = false,
+                         const std::string& focusedId = "") {
     std::string json = "{\"truncated\":";
     json += truncated ? "true" : "false";
     json += ",\"offscreen_left_out\":";
     json += leftOut ? "true" : "false";
+    json += ",\"page_left_out\":";
+    json += pageLeftOut ? "true" : "false";
     json += ",\"focused_id\":";
     json += focusedId.empty() ? "null" : "\"" + jsonEscape(focusedId) + "\"";
     json += ",\"elements\":[";
@@ -1220,7 +1230,7 @@ char* snapshotJson(IUIAutomationElement* root, const uintptr_t* over, int overCo
         }
     }
 
-    return dupJson(elementsJson(state.nodes, state.truncated, state.leftOut, state.focusedId));
+    return dupJson(elementsJson(state.nodes, state.truncated, state.leftOut, state.pageLeftOut, state.focusedId));
 }
 
 // `until`: looking through a window takes one question for each element there is.

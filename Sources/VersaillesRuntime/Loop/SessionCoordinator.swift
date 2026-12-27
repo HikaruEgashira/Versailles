@@ -410,6 +410,8 @@ public actor SessionCoordinator {
     private var turnPageLookedAt: UInt64?
     /// The page of the item came cut and was read once more. It is not read over and over.
     private var turnReadItsPageAgain = false
+    /// The page in front never showed anything in this turn, however long it was read again for: it is not waited for twice.
+    private var turnPageNeverCame = false
     /// A dialog changed under a question of this turn, which was asked once more. It is not asked over and over.
     private var turnDialogChanged = false
     /// The request, when it is for one thing on the screen it was said on (`AskedHere`), and whether that screen has it. Read once, before anything is pressed.
@@ -3498,6 +3500,12 @@ public actor SessionCoordinator {
                 turnUntoldFailure = reason.message()
                 return await endWithUntoldFailure(generation: generation)
             }
+            if error is UnreadPage.NotRead {
+                await dependencies.router.cancelSpeculation()
+                if isUnaddressed { return await endUnaddressed(refused: false, generation: generation) }
+                // Nothing is decided here on a page that was not read. A model may still see it in the picture.
+                return await handOffToPlanner(transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
+            }
             launchDetachedTeardownIfActive(generation: generation)
             await publishFailure(error, detail: appText("Não consegui concluir o pedido.", "I couldn't complete the request."), expectedGeneration: generation)
             await emitTiming(stage: .turnFinished, turnID: turnID, detail: "error")
@@ -3522,6 +3530,7 @@ public actor SessionCoordinator {
         turnTimesForgotten = dependencies.recentRequest.conversation.timesForgotten
         turnReply = nil
         turnReadItsPageAgain = false
+        turnPageNeverCame = false
         turnDialogChanged = false
         (turnAskedHere, turnAskedHereIsRead, turnOnlyChecks) = (nil, false, false)
         (turnScreenAsked, lastLook, turnPressOpened) = (nil, nil, false)
@@ -3587,7 +3596,41 @@ public actor SessionCoordinator {
             observationLacksPicture = screen.lacksPicture
             await emitTiming(stage: .snapshotUpdated, detail: "initial")
         }
-        return (initialObservation, mayBeAPlayers)
+        return (try await pageRead(initialObservation, if: UnreadPage.decides(transcript)), mayBeAPlayers)
+    }
+
+    /// `screen`, or the first reading after it that shows something of its page, when that is what `decides` (`UnreadPage`).
+    private func pageRead(_ screen: ObservationUpdate, if decides: @autoclosure () -> Bool) async throws -> ObservationUpdate {
+        guard !observationIsPartial, screen.snapshot.isPageUnread, decides() else { return screen }
+        guard !turnPageNeverCame else { throw UnreadPage.NotRead() }
+        let started = timeSource.now()
+        let read = try await UnreadPage.read(on: timeSource, by: dependencies.observer)
+        try Task.checkCancellation()
+        diagnose("page not read yet; found=\(read == nil ? "no" : "yes") ms=\(Int(started.duration(to: timeSource.now()) / .milliseconds(1)))")
+        guard let read else {
+            turnPageNeverCame = true
+            throw UnreadPage.NotRead()
+        }
+        currentObservation = read
+        await emitTiming(stage: .snapshotUpdated, detail: "reobserve")
+        return read
+    }
+
+    /// Whether the screen in hand can decide `transcript`. False: its page never showed anything, and the turn ended here, told.
+    /// `byPicture`: a model decides, and some browsers never give their page: the picture is enough for it.
+    private func pageIsRead(for transcript: Transcript, acted: Bool, byPicture: Bool = false, generation: UInt64) async -> Bool {
+        if await isPageRead(for: transcript) { return true }
+        if byPicture {
+            await takePictureIfMissing(generation: generation)
+            if currentObservation?.image != nil { return true }
+        }
+        await finishHere(telling: SpokenMessages.pageNotRead(acted: acted), generation: generation)
+        return false
+    }
+
+    private func isPageRead(for transcript: Transcript) async -> Bool {
+        guard let screen = currentObservation else { return true }
+        return (try? await pageRead(screen, if: UnreadPage.decides(transcript))) != nil
     }
 
     /// "E menos 200?", "e em Londres?": goes on with what this Mac has just answered, with no screen and no model. False:
@@ -4695,13 +4738,16 @@ public actor SessionCoordinator {
     /// One reading is all it takes when the player shows at once that it did as asked.
     private func look(for goal: PlayerGoal, generation: UInt64) async -> PlayerGoal.Reading {
         let began = timeSource.now()
-        var earlier: (second: Int, at: ContinuousClock.Instant)?, wentOn: Bool?
+        var earlier: (second: Int, at: ContinuousClock.Instant)?, wentOn: Bool?, isUnread = false
         for look in 0..<PlayerGoal.looks where wentOn == nil && (look == 0 || began.duration(to: timeSource.now()) < PlayerGoal.longestLook) {
             // The first time as it is; then as it is once it settled.
             let now = look == 0 ? await treeAsItIs() : try? await reobserveForLoop(after: .wait(milliseconds: 0), picture: false)
             guard let now, canContinueGeneration(generation) else { return .untold }
             currentObservation = now
             observationLacksPicture = true
+            // Not read yet, the page says nothing of its player: it is looked at again, within the same time.
+            isUnread = now.snapshot.isPageUnread
+            if isUnread, !turnPageNeverCame { continue }
             let at = timeSource.now(), reading = goal.reading(on: now.snapshot, at: at)
             guard reading == .notSo else { return reading }
             if goal.isSwitched(on: now.snapshot) { return .so }
@@ -4713,6 +4759,11 @@ public actor SessionCoordinator {
                 continue
             }
             if time.current > from.second { wentOn = true } else if from.at.duration(to: at) >= PlayerGoal.longEnough { wentOn = false }
+        }
+        if isUnread {
+            // Nor is it waited for a second time.
+            turnPageNeverCame = true
+            return .untold
         }
         return goal.verdict(wentOn: wentOn)
     }
@@ -5242,7 +5293,7 @@ public actor SessionCoordinator {
         // What is left may have a local way of its own ("rola pra baixo", "em tela cheia").
         let steps: [ActionStep]?
         do throws(ScreenOutOfReach) {
-            steps = try await localSteps(for: rest)
+            steps = await isPageRead(for: rest) ? try await localSteps(for: rest) : nil
         } catch {
             return await endHeld(by: error, generation: generation)
         }
@@ -5647,6 +5698,7 @@ public actor SessionCoordinator {
         var screenBeforeLastActed: AccessibilitySnapshot?
         var repeatRefused = false
         var pictureRefused = false
+        var playKeyRefused = false
         // The click on the picture of a media that may not have been started: one, and then its bar is looked for.
         var pictureClick: UUID?
         // The screen before the last page was opened, and whether its results were already waited for.
@@ -6034,6 +6086,23 @@ public actor SessionCoordinator {
                             pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
                                 pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text)
                             )
+                            shouldReplan = true
+                            return .goesOn
+                        }
+                        if step.origin != .fastPath, step.action == ScreenIntentResolver.mediaKey, !observationIsPartial,
+                           currentObservation?.snapshot.isPageUnread == true,
+                           UnreadPage.refusesThePlayKey(for: transcript, audioPlaying: await dependencies.mediaPlayback?.isAudioPlaying()) {
+                            // Never run and never in the journal: it would play something else.
+                            diagnose("step refused action=press reason=pageNotRead\(playKeyRefused ? " again; turn finished" : "; one new round")")
+                            guard !playKeyRefused else {
+                                await finishHere(telling: SpokenMessages.pageNotRead(acted: !worked.isEmpty), generation: generation)
+                                return .turnOver
+                            }
+                            playKeyRefused = true
+                            // The page may have come while the model answered.
+                            _ = await readScreenAnew(generation: generation)
+                            guard canContinueGeneration(generation) else { return .turnOver }
+                            pendingPlannerNote = PlannerRoundPolicy.joinedNotes(pendingPlannerNote, UnreadPage.playKeyNote)
                             shouldReplan = true
                             return .goesOn
                         }
@@ -6664,6 +6733,15 @@ public actor SessionCoordinator {
                 }
                 return .goesOn
             }
+            // What was paused with the page away is told by the sound: nothing opened that could be only about to play.
+            var isPausedByEar = false
+            if sawTerminal, let playerGoal, playerGoal.end == .stopped, currentObservation?.snapshot.isPageUnread == true, !openedSomething(worked) {
+                isPausedByEar = playerGoal.isHeard(await dependencies.mediaPlayback?.isAudioPlaying())
+            }
+            let doneAt = timeSource.now()
+            // "Done" over a page that was not read yet says nothing of the page.
+            if sawTerminal, onlyAnswer == nil, !isPausedByEar, soundBefore == nil || !PlaybackRequest.asks(transcript.text, opened: opened), untoldRefusal == nil, unrecoveredFailure == nil,
+               await !pageIsRead(for: transcript, acted: !worked.isEmpty, generation: generation) { return }
             // The player that was there still waits to be played: its own button, before the model is asked again.
             if sawTerminal, playbackRounds == 0, let playerGoal, playerGoal.end == .playing, untoldRefusal == nil, unrecoveredFailure == nil,
                let screenBefore, let now = currentObservation?.snapshot, !PlaybackRequest.isAnotherScreen(now, than: screenBefore) {
@@ -6685,12 +6763,13 @@ public actor SessionCoordinator {
                 }
             }
 
-            if sawTerminal, let playerGoal, untoldRefusal == nil, unrecoveredFailure == nil {
+            if sawTerminal, let playerGoal, !isPausedByEar, untoldRefusal == nil, unrecoveredFailure == nil {
                 if let before = screenBefore, let now = currentObservation?.snapshot, PlaybackRequest.isAnotherScreen(now, than: before),
                    !PlayerGoal.wasStoppedOnTheWay(on: now) {
                     // The video of a page that opened starts by itself, a moment later: stopped before that, it would play after all.
+                    // What the page took to be read is of the same wait.
                     _ = await playbackStarted(soundBefore: heardBefore == true, screenBefore: before, acted: true, turnDeadline: turnDeadline,
-                                              generation: generation, wait: PlayerGoal.startWait)
+                                              generation: generation, wait: PlayerGoal.startWait - doneAt.duration(to: timeSource.now()))
                 }
                 guard await sees(playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) != nil else { return }
             }
@@ -6827,6 +6906,7 @@ public actor SessionCoordinator {
                 _ = await readScreenAnew(generation: generation)
                 guard canContinueGeneration(generation) else { return }
             }
+            guard await pageIsRead(for: transcript, acted: !worked.isEmpty, byPicture: !isUnaddressed, generation: generation) else { return }
             var (nextContext, nextStreamScreenTextInPrompt) = await plannerRoundContext(
                 iteration: nextIteration, replanReason: replanReason, note: plannerNote,
                 executedSteps: executedSteps, turnDeadline: turnDeadline
@@ -6944,8 +7024,9 @@ public actor SessionCoordinator {
 
     /// Whether every part of the request was seen done (`SeenDone`).
     private func isSeenDone(_ parts: SeenDone?, _ worked: [RepeatedStepGuard.Worked], before: AccessibilitySnapshot?) -> Bool {
-        parts?.isDone(.init(local: turnLocalSteps, worked: worked, written: lastStepWrittenField, opened: turnOpenedApplication,
-                            before: before, now: currentObservation?.snapshot)) == true
+        (observationIsPartial || currentObservation?.snapshot.isPageUnread != true)
+            && parts?.isDone(.init(local: turnLocalSteps, worked: worked, written: lastStepWrittenField, opened: turnOpenedApplication,
+                                   before: before, now: currentObservation?.snapshot)) == true
     }
 
     /// Whether the screen in front is the one an answer that went on by name was written for (`NamesAhead`).
@@ -9725,6 +9806,7 @@ public actor SessionCoordinator {
         hint: String? = nil,
         onlyAnswer: String? = nil
     ) async {
+        guard await pageIsRead(for: transcript, acted: executedSteps > 0, byPicture: true, generation: generation) else { return }
         await takePictureIfMissing(generation: generation)
         let observation = currentObservation
         turnSkip = await MediaSkip(transcript, on: observation?.snapshot, at: timeSource.now(),

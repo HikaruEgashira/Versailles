@@ -149,6 +149,14 @@ public enum SpokenMessages: Sendable {
         }
     }
 
+    /// The browser never told what its page shows (`UnreadPage`). `acted`: something was done, and only the proof is missing.
+    static func pageNotRead(acted: Bool = false, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        acted ? appText("Fiz a minha parte, mas não consegui ler a página para conferir.", "I did my part, but I couldn't read the page to check.",
+                        preferredLanguages: preferredLanguages)
+            : appText("Não consegui ler a página. Tente de novo em um instante.", "I couldn't read the page. Try again in a moment.",
+                      preferredLanguages: preferredLanguages)
+    }
+
     /// A request with several steps, or text to write, and no text model to plan it.
     public static func needsTextModel(preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
         appText("Para esse pedido eu preciso de um modelo de texto (ChatGPT, Claude ou Gemini). Conecte um em \(providersPage(system)).",

@@ -217,7 +217,7 @@ struct PlayerInFullScreenTests {
             (Self.screen(), "player=found revealed=true started=yes", PlayerControls.missingBarNote),
             (Self.screen(fullScreen: false, frame: Self.cover), "player=found revealed=true started=maybe", PlayerControls.notStartedNote),
             (Self.barless(), "player=found revealed=true started=yes", PlayerControls.missingBarNote),
-            (Self.screen(fullScreen: false, frame: Rect(x: 0, y: 0, width: 9, height: 9)), "player=none revealed=false started=maybe", PlayerControls.notStartedNote)
+            (Self.screen(fullScreen: false, frame: Rect(x: Self.page.minX, y: Self.page.minY, width: 9, height: 9)), "player=none revealed=false started=maybe", PlayerControls.notStartedNote)
         ] {
             let scene = Scene(screen, model: [[.control(.cannot("Não achei a barra."))]])
             _ = await scene.say("pula pro meio do vídeo")
