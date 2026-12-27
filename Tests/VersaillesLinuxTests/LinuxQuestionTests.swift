@@ -116,9 +116,13 @@ struct LinuxQuestionTests {
         let question = question(), approved = Task { await overlay.requestConfirmation(question) }
         await gnome.wasAsked("Ask")
         await overlay.giveMoreTime(to: UUID(), until: Date().addingTimeInterval(60))
-        await overlay.giveMoreTime(to: question.id, until: Date().addingTimeInterval(20))
+        // Whole seconds of what is left when it is told: on a busy computer, some went by.
+        let end = Date().addingTimeInterval(20)
+        await overlay.giveMoreTime(to: question.id, until: end)
+        let atLeast = Int(end.timeIntervalSinceNow.rounded(.down))
         await gnome.wasAsked("MoreTime")
-        #expect(gnome.everythingAsked.filter { $0.method == "MoreTime" }.map(\.arguments) == [#"{"seconds":20}"#])
+        let told = gnome.everythingAsked.filter { $0.method == "MoreTime" }.map(\.arguments)
+        #expect(told.count == 1 && (max(1, atLeast)...20).contains { told == [#"{"seconds":\#($0)}"#] }, "\(told)")
         gnome.tell("stop")
         _ = await approved.value
         host.stop()
