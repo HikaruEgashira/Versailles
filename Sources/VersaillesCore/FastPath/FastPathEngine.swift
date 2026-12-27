@@ -180,12 +180,16 @@ public struct FastPathEngine: Sendable {
         let rests = withoutLeadWords(transcript)
         let isOpen = sessionOpen || Addressing.stripWake(
             normalized: TextNormalizer.normalize(transcript.text), original: transcript.text, config: config).hasWakeWord
+        // What is taken away from the sentence, or put another way, may be one of its two orders: "go forward and scroll down".
+        func isAllOfIt(_ order: FastPathDecision) -> Bool {
+            !order.stop && Self.isWholeOrder(order) && !leavesAnOrderOut(order, of: transcript) { read($0, sessionOpen: true, snapshot: snapshot, lastActionLine: nil) }
+        }
         var readings = [(transcript, decision)]
         for rest in rests {
             // "Só mais 10 segundos", "tá, mais 10 segundos": in a room, that is asking somebody to wait.
             if transcript.origin == .openMicrophone, MediaCommands.length(body(of: rest).words) != nil { continue }
             let order = evaluateAsSaid(transcript: rest, sessionOpen: isOpen, snapshot: snapshot, lastActionLine: lastActionLine)
-            if !order.stop, Self.isWholeOrder(order) { return order }
+            if isAllOfIt(order) { return order }
             readings.append((rest, order))
         }
         // "Minimize a janela", "Agora atualize a página". What a loudspeaker may have said is read only as it was said.
@@ -194,14 +198,14 @@ public struct FastPathEngine: Sendable {
             var asked = said
             asked.text = plain
             let order = evaluateAsSaid(transcript: asked, sessionOpen: isOpen, snapshot: snapshot, lastActionLine: lastActionLine)
-            if !order.stop, Self.isWholeOrder(order) { return order }
+            if isAllOfIt(order) { return order }
         }
         // "Olhe a página para baixo", "Agora olhe a página para baixo".
         for (said, reading) in readings {
             let repaired = MisheardVerb.repaired(reading, of: said, words: body(of: said).words) {
                 evaluateAsSaid(transcript: $0, sessionOpen: isOpen, snapshot: snapshot, lastActionLine: lastActionLine)
             }
-            if !repaired.stop, Self.isWholeOrder(repaired) { return repaired }
+            if isAllOfIt(repaired) { return repaired }
         }
         return decision
     }
@@ -468,7 +472,7 @@ public struct FastPathEngine: Sendable {
         snapshot: AccessibilitySnapshot?,
         lastActionLine: String?
     ) -> FastPathDecision {
-        let decision = read(transcript, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine)
+        let decision = readWhole(transcript, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine)
         guard !decision.stop else { return decision }
         let stripped = Addressing.stripWake(normalized: TextNormalizer.normalize(transcript.text), original: transcript.text, config: config)
         // "Acho que não rola para baixo", "chega de tela cheia": whoever called has it read by the model, whole, once it is all
@@ -504,13 +508,28 @@ public struct FastPathEngine: Sendable {
             .flatMap { ItemRequest.stopsFollowing($0, isTyped: isTyped) }
     }
 
+    /// `read`, and never one order of a sentence that has two (`TwoOrders`): those are read again as a compound request.
+    private func readWhole(
+        _ transcript: Transcript, sessionOpen: Bool, snapshot: AccessibilitySnapshot?, lastActionLine: String?
+    ) -> FastPathDecision {
+        let decision = read(transcript, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine)
+        // In the room, "acho que não continua rolando pra baixo, rola pra cima" tells what somebody does not want: `evaluateAsSaid` drops it.
+        if !transcript.isDeliberate, DeniedOrder.reading(transcript.text) != nil || DeniedOrder.deniesAnOrder(transcript.text) { return decision }
+        let isIgnored = decision.route == .ignore && decision.reason == .notAddressed && sessionOpen && transcript.wasSaidInSilence
+        guard isIgnored ? isTwoOrders(transcript, reading: { read($0, sessionOpen: true, snapshot: snapshot, lastActionLine: nil) })
+            : leavesAnOrderOut(decision, of: transcript, reading: { read($0, sessionOpen: true, snapshot: snapshot, lastActionLine: nil) }) else { return decision }
+        return read(transcript, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine, asCompound: true)
+    }
+
+    /// `asCompound`: the words are known to hold more than one order, so nothing that does a single one reads them.
     private func read(
         _ transcript: Transcript,
         sessionOpen: Bool,
         snapshot: AccessibilitySnapshot?,
-        lastActionLine: String?
+        lastActionLine: String?,
+        asCompound: Bool = false
     ) -> FastPathDecision {
-        if let opening = misheardOpening(transcript, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine) {
+        if !asCompound, let opening = misheardOpening(transcript, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine) {
             return opening
         }
         let original = transcript.text
@@ -581,10 +600,10 @@ public struct FastPathEngine: Sendable {
                 && TabCommands.isFollowUp(words: TextNormalizer.words(Self.stripRequestLeadIns(joinedAfter))))
             || (lastActionLine.map { FollowUpRequest.isKept($0, on: system) } ?? true && (joinedAfter == "anterior" || joinedAfter == "a anterior"))
         )
-        let addressed = stripped.hasWakeWord || called || (sessionOpen && commandShaped)
+        let addressed = asCompound || stripped.hasWakeWord || called || (sessionOpen && commandShaped)
         // A bare wake word followed by a long declarative is not a command to
         // the assistant (corpus #169 "Versailles is really crowded today").
-        if stripped.hasWakeWord, !called, !commandShaped, afterWake.count >= 4,
+        if !asCompound, stripped.hasWakeWord, !called, !commandShaped, afterWake.count >= 4,
            !isPlannerShaped(joinedAfter) {
             return FastPathDecision(addressed: false, stop: false, route: .ignore, reason: .notAddressed)
         }
@@ -621,6 +640,11 @@ public struct FastPathEngine: Sendable {
         var grammar = self.grammar
         grammar.isAskedBack = Self.isAskedBackOrQuoted(stripped.originalRemainder ?? original)
         let bodyNormalized = Self.stripRequestLeadIns(joinedAfter)
+        if asCompound {
+            let original = originalRemainderAfterWake(original: original, stripped: stripped, bodyNormalized: bodyNormalized)
+            return openingThenRest(TextNormalizer.words(bodyNormalized), original, grammar: grammar, snapshot: snapshot, lastActionLine: lastActionLine)
+                ?? FastPathDecision(addressed: true, stop: false, route: .planner, reason: .compositeCommand)
+        }
         if !grammar.isAskedBack, let setting = SystemSetting.request(TextNormalizer.words(bodyNormalized), original: original),
            config.settings.contains(setting.kind) {
             return FastPathDecision(addressed: true, stop: false, route: .local, actions: [.press(KeyCombo(setting))],
@@ -772,35 +796,9 @@ public struct FastPathEngine: Sendable {
             return FastPathDecision(addressed: true, stop: false, route: .decision, actions: [], reason: reason)
         case let .noMatch(reason):
             let bodyWords = TextNormalizer.words(bodyNormalized)
-            // A compound request that starts by opening an app: the opening and the instant "new item"
-            // shortcuts right after it run now, in order; the rest goes to the model with the screen they
-            // leave. Nothing of the request is dropped.
-            if reason == .compositeCommand, let split = CompoundRequest.leadingLocalSteps(
-                words: item.words,
-                original: item.original,
-                parse: { prefix, originalPrefix in
-                    grammar.parse(
-                        normalized: prefix, originalRemainder: originalPrefix,
-                        snapshot: snapshot, lastActionLine: lastActionLine
-                    )
-                }
-            ) {
-                guard let remainder = split.remainder else {
-                    return FastPathDecision(
-                        addressed: true, stop: false, route: .local,
-                        actions: split.actions, reason: .compositeCommand,
-                        actionItemKinds: split.itemKinds
-                    )
-                }
-                if split.actions.count == 1, let whole = steps(opening: split.actions[0], then: remainder) {
-                    return FastPathDecision(addressed: true, stop: false, route: .local, actions: whole, reason: .compositeCommand)
-                }
-                return FastPathDecision(
-                    addressed: true, stop: false, route: .planner,
-                    actions: split.actions, reason: .compositeCommand, remainder: remainder,
-                    directWriteTitle: split.directWriteTitle,
-                    actionItemKinds: split.itemKinds
-                )
+            if reason == .compositeCommand,
+               let decision = openingThenRest(item.words, item.original, grammar: grammar, snapshot: snapshot, lastActionLine: lastActionLine) {
+                return decision
             }
             // "entra no <site> e coloca X", "pesquisa X no <site>" with no browser named: the page opens locally
             // in the default browser, as after "abre o <navegador>"; only the choice of what to play is left
@@ -831,6 +829,28 @@ public struct FastPathEngine: Sendable {
             }
             return FastPathDecision(addressed: true, stop: false, route: .planner, actions: [], reason: reason)
         }
+    }
+
+    /// A compound request that starts by opening an app: the opening and the instant "new item" shortcuts right after it
+    /// run now, in order; the rest goes to the model with the screen they leave. Nothing of the request is dropped.
+    private func openingThenRest(
+        _ words: [String], _ original: String?, grammar: CommandGrammar, snapshot: AccessibilitySnapshot?, lastActionLine: String?
+    ) -> FastPathDecision? {
+        guard let split = CompoundRequest.leadingLocalSteps(
+            words: words, original: original,
+            parse: { prefix, originalPrefix in
+                grammar.parse(normalized: prefix, originalRemainder: originalPrefix, snapshot: snapshot, lastActionLine: lastActionLine)
+            }
+        ) else { return nil }
+        guard let remainder = split.remainder else {
+            return FastPathDecision(addressed: true, stop: false, route: .local, actions: split.actions, reason: .compositeCommand,
+                                    actionItemKinds: split.itemKinds)
+        }
+        if split.actions.count == 1, let whole = steps(opening: split.actions[0], then: remainder) {
+            return FastPathDecision(addressed: true, stop: false, route: .local, actions: whole, reason: .compositeCommand)
+        }
+        return FastPathDecision(addressed: true, stop: false, route: .planner, actions: split.actions, reason: .compositeCommand,
+                                remainder: remainder, directWriteTitle: split.directWriteTitle, actionItemKinds: split.itemKinds)
     }
 
     /// Records a finished turn for session management by the caller (§1.2);

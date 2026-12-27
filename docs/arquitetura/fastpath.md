@@ -496,6 +496,7 @@ O FastPath decide localmente só o que é **certo**. Todo o resto escala exatame
 | Rótulo parcial/fuzzy ("clica no enviar" para "Send") | `decision` | Idem. |
 | Comando composto ("abre o Safari e digita…", "abre 3 abas e fecha a primeira") | `decision` se falta só o alvo/início; `planner` se são passos dependentes | O FastPath emite **uma** linha; composto tem várias. |
 | Composto que acaba numa coisa óbvia ("abre o Finder e abre a pasta Downloads", "abre o Safari e entra no gmail", "abre o Chrome e pesquisa gatos") | `local` | `OpenThenOrder.swift`: uma pasta do sistema no gerenciador de arquivos, ou uma página ou busca na web num navegador. No Windows abre só a pasta, que já tem janela própria. Com mais uma ordem depois, ou outro app, continua `planner`. |
+| Dois pedidos na mesma frase ("próxima aba e rola pra baixo", "fecha a aba, dá play") | `planner`; a abertura de um app no começo ainda roda na hora | `TwoOrders.swift`. A conferência é feita sobre **toda** decisão local, e não dentro de cada comando: em cada emenda ("e", "depois", "aí", "então", vírgula ou ponto), se os dois lados são pedidos e a decisão só faz um, a frase é composta e nada some calado. Lado que só o modelo faz conta quando a pessoa chamou; na sala, só o que este computador faz sozinho. Com a janela aberta e sem som, dois pedidos emendados que a frase inteira não deixava reconhecer ("reabre a aba e rola pra baixo") também não são mais tomados por conversa. Não corta o que a pessoa ditou ou procurou, o nome inteiro de um app, nem uma duração ("1 hora e 20 minutos"). |
 | App não resolvível localmente (app não instalado) | `decision` | O provedor/planejador resolve o nome; o FastPath não inventa. |
 | Site pedido como site, sem endereço conhecido ("abre o site do banco") | `planner` | O planejador resolve o endereço a partir da tela; o FastPath não inventa. |
 | Objetivo aberto ("organiza minha caixa de entrada", "resume esta matéria") | `planner` | É geração/plano, não comando. |
@@ -603,7 +604,7 @@ Arquivos principais (todos portáteis, só `Foundation`):
 | `FastPathEngine.swift` | Orquestração das regras §1–§2, §5–§6; sessão aberta |
 | `Normalizer.swift` | §4 (acentos, números por extenso) |
 | `CommandGrammar.swift`, `AppCommands.swift`, `TabCommands.swift`, `MediaCommands.swift`, `SearchSites.swift`, `WebAddress.swift` | §3 (apps, abas, mídia e volume, sites e buscas, teclas, digitar, clicar, desfazer/repetir) |
-| `CompoundRequest.swift`, `NewItemRequest.swift`, `OpenThenOrder.swift`, `WriteIntoNewItem.swift` | pedidos com mais de um passo |
+| `CompoundRequest.swift`, `NewItemRequest.swift`, `OpenThenOrder.swift`, `TwoOrders.swift`, `WriteIntoNewItem.swift` | pedidos com mais de um passo |
 | `ItemApplications.swift`, `TextPlace.swift` | §3.9 (qual app faz um item novo; o texto que tem o lugar dito) |
 | `WritingRequest.swift` | §3.4 (pedidos sobre um texto: escrever, pôr num lugar, refazer, arrumar, continuar, pôr numa lista) |
 | `GoingBack.swift` | §3.4 (um texto como ele era antes de uma troca) |
