@@ -319,6 +319,13 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             )
         }
 
+        // "Abre o vídeo do gato e pausa", with that video in sight: it is opened, and the loop goes on on its page (`OpenThenAct`).
+        if fast.route != .ignore, !fast.stop, fieldTyping?.isCertain != true, let snapshot,
+           let step = openThenActStep(transcript, on: snapshot, pointer: context.pointer, generation: context.snapshotGeneration) {
+            metrics.totalDuration = started.duration(to: clock.now)
+            return .steps([step], metrics: metrics, route: .local)
+        }
+
         // "Dá play no vídeo da Ana", "o de baixo em tela cheia": of the posts in sight, the one with it. Before a search by the same words.
         if fast.route != .ignore, !fast.stop, let decision = videoDecision(transcript, snapshot: snapshot, context: context, metrics: metrics, started: started) {
             return decision
@@ -1802,6 +1809,7 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
                   evaluate(partial: transcript, context: context).actions.isEmpty,
                   localScreenSteps(transcript, on: snapshot, generation: context.snapshotGeneration, earlier: context.earlier) == nil,
                   windowSteps(transcript, on: snapshot) == nil, itemDeletionStep(transcript, on: snapshot, generation: nil) == nil,
+                  openThenActStep(transcript, on: snapshot, generation: nil) == nil,
                   SeveralSums.read(transcript.text)?.actions(front: snapshot.app, opened: context.openedByThisRequest) == nil,
                   !typesIntoAField(transcript, evaluate(partial: transcript, context: context), on: snapshot),
                   !snapshot.elements.isEmpty || SearchSites.webSearchPage(forUtterance: transcript.text) == nil else {
