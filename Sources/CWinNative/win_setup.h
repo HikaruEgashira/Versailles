@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace settings_setup {
@@ -90,19 +91,9 @@ inline void drawProgressPills(Graphics& g, const RECT& r, int step, int total, c
     }
 }
 
-// The setup header: Versailles ribbon + wordmark on the left. Progress pills live in their own accessible control.
-inline void drawHeader(Graphics& g, const Color& textColor, UINT dpi, bool wide) {
-    const REAL x = px(wide ? kSetupSideWide - 4 : kSetupSideNarrow, dpi);
-    const REAL ribbonSize = px(28, dpi);
-    const REAL headerH = px(kSetupHeader, dpi);
-    dobra::ribbon(g, x, (headerH - ribbonSize) / 2.0f, ribbonSize);
-    g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-    drawString(g, L"Versailles", RectF(x + ribbonSize + px(7, dpi), 0, px(160, dpi), headerH),
-               px(17, dpi), true, textColor, StringAlignmentNear, StringAlignmentCenter);
-}
-
 // Letters as a shape, with the middle of the capitals and digits in the middle of `area`, so that they can be turned with what is under them.
-inline void addLetters(GraphicsPath& path, const std::wstring& text, const RectF& area, REAL size, REAL tracking) {
+// `align`: where the word is in it, from 0 at the left to 1.
+inline void addLetters(GraphicsPath& path, const std::wstring& text, const RectF& area, REAL size, REAL tracking, REAL align = 0.5f) {
     const FontFamily semibold(L"Segoe UI Semibold"), plain(L"Segoe UI");
     const FontFamily& family = semibold.IsAvailable() ? semibold : plain;
     const REAL ascent = size * family.GetCellAscent(FontStyleRegular) / family.GetEmHeight(FontStyleRegular);
@@ -116,11 +107,23 @@ inline void addLetters(GraphicsPath& path, const std::wstring& text, const RectF
         wide.push_back(bounds.GetRight() + bounds.X); // as much room after the letter as before it
         total += wide.back() + tracking;
     }
-    PointF at(area.X + (area.Width - total) / 2, area.Y + area.Height / 2 + size * 0.35f - ascent);
+    PointF at(area.X + (area.Width - total) * align, area.Y + area.Height / 2 + size * 0.35f - ascent);
     for (size_t i = 0; i < text.size(); ++i) {
         path.AddString(&text[i], 1, &family, FontStyleRegular, size, at, StringFormat::GenericTypographic());
         at.X += wide[i] + tracking;
     }
+}
+
+// The setup header: Versailles ribbon + wordmark on the left. Progress pills live in their own accessible control.
+inline void drawHeader(Graphics& g, const Color& textColor, UINT dpi, bool wide) {
+    const REAL x = px(wide ? kSetupSideWide - 4 : kSetupSideNarrow, dpi);
+    const REAL ribbonSize = px(32, dpi);
+    const REAL headerH = px(kSetupHeader, dpi);
+    dobra::ribbon(g, x, (headerH - ribbonSize) / 2.0f, ribbonSize);
+    GraphicsPath words;
+    addLetters(words, L"Versailles", RectF(x + ribbonSize + px(8.5, dpi), 0, px(160, dpi), headerH), px(17, dpi), px(-0.6, dpi), 0);
+    SolidBrush ink(textColor);
+    g.FillPath(&ink, &words);
 }
 
 // The calendar, the clock and the request of the Mac (CalendarDemo), still, in their last frame: Friday 19 at ten.
@@ -186,6 +189,8 @@ inline void drawCalendarScene(Graphics& g, const RECT& r, const std::wstring& ex
         addLetters(words, day, RectF(sheet.X, sheet.Y, sheet.Width, 62.0f), 21.0f, 1.6f);
         turn(words);
         g.FillPath(&white, &words);
+        Pen fuller(&white, 0.5f); // as heavy as the Mac's
+        g.DrawPath(&fuller, &words);
         addLetters(number, L"19", RectF(sheet.X, sheet.Y + 62.0f, sheet.Width, 175.0f), 144.0f, -9.0f);
         turn(number);
         g.FillPath(&ink, &number);
@@ -298,16 +303,37 @@ inline void drawCalculatorScene(Graphics& g, const RECT& r, bool success, bool l
     g.Restore(saved);
 }
 
+// The corners of the Mac, which begin to turn before those of a circle.
+inline void squircle(GraphicsPath& path, const RectF& r, REAL radius) {
+    static constexpr REAL kTurn[10][2] = {{1.528665f, 0}, {1.088493f, 0}, {0.868407f, 0}, {0.631494f, 0.074911f}, {0.631494f, 0.074911f},
+                                          {0.372824f, 0.169060f}, {0.169060f, 0.372824f}, {0.074911f, 0.631494f}, {0, 0.868407f}, {0, 1.088493f}};
+    path.Reset();
+    // Clockwise from the upper right corner; in every other one the way goes along the other side first.
+    for (int corner = 0; corner < 4; ++corner) {
+        const bool right = corner < 2, bottom = corner == 1 || corner == 2, turned = corner % 2;
+        PointF at[10 + 1];
+        for (int i = 0; i <= 10; ++i) {
+            REAL across = i < 10 ? kTurn[i][0] : 0, down = i < 10 ? kTurn[i][1] : 1.528665f;
+            if (turned) std::swap(across, down);
+            at[i] = PointF(right ? r.GetRight() - across * radius : r.X + across * radius, bottom ? r.GetBottom() - down * radius : r.Y + down * radius);
+        }
+        path.AddBezier(at[0], at[1], at[2], at[3]);
+        path.AddBezier(at[4], at[5], at[6], at[7]);
+        path.AddBezier(at[7], at[8], at[9], at[10]);
+    }
+    path.CloseFigure();
+}
+
 // The ribbon of the Mac in its dark tile (CompletionDemo), still.
 inline void drawCompletionScene(Graphics& g, const RECT& r, UINT dpi) {
     const REAL rw = static_cast<REAL>(r.right - r.left), rh = static_cast<REAL>(r.bottom - r.top);
     const REAL tile = (std::min)({px(165, dpi), rw - px(8, dpi), rh - px(8, dpi)}), line = px(1, dpi);
     const RectF box(r.left + (rw - tile) / 2.0f, r.top + (rh - tile) / 2.0f, tile, tile);
     GraphicsPath path, edge;
-    dobra::roundRect(path, box, tile * 40 / 165);
-    LinearGradientBrush fill(box, dobra::rgb(0x2b2c30), dobra::rgb(0x151619), LinearGradientModeVertical);
+    squircle(path, box, tile * 40 / 165);
+    LinearGradientBrush fill(box, dobra::rgb(0x3e4042), dobra::rgb(0x141718), LinearGradientModeVertical);
     g.FillPath(&fill, &path);
-    dobra::roundRect(edge, RectF(box.X + line / 2, box.Y + line / 2, tile - line, tile - line), tile * 40 / 165 - line / 2);
+    squircle(edge, RectF(box.X + line / 2, box.Y + line / 2, tile - line, tile - line), tile * 40 / 165 - line / 2);
     LinearGradientBrush prism(box, Color(), Color(), Gdiplus::LinearGradientModeForwardDiagonal);
     dobra::setStops(prism, dobra::prism(1));
     Pen rim(&prism, line);

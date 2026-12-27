@@ -249,6 +249,17 @@ extension WindowsPillTests {
         settings.update(sample(on: false, status: "Falta espaço"))
         settings.update(sample(status: "Falta espaço", more: true))
         #expect(said().isEmpty)
+
+        // The card of the test by voice says each change too, but not while the person speaks.
+        func card(_ title: String, _ detail: String, _ surface: SettingsLine.Surface) -> [SettingsLine] {
+            [.page(.voice, title: "Primeira"), .row(title, detail, on: surface)]
+        }
+        settings.open(card("Segure o atalho", "Solte no fim.", .said))
+        _ = said()
+        settings.update(card("Ouvindo…", "Continue segurando.", .heard))
+        #expect(said().isEmpty)
+        settings.update(card("Não ouvi nada.", "Microfone em uso: USB", .said))
+        #expect(said() == ["Não ouvi nada.", "Microfone em uso: USB"])
     }
 
     @Test func theKeysPressedWhileRecordingAreTheAnswer() throws {

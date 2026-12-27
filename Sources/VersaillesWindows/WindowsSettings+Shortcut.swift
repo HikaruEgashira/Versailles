@@ -105,7 +105,7 @@ extension WindowsSettings {
                 ?? .row(text("Nenhum", "None"), text("Outros programas já usam os de fábrica. Grave um seu.", "Other programs already use the default ones. Record your own.")),
             .row(text("Segure para falar, toque para digitar", "Hold to talk, tap to type")),
         ]
-        if let inForce = shortcut.inForce { lines.append(.status(.ok, name(of: inForce))) }
+        if let inForce = shortcut.inForce { lines.append(.status(.current, name(of: inForce))) }
         lines.append(.recorder(
             "shortcut.record", text("Clique e pressione o novo atalho", "Click and press the new shortcut"),
             recording: text("Pressione as teclas…", "Press the keys…"), wide: true,
