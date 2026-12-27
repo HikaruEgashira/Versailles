@@ -492,6 +492,14 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     /// Notifications and changed frames taken in so far.
     func testingSignalsHeard() -> Int { heardChanges + movedFrames }
 
+    /// Waits until `count` notifications or frames have been taken in. For tests whose own clock
+    /// moves only inside `SteppedObservationClock.run`, so they never depend on wall-clock scheduling.
+    func testingAwaitSignalsHeard(_ count: Int) async {
+        while heardChanges + movedFrames < count, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
     // MARK: Whole-page reading for suspicious instructions
 
     /// The assessment alone, for whoever does not need to know whether the page was read whole.

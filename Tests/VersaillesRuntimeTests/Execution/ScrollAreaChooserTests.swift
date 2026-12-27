@@ -204,23 +204,24 @@ struct ScrollAreaChooserTests {
         #expect(S.choose(gone, keeping: first.anchor)?.area.id.rawValue == "message")
     }
 
-    /// Ten times the elements cost about ten times the time, and one choice costs about as much as a few plain
-    /// passes over the same elements. Both are told against work timed on the same core in the same rounds, so a
-    /// slower machine moves both sides alike. (On a fast Mac: under 1 ms with 300 elements, under 5 ms with 3 000.)
+    /// Ten times the elements take about ten times the passes over them, and one choice costs about as many
+    /// passes as a few plain ones: counted steps, so a loaded machine cannot change the result.
     @Test("the choice grows with the number of elements, not with its square, and costs a few passes over them")
-    func cost() async {
+    func cost() {
         let small = Self.page(elements: 300), large = Self.page(elements: 3_000)
         let surroundings = PointerSurroundings(pointer: nil, screens: [S.screen])
-        let choose: @Sendable (AccessibilitySnapshot) -> Void = {
-            _ = ScrollAreaChooser.choose(in: $0, surroundings: surroundings, lastClick: nil, keeping: nil)
-        }
-        let times = await fastestThreadCPUTimes(rounds: 15, [
-            { choose(small) }, { choose(large) }, { Self.plainPass(large) },
-        ])
-        let growth = times[1] / times[0], passes = times[1] / times[2]
-        print("scroll-choice 300=\(times[0]) 3000=\(times[1]) growth=\(growth) passes=\(passes)")
-        #expect(growth < 20, "300: \(times[0]), 3 000: \(times[1])")
-        #expect(passes < 4, "3 000: \(times[1]), one plain pass: \(times[2])")
+        let counter = PassCounter()
+        _ = ScrollAreaChooser.choose(in: small, surroundings: surroundings, lastClick: nil, keeping: nil, onElementVisit: { counter.value += 1 })
+        let smallPasses = counter.value
+        counter.value = 0
+        _ = ScrollAreaChooser.choose(in: large, surroundings: surroundings, lastClick: nil, keeping: nil, onElementVisit: { counter.value += 1 })
+        let largePasses = counter.value
+        let plainPasses = large.elements.count
+        let growth = Double(largePasses) / Double(smallPasses)
+        let passes = Double(largePasses) / Double(plainPasses)
+        print("scroll-choice 300=\(smallPasses) 3000=\(largePasses) growth=\(growth) passes=\(passes)")
+        #expect(growth < 20, "300: \(smallPasses) passes, 3 000: \(largePasses) passes")
+        #expect(passes < 4, "3 000: \(largePasses) passes, one plain pass over \(plainPasses) elements")
     }
 
     private static func page(elements count: Int) -> AccessibilitySnapshot {
@@ -231,11 +232,9 @@ struct ScrollAreaChooserTests {
         }
         return S.snapshot(S.browser(extra: filler))
     }
+}
 
-    /// The least a choice has to do: find every element by its id once.
-    private static func plainPass(_ snapshot: AccessibilitySnapshot) {
-        let byID = Dictionary(snapshot.elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let children = snapshot.elements.reduce(into: 0) { if let parent = $1.parent, byID[parent] != nil { $0 += 1 } }
-        precondition(children > 0) // portable-allow-trap: test helper, keeps the pass from being optimised away
-    }
+/// Counts one step per element visited, with no clock involved.
+private final class PassCounter: @unchecked Sendable {
+    var value = 0
 }

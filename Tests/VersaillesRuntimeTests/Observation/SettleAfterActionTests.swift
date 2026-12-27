@@ -63,7 +63,8 @@ private struct Stage {
     func untilHeard(_ announce: () -> Void) async {
         let before = await observer.testingSignalsHeard()
         announce()
-        #expect(await SignalWait.poll(every: .milliseconds(1)) { await observer.testingSignalsHeard() > before })
+        await observer.testingAwaitSignalsHeard(before + 1)
+        #expect(await observer.testingSignalsHeard() > before)
     }
 
     func show(_ snapshot: AccessibilitySnapshot) { reader.setSnapshots([snapshot], frontmost: calc) }
@@ -450,7 +451,8 @@ struct LiveObservationTests {
     private func announce(_ kind: AccessibilityChange.Kind, _ reader: FakeAccessibilityReader, to observer: ScreenObserver) async {
         let before = await observer.testingSignalsHeard()
         reader.emitChange(AccessibilityChange(kind: kind, app: calc, at: Date()))
-        #expect(await SignalWait.poll(every: .milliseconds(1)) { await observer.testingSignalsHeard() > before })
+        await observer.testingAwaitSignalsHeard(before + 1)
+        #expect(await observer.testingSignalsHeard() > before)
     }
 
     private func heard(by observer: ScreenObserver, _ reader: FakeAccessibilityReader, from app: AppRef, listening: Bool = false) async throws -> Int? {
