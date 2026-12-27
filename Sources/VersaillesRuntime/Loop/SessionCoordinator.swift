@@ -5365,7 +5365,13 @@ public actor SessionCoordinator {
             await finishHere(telling: nil, generation: generation)
             return
         }
-        if isReady, let steps = await localSteps(for: chain.rest) {
+        let steps: [ActionStep]?
+        do throws(ScreenOutOfReach) {
+            steps = isReady ? try await localSteps(for: chain.rest) : nil
+        } catch {
+            return await endHeld(by: error, generation: generation)
+        }
+        if let steps {
             _ = await executeBatchRoute(
                 transcript: chain.rest, steps: steps, spokenReply: nil, turnDeadline: turnDeadline,
                 executedSteps: &executedSteps, mayRedecide: false, generation: generation)

@@ -322,6 +322,7 @@ struct VideoSession {
         let engine: TurnRouterEngine
         let model: [PlannedStep]?
         let asked: Lines
+        let locksAfterOpening: VideoStand?
 
         func screenNeed(_ transcript: Transcript, context: RoutingContext) -> ScreenNeed { engine.screenNeed(transcript, context: context) }
         func settles(_ transcript: Transcript, on snapshot: AccessibilitySnapshot, context: RoutingContext) -> Bool {
@@ -335,6 +336,7 @@ struct VideoSession {
         func speculate(transcript: Transcript, context: RoutingContext) async -> PreparedRoute? { nil }
         func cancelSpeculation() async {}
         func route(transcript: Transcript, context: RoutingContext) async throws -> TurnRoute {
+            if let locksAfterOpening, await locksAfterOpening.isThere { throw ScreenOutOfReach.locked }
             if let model { return .planner(stream: makePlannedStream(model)) }
             let route = try await engine.route(transcript: transcript, context: context)
             if case .planner = route { asked.add("planner") }
@@ -348,11 +350,12 @@ struct VideoSession {
 
     /// `model`: the steps it answers with, for a request that goes to it whatever the app would have decided.
     static func say(
-        _ text: String, _ page: VideoStand.Page, model: [Action]? = nil, soundElsewhere: Bool = false, soundIsKnown: Bool = true, then next: String? = nil
+        _ text: String, _ page: VideoStand.Page, model: [Action]? = nil, soundElsewhere: Bool = false, soundIsKnown: Bool = true,
+        locksAfterOpening: Bool = false, then next: String? = nil
     ) async -> Outcome {
         let time = PassingTime(), stand = VideoStand(page, time: time), engine = TurnRouterEngine(), asked = Lines(), lines = Lines(), overlay = LoopFakeOverlay()
         let steps = (model ?? []).map { PlannedStep.action(LoopTestFixtures.step($0)) } + [.control(.done)]
-        let router = Router(engine: engine, model: model == nil ? nil : steps, asked: asked)
+        let router = Router(engine: engine, model: model == nil ? nil : steps, asked: asked, locksAfterOpening: locksAfterOpening ? stand : nil)
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: router, gate: FakeStepGate(),

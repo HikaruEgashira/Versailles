@@ -60,6 +60,13 @@ struct OpenThenActTests {
         }
     }
 
+    @Test("locking the screen after opening the video stops the request before full screen", arguments: VideoBrowser.all)
+    func lockedAfterOpening(browser: VideoBrowser) async {
+        let did = await VideoSession.say("abre o vídeo do gato astronauta e coloca em tela cheia", .init(browser: browser, isList: true), locksAfterOpening: true)
+        #expect(!did.isList && did.done == ["title0"] && did.asked == 0)
+        #expect(did.shown.last == ScreenOutOfReach.locked.message())
+    }
+
     @Test("goes to the time that was said", arguments: VideoBrowser.all)
     func moves(browser: VideoBrowser) async {
         for (text, goal) in [("abre o vídeo do gato astronauta e avança 1 minuto", 60), ("abre o vídeo do gato astronauta e vai pro minuto 5", 300),
