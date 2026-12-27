@@ -20,8 +20,6 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("Como o Windows", "Como o sistema"), ("Same as Windows", "Same as the system"),
     ("Vidro claro ou escuro, conforme o tema do Windows (", "Clara ou escura, conforme o estilo do sistema ("),
     ("Light or dark glass, following the Windows theme (", "Light or dark, following the style of the system ("),
-    ("Vidro escuro, sempre.", "Azul-escuro clássico."), ("Always dark glass.", "Classic dark blue."),
-    ("Vidro claro, sempre.", "Claro suave, com transparência discreta."), ("Always light glass.", "Soft and light, with subtle transparency."),
     ("Com os efeitos de transparência desligados no Windows, a barra usa fundo sólido.", "O estilo do sistema fica em Configurações › Aparência."),
     ("With transparency effects off in Windows, the bar has a solid background.", "The style of the system is in Settings › Appearance."),
     ("fica perto do relógio, atrás da setinha\u{00A0}^; você pode arrastá-lo para fora para deixá-lo à vista.", "fica no alto da tela, à direita."),
@@ -43,8 +41,6 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("de uma vez, sem digitar", "de uma vez sem digitar"),
     ("Traz o programa para a frente", "Traz o app para a frente"), ("Brings the program to the front", "Brings the app to the front"),
     ("o programa vem para a frente", "o app vem para a frente"), ("the program comes to the front", "the app comes to the front"),
-    ("A barra que aparece quando o Versailles está ativo.", "Escolha a aparência da pílula Dobra enquanto o Versailles está ativo."),
-    ("The bar that appears while Versailles is active.", "Choose how the Dobra pill looks while Versailles is active."),
     ("Mexer no mouse ou teclado pausa o Versailles.", "Clicar ou digitar pausa o Versailles."),
     ("Using the mouse or keyboard pauses Versailles.", "Clicking or typing pauses Versailles."),
 ]
