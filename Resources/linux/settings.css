@@ -154,7 +154,7 @@
 .versailles .panel > row.bare, .versailles .panel > row.drawn { --secondary: var(--strong); }
 .panel > row.attention { padding: 5px 8px; border-radius: 8px; background: alpha(var(--warning), .11); box-shadow: none; }
 .panel > row.attention .row-title { font-size: var(--callout); font-weight: calc(400 + var(--heavier)); }
-.versailles .accent { color: var(--accent); font-size: var(--caption); font-weight: calc(700 + var(--heavier)); }
+.versailles .accent { color: var(--accent); font-size: var(--caption); font-weight: calc(620 + var(--heavier)); }
 /* The button under the drawing is what is pressed and read. */
 .versailles .choice-drawing checkbutton radio, .versailles .choice-drawing checkbutton radio:checked { min-width: 29px; min-height: 29px; opacity: 0; }
 .choice-drawing { border-radius: 50%; }

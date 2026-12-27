@@ -900,7 +900,7 @@ export class Settings {
         const isVoiceTest = page.story && rows.some(row => row.controls?.some(c => c.kind === 'level'));
         if (title && !isVoiceTest || beside.length) {
             const header = new Gtk.Box({spacing: 8});
-            if (drawing) header.append(drawing === 'lock' ? padlock() : sign(drawing, 24, 1.3, true));
+            if (drawing) header.append(drawing === 'lock' ? padlock() : sign(drawing, 24, drawing === 'words' ? 1.7 : 1.3, true));
             header.append(new Gtk.Label({label: title, wrap: true, xalign: 0, hexpand: true,
                 accessible_role: Gtk.AccessibleRole.HEADING, css_classes: ['heading']}));
             for (const control of beside.filter(Boolean)) header.append(control);
