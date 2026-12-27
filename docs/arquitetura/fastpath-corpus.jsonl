@@ -201,7 +201,7 @@
 {"text": "força o fechamento do app travado", "locale": "pt-BR", "addressed": true, "stop": false, "route": "decision", "expected": null, "context": {"sessionOpen": true}}
 {"text": "reinicia o app", "locale": "pt-BR", "addressed": true, "stop": false, "route": "planner", "expected": null, "context": {"sessionOpen": true}}
 {"text": "desliga o bluetooth", "locale": "pt-BR", "addressed": true, "stop": false, "route": "planner", "expected": null, "context": {"sessionOpen": true}}
-{"text": "ativa o modo escuro", "locale": "pt-BR", "addressed": true, "stop": false, "route": "planner", "expected": null, "context": {"sessionOpen": true}}
+{"text": "ativa o modo escuro", "locale": "pt-BR", "addressed": true, "stop": false, "route": "local", "expected": ["press dark-mode-on"], "context": {"sessionOpen": true}}
 {"text": "aumenta o volume", "locale": "pt-BR", "addressed": true, "stop": false, "route": "local", "expected": ["press volup"], "context": {"sessionOpen": true}}
 {"text": "abaixa o volume", "locale": "pt-BR", "addressed": true, "stop": false, "route": "local", "expected": ["press voldn"], "context": {"sessionOpen": true}}
 {"text": "tira o som", "locale": "pt-BR", "addressed": true, "stop": false, "route": "local", "expected": ["press volumute"], "context": {"sessionOpen": true}}

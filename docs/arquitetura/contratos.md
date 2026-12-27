@@ -411,6 +411,9 @@ acima de zero tira o mudo (`unmute`), e tirar o mudo conta como `changed`.
 O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso (o Linux de
 hoje), o pedido segue para o modelo como qualquer outro.
 
+Claro e escuro usam o mesmo caminho, com `press dark-mode-on` e `press dark-mode-off`. O Mac usa o SkyLight
+(privado, procurado pelo nome) e o Windows, o registro. Escolher um encerra o "Automático" do Mac.
+
 ## 7. VersaillesTestSupport
 
 Um alvo portátil, só usado pelos testes, com um fake de cada protocolo:

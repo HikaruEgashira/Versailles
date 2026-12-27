@@ -148,7 +148,7 @@ final class AppComposition {
         microphone: microphone, speakers: EngineAudioOutput(), overlay: HumanOverlay(base: HeldSpeechOverlay(base: overlay,
             answerTakesThePlace: { [weak self] in self?.invocation?.answerTakesThePlace() ?? false },
             absorb: { [weak self] state, detail in self?.invocation?.absorbSessionState(state, detail: detail) ?? false })),
-        controls: listeningVolume.controls,
+        controls: .mac(volume: listeningVolume),
         installedApplications: installedApplications,
         acceptsInput: { [weak overlay] event, point in
             overlay?.shouldInterrupt(for: event, mouseDown: point) ?? true

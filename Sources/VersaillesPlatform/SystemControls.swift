@@ -3,10 +3,42 @@ public enum SettingResult: Sendable, Equatable {
     case changed, already, unavailable, failed
 }
 
+/// The settings of this computer a request can change. One with no adapter is `unavailable`.
 public struct SystemControls: Sendable {
     public var setVolume: @Sendable (Int) async -> SettingResult
+    public var setDarkMode: @Sendable (Bool) async -> SettingResult
 
-    public init(setVolume: @escaping @Sendable (Int) async -> SettingResult = { _ in .unavailable }) {
-        self.setVolume = setVolume
+    public init(setVolume: @escaping @Sendable (Int) async -> SettingResult = { _ in .unavailable },
+                setDarkMode: @escaping @Sendable (Bool) async -> SettingResult = { _ in .unavailable }) {
+        (self.setVolume, self.setDarkMode) = (setVolume, setDarkMode)
+    }
+
+    /// Writes only what differs, and counts as done only what is read back. A system may take a while to show a change.
+    public static func settle<Value>(_ isWanted: (Value) -> Bool, read: () -> Value?, write: () -> Bool,
+                                     pause: () async -> Void = { try? await Task.sleep(for: .milliseconds(100)) }) async -> SettingResult {
+        guard let before = read() else { return .unavailable }
+        if isWanted(before) { return .already }
+        guard !Task.isCancelled, write() else { return .failed }
+        for attempt in 0..<30 {
+            if attempt > 0 { await pause() }
+            guard !Task.isCancelled else { break }
+            if let now = read(), isWanted(now) { return .changed }
+        }
+        return .failed
+    }
+
+    /// Light or dark. One that changes by itself is not yet the one asked for, even when it looks like it.
+    /// A write that fails may have ended "Automatic" on the way: `undo` puts back what was there.
+    public static func appearance(_ dark: Bool, read: () -> (isDark: Bool, isAutomatic: Bool)?, write: (Bool) -> Void,
+                                  undo: ((isDark: Bool, isAutomatic: Bool)) -> Void = { _ in },
+                                  pause: () async -> Void = { try? await Task.sleep(for: .milliseconds(100)) }) async -> SettingResult {
+        var before: (isDark: Bool, isAutomatic: Bool)?
+        let result = await settle({ $0 == (dark, false) }, read: read, write: {
+            before = read()
+            write(dark)
+            return true
+        }, pause: pause)
+        if result == .failed, let before { undo(before) }
+        return result
     }
 }

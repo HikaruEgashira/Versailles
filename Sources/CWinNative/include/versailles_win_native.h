@@ -349,6 +349,10 @@ void versailles_win_ui_update_settings(void* handle, const char* description_utf
 // Closes the Settings / setup window if open.
 void versailles_win_ui_close_settings(void* handle);
 
+// Light or dark (controls.cpp): 1 dark, 0 light, 2 when the apps and the system differ.
+int versailles_win_dark_mode(void);
+int versailles_win_set_dark_mode(int dark);
+
 #ifdef __cplusplus
 }
 #endif

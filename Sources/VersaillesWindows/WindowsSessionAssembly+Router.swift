@@ -38,7 +38,7 @@ extension WindowsSessionAssembly {
             plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: true)),
             planParser: StreamingPlanParser(configuration: StreamingPlanParserConfiguration(isWindows: true)),
             jevOnly: jevOnly,
-            settings: [.volume]
+            settings: Set(SystemSettingKind.allCases)
         )
         engine.missingDecision = models.missingDecision
         engine.shortTimeFormat = { nativeString(versailles_win_short_time_format()) }

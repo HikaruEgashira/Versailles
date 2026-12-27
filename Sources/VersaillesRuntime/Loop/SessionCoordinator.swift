@@ -11136,6 +11136,7 @@ public actor SessionCoordinator {
            canContinueGeneration(generation) {
             switch setting {
             case let .volume(percent): result = await dependencies.controls.setVolume(percent)
+            case let .darkMode(on): result = await dependencies.controls.setDarkMode(on)
             }
         } else {
             result = .failed
@@ -11149,12 +11150,24 @@ public actor SessionCoordinator {
         switch result {
         case .changed: return .continueTurn
         case .already: await presentNotice(SpokenMessages.alreadySo(), generation: generation)
-        case .unavailable:
-            await presentFailure(appText("Essa saída não tem controle de volume.", "This output has no volume control."), generation: generation)
-        case .failed:
-            await presentFailure(appText("Não consegui ajustar o volume.", "I couldn't set the volume."), generation: generation)
+        case .unavailable: await presentFailure(Self.noControl(of: setting), generation: generation)
+        case .failed: await presentFailure(Self.couldNotChange(setting), generation: generation)
         }
         return .stopTurnCleanly
+    }
+
+    private static func noControl(of setting: SystemSetting) -> String {
+        switch setting {
+        case .volume: appText("Essa saída não tem controle de volume.", "This output has no volume control.")
+        case .darkMode: appText("Não dá para mudar a aparência neste computador.", "The appearance can't be changed on this computer.")
+        }
+    }
+
+    private static func couldNotChange(_ setting: SystemSetting) -> String {
+        switch setting {
+        case .volume: appText("Não consegui ajustar o volume.", "I couldn't set the volume.")
+        case .darkMode: appText("Não consegui mudar a aparência.", "I couldn't change the appearance.")
+        }
     }
 
     private func speakReply(_ text: String, generation: UInt64) async {
