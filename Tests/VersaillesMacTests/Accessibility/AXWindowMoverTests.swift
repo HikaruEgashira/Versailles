@@ -246,14 +246,17 @@ struct AXWindowMoverTests {
         ("moved by hand", true, [placed, placed, saved, saved, saved, saved], 1, 0, true),
         ("shows late", false, [nil, nil, nil, saved, saved, saved, saved], nil, 1, true),
         ("shows late, with a key typed meanwhile", false, [nil, nil, nil, saved, saved, saved, saved], 1, 1, true),
+        ("shows late, and is taken at once", false, [nil, nil, nil, saved, saved, saved, saved], 4, 0, true),
         ("never shows", false, [nil, nil, nil], nil, 0, false),
     ] as [(String, Bool, [Rect?], Int?, Int, Bool)])
     func kept(_ how: String, isThere: Bool, readings: [Rect?], touchedAt: Int?, puts: Int, ends: Bool) {
         var index = 0, put = 0, from = 0
         // Placed, it stays there for a while, but the one that goes back twice.
         var window: Rect? { put > 0 && (how != "goes back twice" || index == from) ? placed : index < readings.count ? readings[index] : readings.last ?? nil }
+        var since = 0
         let isKept = AXWindowMover.keep(
-            isThere: isThere, at: .left, window: { window.map { ($0, Self.area) } }, isTouched: { touchedAt.map { index >= $0 } ?? false }, isOver: { _ in index > 20 },
+            isThere: isThere, at: .left, window: { window.map { ($0, Self.area) } }, appeared: { since = index },
+            isTouched: { touchedAt.map { $0 >= since && index >= $0 } ?? false }, isCancelled: { false }, passed: { Double(index) / 10 },
             put: {
                 (put, from) = (put + 1, index)
                 return true
@@ -264,12 +267,31 @@ struct AXWindowMoverTests {
     func keptByHand(isTaken: Bool, puts: Int) {
         var index = 0, put = 0
         let isKept = AXWindowMover.keep(
-            isThere: false, at: .left, window: { (saved, Self.area) }, isTouched: { isTaken && put > 0 }, isOver: { _ in index > 20 },
+            isThere: false, at: .left, window: { (saved, Self.area) }, appeared: {}, isTouched: { isTaken && put > 0 }, isCancelled: { false },
+            passed: { Double(index) / 10 },
             put: {
                 put += 1
                 return false
             }, pause: { index += 1 })
         #expect(put == puts && isKept == isTaken)
+    }
+
+    /// (whether it was placed, when it goes to its saved place, whether that is still seen to): ten readings a second, and the limit is counted from the request.
+    @Test("Nothing is done to it once its time is over, nor when it is told to stop", arguments: [(true, 5.5, true), (true, 5.9, false), (true, 7, false), (false, 11.5, true), (false, 11.9, false), (false, 13, false)])
+    func keptInTime(isThere: Bool, goes: Double, isPut: Bool) {
+        for isCancelled in [false, true] {
+            var index = 0, puts: [Double] = []
+            func passed() -> Double { Double(index) / 10 }
+            _ = AXWindowMover.keep(
+                isThere: isThere, at: .left, window: { passed() >= goes ? (saved, Self.area) : isThere ? (placed, Self.area) : nil }, appeared: {}, isTouched: { false },
+                isCancelled: { isCancelled && passed() >= goes }, passed: passed,
+                put: {
+                    puts.append(passed())
+                    return true
+                }, pause: { index += 1 })
+            #expect(puts.count == (isPut && !isCancelled ? 1 : 0) && puts.allSatisfy { $0 < AXWindowMover.limit(isThere: isThere) })
+            #expect(passed() <= AXWindowMover.limit(isThere: isThere))
+        }
     }
 
     /// (what the system keeps written about its margins, the version of macOS) and whether windows get one from the menu.

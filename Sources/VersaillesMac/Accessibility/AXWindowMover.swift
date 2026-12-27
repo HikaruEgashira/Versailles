@@ -76,13 +76,19 @@ enum AXWindowMover {
 
     /// How a window of an application that has just opened is kept in `place`: it may show late, take the place of a splash screen, or go back by itself to
     /// where it was the last time. `window`: the ordinary one in front, nil for none. `put`: places it, and says whether it got there; at most once when
-    /// it `isThere` already. False when it is not there in the end; one that the person has touched is theirs (`isTouched`).
-    static func keep(isThere: Bool, at place: WindowPlace, window: () -> (frame: Rect, area: Rect)?, isTouched: () -> Bool, isOver: (_ isThere: Bool) -> Bool,
-                     put: () -> Bool, pause: () -> Void) -> Bool {
-        var isThere = isThere, left = isThere ? 1 : 2, last: Rect?, still = 0, size: Size?
-        while !isOver(isThere) {
-            if isThere || left < 2, isTouched() { return true }
+    /// it `isThere` already. False when it is not there in the end.
+    /// One that the person has touched is theirs from then on (`isTouched`, asked since the window `appeared`), and nothing is done once `limit` has passed.
+    static func keep(isThere: Bool, at place: WindowPlace, window: () -> (frame: Rect, area: Rect)?, appeared: () -> Void, isTouched: () -> Bool,
+                     isCancelled: () -> Bool, passed: () -> Double, put: () -> Bool, pause: () -> Void) -> Bool {
+        let limit = Self.limit(isThere: isThere)
+        var isThere = isThere, hasAppeared = isThere, left = isThere ? 1 : 2, last: Rect?, still = 0, size: Size?
+        while !isCancelled(), passed() < limit {
             let seen = window(), now = seen?.frame
+            if now != nil, !hasAppeared {
+                hasAppeared = true
+                appeared()
+            }
+            if hasAppeared, isTouched() { return true }
             still = now == last ? still + 1 : 0
             last = now
             if let seen {
@@ -100,6 +106,9 @@ enum AXWindowMover {
         }
         return isThere
     }
+
+    /// In seconds from the request: how long the window is looked at, and how long one that did not show yet is waited for.
+    static func limit(isThere: Bool) -> Double { isThere ? 6 : 12 }
 
     /// On the edges of `place`, whatever its size. One as large as the whole area is on all of them, and in no place.
     private static func leans(_ window: Rect, on place: WindowPlace, in area: Rect, within tolerance: Double = tolerance) -> Bool {
@@ -250,8 +259,8 @@ extension AXMenuCommand {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    // From the request, and then from the last time it was placed.
-                    var since = ContinuousClock.now, hands = Hands()
+                    let since = ContinuousClock.now
+                    var hands = Hands()
                     func passed() -> Double { since.duration(to: ContinuousClock.now) / .seconds(1) }
                     func inFront() -> (window: AXMovableWindow, frame: Rect, area: Rect)? {
                         guard let window = AXMovableWindow(inFrontOf: pid), window.isOrdinary, let frame = window.frame,
@@ -259,17 +268,16 @@ extension AXMenuCommand {
                         return (window, frame, area)
                     }
                     continuation.resume(returning: AXWindowMover.keep(
-                        isThere: isThere, at: place, window: { inFront().map { ($0.frame, $0.area) } }, isTouched: { hands.haveTouched() },
-                        isOver: { isThere in isCancelled.withLock { $0 } || passed() > (isThere ? 6 : 12) },
+                        isThere: isThere, at: place, window: { inFront().map { ($0.frame, $0.area) } }, appeared: { hands = Hands() },
+                        isTouched: { hands.haveTouched() }, isCancelled: { isCancelled.withLock { $0 } }, passed: passed,
                         put: {
                             guard !SystemQuestion.forbidsMoving(app), let (window, _, area) = inFront() else { return false }
-                            let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+                            let deadline = min(ContinuousClock.now.advanced(by: .seconds(1)), since.advanced(by: .seconds(AXWindowMover.limit(isThere: isThere))))
                             let isThere = AXWindowMover.move(
                                 window, to: place, in: area,
                                 isTaken: { isCancelled.withLock { $0 } || hands.haveTouched() },
                                 isPastDeadline: { ContinuousClock.now >= deadline }, pause: { usleep(10_000) })
                             ShortcutTrace.log("window put again place=\(place.rawValue) there=\(isThere.map { "\($0)" } ?? "taken") after=\(Int(passed() * 1000))ms")
-                            since = ContinuousClock.now
                             // One the person took is theirs, and `isTouched` says so from now on.
                             return isThere ?? true
                         },
