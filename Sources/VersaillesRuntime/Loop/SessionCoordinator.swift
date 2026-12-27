@@ -941,6 +941,8 @@ public actor SessionCoordinator {
 
         if activeTurnTask != nil {
             await cancelActiveTurnAndWait()
+            // Asked meanwhile, a request goes on: no listening opens over it. Nor over a session that closed.
+            guard activeTurnTask == nil, !hasStopped else { return }
         }
         // A continuous loop's stop-only microphone is closed before the request microphone opens.
         if continuousRun != nil { await dependencies.stopListener?.close() }
@@ -1142,8 +1144,6 @@ public actor SessionCoordinator {
     /// note, window or tab of this same request was already created while the person spoke (live speech). The
     /// rest of the request may then be written straight into it, as when the turn's own Cmd+N ran.
     public func runTurn(transcript: Transcript, createdItemApplication: AppRef? = nil) async {
-        // Words in doubt that were left before their turn began.
-        if hasStopped, transcript.goesOn == .perhaps { return }
         await processIncomingTranscript(transcript, awaitCompletion: true, createdItemApplication: createdItemApplication)
     }
 
@@ -1591,6 +1591,8 @@ public actor SessionCoordinator {
         _ transcript: Transcript, awaitCompletion: Bool, createdItemApplication: AppRef? = nil,
         saidSince: ContinuousClock.Instant? = nil
     ) async {
+        // Words in doubt that were left before their turn began, too.
+        guard !hasStopped else { return diagnose("transcript dropped: the session is closed") }
         if transcript.isFinal { (openingToTakeBack, openingBefore) = (openingBefore.map { (transcript.id, $0) }, nil) }
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("turn dropped: session is not present")
@@ -1861,6 +1863,9 @@ public actor SessionCoordinator {
         // gate's taint tracker keeps the session-wide record).
         turnScreenInstructionScore = 0
         scoredObservationKey = nil
+
+        // It may have closed while this was read: from here on, `stop()` finds the turn and ends it.
+        guard !hasStopped else { return diagnose("transcript dropped: the session is closed") }
 
         // 4. Barge-in/new turn. Register `activeTurnTask` before the first await in this path.
         // The new root task itself cancels and waits for the previous root, preserving strict
