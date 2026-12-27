@@ -7,9 +7,8 @@ on:
     branches: [proof/pilula-preta]
   workflow_dispatch:
 
-concurrency:
-  group: proof-pill-${{ matrix.shard }}
-  cancel-in-progress: false
+permissions:
+  contents: read
 
 jobs:
   pill:
