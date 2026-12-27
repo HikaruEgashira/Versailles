@@ -99,6 +99,9 @@ struct AskedHere {
 
     // MARK: - On the screen
 
+    /// Whether only the screen has it. "Abre o Notas" may be an application, and "toca Queen" is searched for wherever it is said.
+    var isOnlyHere: Bool { isInView || !mayBeElsewhere && !named.contains { $0.page != nil } }
+
     /// Whether `screen` has it: pointed at, in its place in a list there, or by its name.
     func isOn(_ screen: AccessibilitySnapshot) -> Bool {
         // "Toca essa música", with nothing to play there, is of what was talked about before.

@@ -45,6 +45,7 @@ struct AccessibilityWindowWalk {
     private var matching = 0
     private var metPage = false
     private var searchIsMissing = false
+    private var searchCameEmpty = false
     /// The parents of the elements read from pages, whether they were read or not.
     private var holders: Set<AccessibilityHandle> = []
     /// Elements the walk may gather; raised once a page answers what it shows.
@@ -61,6 +62,9 @@ struct AccessibilityWindowWalk {
     var hasPage: Bool {
         entries.contains { entry in entry.parent.map { entries[$0].draft.rawRole == "AXWebArea" } ?? false }
     }
+
+    /// The page has things in it, and the browser named none when asked what it shows. The controls alone are never all a page shows.
+    var pageShowsNothing: Bool { searchCameEmpty && report.visible == 0 && hasPage }
 
     private var isOutOfTime: Bool { attributes.timeBudget?.isExhausted() ?? false }
 
@@ -141,6 +145,7 @@ struct AccessibilityWindowWalk {
             let isMissing = [.parameterizedAttributeUnsupported, .attributeUnsupported, .notImplemented].contains(answer.error)
             // The frames of a page answer as the page does.
             if isMissing { searchIsMissing = true }
+            if answer.found != nil, answer.error == .success, !query.controlsOnly { searchCameEmpty = true }
             if report.path == .tree {
                 report.reason = isMissing ? .noSearch : answer.found == nil ? .searchFailed : .searchEmpty
             }

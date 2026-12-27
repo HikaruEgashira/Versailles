@@ -153,6 +153,21 @@ struct VisiblePageReadingTests {
         #expect(browser.log.contains { $0.contains("path=tree") && $0.contains("reason=\(reason)") })
     }
 
+    /// A browser just opened has the page and names nothing it shows. One that shows something, does not know the question or does not answer
+    /// says nothing of the kind, and neither does a blank page.
+    @Test(arguments: [(FakePageBrowser.Search.empty, true), (.answers, false), (.missing, false), (.fails, false)])
+    func thePageThatShowsNothingIsToldApart(search: FakePageBrowser.Search, showsNothing: Bool) async throws {
+        let browser = FakePageBrowser(), blank = FakePageBrowser()
+        richWindow(browser)
+        blank.open([blank.node("AXWebArea", "Page", [])])
+        (browser.search, blank.search) = (search, search)
+        #expect(try await (browser.reader().snapshot(FakePageBrowser.observation).pageShowsNothing == true) == showsNothing)
+        #expect(try await blank.reader().snapshot(FakePageBrowser.observation).pageShowsNothing == nil)
+        var controls = FakePageBrowser.observation
+        controls.controlsOnly = true
+        #expect(try await browser.reader().snapshot(controls).pageShowsNothing == nil)
+    }
+
     @Test func anElementThatLeavesWhileThePageIsReadIsNotACut() async throws {
         let browser = FakePageBrowser()
         longPage(browser, count: 10, visible: 0..<10)

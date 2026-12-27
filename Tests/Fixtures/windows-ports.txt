@@ -40,6 +40,7 @@ FailureReportVoice.appleModel: Windows has no Apple speech model; the report omi
 [12 failure log and report]
 
 [does not apply]
+AccessibilitySnapshot.pageShowsNothing: UI Automation leaves out what is out of sight, and `offscreenLeftOut` says that it did.
 AccessibilityQuery.unlimited: UI Automation goes on from where it stopped, so no part of a page starts from its first element again.
 AgentTestRecorder.finish(paidCallLimitExceeded:): The Mac writes the default in full.
 AgentTestRecorder.finish(paidCalls:): The Mac writes the default in full.

@@ -83,6 +83,7 @@ public final class AXAccessibilityReader: AccessibilityReader, @unchecked Sendab
         var handles: [ElementID: AXUIElement]
         var truncated: Bool
         var offscreenLeftOut: Bool
+        var pageShowsNothing = false
         var report: AccessibilityReadingReport
         var focusedID: ElementID?
         var pageFingerprint: UInt64?
@@ -471,6 +472,7 @@ public final class AXAccessibilityReader: AccessibilityReader, @unchecked Sendab
 
             snapshot.windowIdentity = rootWindow.map { UInt64(CFHash($0)) }
             if traversal.offscreenLeftOut { snapshot.offscreenLeftOut = true }
+            if traversal.pageShowsNothing { snapshot.pageShowsNothing = true }
 
             var handles = traversal.handles.merging(floating.map { ($0.draft.id, $0.handle) }) { first, _ in first }
             if query.record == .beside { Self.numberApart(&snapshot, &handles) }
@@ -1639,6 +1641,7 @@ public final class AXAccessibilityReader: AccessibilityReader, @unchecked Sendab
             handles: Dictionary(uniqueKeysWithValues: elements.map { ($0.draft.id, $0.handle) }),
             truncated: walk.truncated,
             offscreenLeftOut: walk.offscreenLeftOut,
+            pageShowsNothing: walk.pageShowsNothing,
             report: report,
             focusedID: focusedID,
             pageFingerprint: walk.pageFingerprint,
