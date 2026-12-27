@@ -1328,6 +1328,7 @@ export class Settings {
         const styles = isWarning ? ['attention'] : isBare ? toggle && !(title && detail) ? ['bare', 'plain'] : ['bare'] : row.surface === 'line' ? [isProvider ? 'provider' : 'permission'] : isPermission ? ['permission'] : isProvider ? ['provider'] : isHeard ? ['surface', 'heard-card'] : word ? ['choice'] : ['surface'];
         if (row.mark) styles.push('drawn');
         if (!detail) styles.push('short');
+        if (isBare && row.controls.some(({kind}) => kind === 'tabs')) styles.push('divided');
         const {widget} = this.card(content, styles, row, toggle);
         if (word) Settings.marksWhenOn(toggle);
         return {widget, isDivided};

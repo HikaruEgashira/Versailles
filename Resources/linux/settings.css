@@ -136,6 +136,8 @@
 .panel > row.bare, .panel > row.bare:hover { --button-fill: var(--button-alone); background: transparent; box-shadow: none; border-radius: 0; padding: 4px 0; }
 .panel > row.bare.plain { padding: 0; }
 .panel > row.bare.plain .row-title, .panel > row.bare.plain .detail { font-size: var(--body); font-weight: calc(400 + var(--heavier)); color: var(--ink); }
+.panel > row.divided { margin: 4px 0 -5px; }
+.versailles buttoncontent label { font-weight: inherit; }
 .versailles .said { font-size: var(--callout); font-weight: calc(600 + var(--heavier)); }
 .versailles .links .command.link { font-size: var(--callout); font-weight: calc(550 + var(--heavier)); }
 .versailles .status.missing, .versailles .now { color: var(--ink); font-size: var(--callout); font-weight: calc(550 + var(--heavier)); }
