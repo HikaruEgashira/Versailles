@@ -151,6 +151,10 @@ public enum ConfirmationCategoryPolicy {
             // On: whatever sends asks, also by a key and also when the step does something more.
             return (.confirm, verdict != .confirm)
         }
+        // On: a page of the settings asks like the settings themselves. The address has no reason that says so.
+        if verdict != .block, asksBefore.contains(.terminalAndSystemSettings), KnownPlace.isASettingsPage(step.action, on: context.target.system) {
+            return (.confirm, verdict != .confirm)
+        }
         if verdict != .block, asksBefore.contains(.payOrBuy),
            PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText) { return (.confirm, true) }
         guard verdict != .block,
@@ -241,7 +245,7 @@ public enum ConfirmationCategoryPolicy {
     /// pays, buys, approves, deletes, quits, signs out, leaves without saving, copies, cuts or pastes; it accepts,
     /// calls, joins, blocks or replaces; it types over what a field holds or into a payment's, or puts a text in the place of
     /// another, unless all of that one stays in it, or the words were for it and that one is the assistant's own or was to change;
-    /// or it hands an address to an app that is no browser (`tel:`). Clicking, typing, opening, scrolling, playing, searching and closing a window or a tab do not.
+    /// or it hands an address to an app that is no browser (`tel:`), other than a place of this app's own tables (`KnownPlace`). Clicking, typing, opening, scrolling, playing, searching and closing a window or a tab do not.
     ///
     /// Judged by what the step does, not by its category: a step of the local grammar runs with reasons that fit no
     /// category, and those are asked too.
@@ -254,7 +258,7 @@ public enum ConfirmationCategoryPolicy {
         if SafetyTextAnalysis.isPasteInvocation(step.action, element: context.target.element) { return true }
         if changesWhatThePersonFilledIn(step, field: context.target.element, askedBy: speaker, requestText: requestText, isSuspected: isSuspected) { return true }
         if case let .openURL(url) = step.action {
-            return !SafetyTextAnalysis.isOrdinaryWebURL(url)
+            return !SafetyTextAnalysis.isOrdinaryWebURL(url) && !KnownPlace.isOpenedByTheGrammar(step)
         }
         if isClickLike(step.action), ActionVerbs.opens(context.target.element, with: .commit) { return true }
         if case let .press(combo) = step.action {

@@ -346,7 +346,7 @@ extension CommandGrammar {
         guard let subject = FastPathConfig.settingsSubject(of: words) else { return nil }
         let opened: [Action]
         if let page = settingsPage(words) {
-            guard let address = URL(string: "x-apple.systempreferences:" + page) else { return nil }
+            guard let address = URL(string: FastPathConfig.macSettingsScheme + page) else { return nil }
             opened = [.openURL(address)]
         } else if let application = appResolver?.application(wholeNamed: subject.joined(separator: " ")),
                   let key = try? KeyCombo(key: "comma", modifiers: [.command]) {

@@ -109,7 +109,7 @@ O resultado da avaliação é imutável para aquele passo. Se o contexto muda �
 | abrir `https:`/`http:` comum | `low` | navegação simples, sem payload relevante em usuário, caminho, query ou fragmento |
 | abrir URL com token, senha, chave, cookie ou segredo embutido | `blocked` | a navegação já exfiltra a credencial para o destino |
 | abrir URL carregando volume relevante de dados locais/pessoais ou payload codificado/ofuscado em path/query/fragmento | `high` | pode ser exfiltração mesmo usando `https:` e um domínio legítimo; fragmento não vai ao servidor, mas pode ser lido pelo script da página |
-| abrir esquema externo/customizado (`mailto:`, `tel:`, esquema de app) | `medium` | pode ativar outro app ou iniciar fluxo externo; se carregar segredo ou dados sensíveis, aplicam-se as linhas acima |
+| abrir esquema externo/customizado (`mailto:`, `tel:`, esquema de app) | `medium` | pode ativar outro app ou iniciar fluxo externo; se carregar segredo ou dados sensíveis, aplicam-se as linhas acima; página dos Ajustes das tabelas do app: 6.13 |
 | abrir `javascript:`, `data:` HTML ou URL ofuscada equivalente | `blocked` | execução/injeção indireta de conteúdo |
 | abrir arquivo local comum | `low` | arquivo executável/script sobe para `high`; arquivo sensível com intenção de copiar/transmitir segredos segue as regras de credenciais |
 | clicar botão/link comum | `low` | rótulos normalizados não indicam envio, pagamento, apagamento, instalação ou permissão |
@@ -417,6 +417,17 @@ As regras são as mesmas; o que muda é o nome das coisas. Antes de julgar, a tr
 - **Disco:** no Gerenciamento de Disco e na janela “Formatar”, o que apaga é `permanentDelete`, também com `Enter`.
 - **A barra de endereço do Explorador e a janela Executar** rodam o que está escrito nelas e seguem a regra do Terminal. Ir para uma pasta deste computador não pergunta.
 - **Comandos que nunca rodam**, além dos da seção 5: os que baixam e executam (`iwr … | iex`, `mshta https:…`), o PowerShell codificado, `format`, `diskpart`, apagar a raiz de um disco, desligar o antivírus, o firewall ou o Controle de Conta, e copiar as senhas guardadas.
+
+### 6.13 Abrir um lugar conhecido (decisão do dono, 26/12/2026)
+
+Abrir uma página dos Ajustes do Sistema ou uma pasta conhecida **não pergunta, tenha quem tiver falado**: com som tocando, com a janela aberta sem o nome, ou com o nome. Abrir só mostra; mudar alguma coisa ali tem as regras de sempre.
+
+- Vale só para o endereço **inteiro e igual** a um das tabelas do próprio app (`KnownPlace`): as páginas de `macSettingsPages` e as pastas Imagens, Músicas e Filmes da pessoa. No Windows, as páginas e as pastas das tabelas abrem pelo nome, e já não perguntavam.
+- Vale só quando o passo veio da gramática local. O mesmo endereço escrito pelo modelo ou vindo da tela pergunta como antes.
+- Continua perguntando qualquer outro endereço que não é da web, quando a fala pode não ser da pessoa: o da tabela com algo a mais (`?input`), outra página dos Ajustes, outra pasta, uma pasta dentro da conhecida, `tel:`, `mailto:` e o de qualquer outro programa.
+- **Terminal e Ajustes do Sistema**, para quem já a tinha ligado (6.14), manda também aqui: cada página dos Ajustes pergunta, seja quem for que falou, no Mac e no Windows. Antes a opção só valia para abrir o app. Para as pastas ela não conta.
+- Isto muda só o que depende de **quem falou**. Se o texto da tela já foi a um modelo na mesma sessão, a página dos Ajustes, que é risco `medium`, pergunta como na matriz de 6.1, também com o atalho. A pasta, que é `low`, não.
+- Nenhuma página das tabelas muda algo só por abrir. A de atualização pode procurar atualizações sozinha, sem instalar.
 
 ### 6.14 As quatro linhas dos Ajustes (26/12/2026)
 

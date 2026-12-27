@@ -412,6 +412,7 @@ public struct FastPathConfig: Sendable, Hashable, Codable {
 
     /// The pages of the System Settings of the Mac, by the name people give them (normalized), and the extension that draws each.
     /// As on Windows, no address comes from anywhere else.
+    static let macSettingsScheme = "x-apple.systempreferences:"
     static let macSettingsPages: [String: String] = [
         "wi fi": "com.apple.wifi-settings-extension",
         "wifi": "com.apple.wifi-settings-extension",
