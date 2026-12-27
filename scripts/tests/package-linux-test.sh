@@ -46,6 +46,11 @@ check "only the administrator writes it" test "$(stat -c %a "$WORK/open/usr/lib/
 check "the extension says which package it came in" python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["version-name"] != "9.8.7")' \
     "$WORK/open/usr/share/gnome-shell/extensions/versailles@versailles.dev/metadata.json"
 check "a package to try takes what is left of the last build" test -e "$OLD_BUILD"
+if command -v gjs >/dev/null; then
+    check "the pill leaves a notice of the system in sight" gjs -m "$ROOT/scripts/tests/linux-pill.js"
+else
+    echo "  SKIP: the pill needs gjs"
+fi
 # The window of Settings, with the files as they are in a clone and as the package puts them.
 if gjs -c 'imports.gi.versions.Gtk = "4.0"; imports.gi.versions.Adw = "1"; imports.gi.Adw; if (!imports.gi.Gtk.init_check()) throw new Error("no display");' >/dev/null 2>&1; then
     window_draws() { gjs -m "$1/scripts/tests/linux-settings.js" > "$WORK/log" 2>&1; }

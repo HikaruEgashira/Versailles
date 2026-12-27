@@ -48,6 +48,9 @@ public final class LinuxUIHost: @unchecked Sendable {
     /// Nobody is while the screen is locked or the extension is off.
     private var isPersonHere: Bool { lock.withLock { here } ?? shell.answersNow() }
     private let telling = NSLock()
+    private let languages: [String]
+    private var canTalk: (@Sendable () -> Bool)?
+    private var catalog: InstalledAppsCatalog?
 
     /// Says whether the person is there, as it is now: what is said last is always what holds, whoever asks and whenever the news came.
     public func tellPresence() { telling.withLock { act(isPersonHere ? .personReturned : .personLeft) } }
@@ -63,7 +66,11 @@ public final class LinuxUIHost: @unchecked Sendable {
     private struct Hint: Encodable, Sendable { var text: String, isHeard: Bool }
     private struct Words: Encodable, Sendable { var text: String?, complete = false, brief = false }
     private struct Microphone: Encodable, Sendable { var remaining: Int, total: Int, words: String?, reason: String?, ofTheSession: Bool }
-    private struct Bar: Encodable, Sendable { var voice: Bool }
+    private struct Bar: Encodable, Sendable { var voice: Bool, talk: Bool, hint: String? }
+    private struct Offer: Encodable, Sendable {
+        struct Program: Encodable, Sendable { var id: String, name: String }
+        var turn: Int, at: Int?, size: Int?, apps: [Program]
+    }
     private struct Theme: Encodable, Sendable { var theme: String }
     private struct Said: Encodable, Sendable { var `where`: String, text: String }
 
@@ -74,6 +81,7 @@ public final class LinuxUIHost: @unchecked Sendable {
 
     init(enableShell: Bool = false, languages: [String] = Locale.preferredLanguages, shell: GnomeShell) {
         self.shell = shell
+        self.languages = languages
         narration = WindowsNarration { shell.send("Say", Said(where: $0.rawValue, text: $1)) }
         // Settings may close while it is being told something: that must not end the app.
         signal(SIGPIPE, SIG_IGN)
@@ -97,7 +105,7 @@ public final class LinuxUIHost: @unchecked Sendable {
             switch message.event {
             case .window, .focus, .input, .takenBack: return false
             case let .presence(absence): here = absence == nil
-            case .action, .gesture: break
+            case .action, .gesture, .mention: break
             }
             if action == nil { early.append(message) }
             return action != nil
@@ -117,6 +125,7 @@ public final class LinuxUIHost: @unchecked Sendable {
             // The extension took everything away meanwhile.
             if absence == nil { attach() }
             tellPresence()
+        case let .mention(turn, text, caret): offerApplications(turn, text, caret)
         case .window, .focus, .input, .takenBack: break
         }
     }
@@ -232,8 +241,14 @@ public final class LinuxUIHost: @unchecked Sendable {
 
     // MARK: - Bar
 
-    public func showInvocation(focusVoice: Bool) {
-        shell.send("Bar", Bar(voice: focusVoice))
+    public func showInvocation(focusVoice: Bool) { showInvocation(focusVoice: focusVoice, defaults: .standard) }
+
+    func showInvocation(focusVoice: Bool, defaults: UserDefaults) {
+        let (canTalk, keys) = lock.withLock { (self.canTalk, shortcut) }
+        let hears = canTalk?() ?? true
+        // Asked for at each opening: the line leaves for good with the first request said with the shortcut.
+        let hint = hears ? TalkHint.line(shortcut: keys?.name, defaults: defaults, preferredLanguages: languages) : nil
+        shell.send("Bar", Bar(voice: focusVoice, talk: hears, hint: hint))
         narration.hide(.invocationBar)
     }
 
@@ -250,7 +265,25 @@ public final class LinuxUIHost: @unchecked Sendable {
         narration.show(status, on: .invocationBar)
     }
 
-    /// "Segure Ctrl+Alt+Espaço para falar", under the field. The extension does not draw it yet.
+    /// Whether there is a voice to talk with: without one the bar offers no microphone, and does not teach the shortcut.
+    public func offerTalk(_ canTalk: @escaping @Sendable () -> Bool) { lock.withLock { self.canTalk = canTalk } }
+
+    /// Which programs can be tagged in the bar with `@`.
+    public func tag(from catalog: InstalledAppsCatalog) { lock.withLock { self.catalog = catalog } }
+
+    /// The Mac's own rule: where an `@` starts a name, and which programs it may be. Nothing of what is written stays here.
+    private func offerApplications(_ turn: Int, _ text: String, _ caret: Int) {
+        guard let catalog = lock.withLock({ catalog }), let trigger = AppMentionComposer(rawText: text).activeTrigger(cursorUTF16Offset: caret) else {
+            return shell.send("Mentions", Offer(turn: turn, at: nil, size: nil, apps: []))
+        }
+        let found = AppMentionFilter(apps: catalog.snapshot()).filter(query: trigger.query)
+        // One installed a moment ago is there for the next letter.
+        if found.isEmpty { _ = catalog.resolve(name: trigger.query) }
+        shell.send("Mentions", Offer(turn: turn, at: trigger.anchorUTF16Offset, size: trigger.lengthUTF16,
+                                     apps: found.map { .init(id: $0.bundleID, name: $0.displayName) }))
+    }
+
+    /// The line under the field is worked out when the bar opens (`showInvocation`), and one said with the keys closes it.
     func invocationSetTalkHint(_ hint: String?) {}
 
     /// The theme of the bar, the pill and the answer.

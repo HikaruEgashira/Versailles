@@ -603,10 +603,11 @@ function drawGlass(cr, width, height, night) {
 // on, the glass costs nothing that can be measured.
 const Glass = GObject.registerClass(class VersaillesGuideGlass extends Gtk.Widget {
     vfunc_snapshot(snapshot) {
-        const [width, height] = [this.get_width(), this.get_height()], native = this.get_native(), {dark, high_contrast: hasContrast} = Adw.StyleManager.get_default();
+        const [width, height] = [this.get_width(), this.get_height()], native = this.get_native(), surface = native?.get_surface(), {dark, high_contrast: hasContrast} = Adw.StyleManager.get_default();
+        // Before the window is on the screen there is nothing to draw for, and being shown asks for it again.
         // All of the screen has no rim, and who asks for more contrast gets the plain paper of the window.
-        if (!width || !height || hasContrast || native.maximized || native.fullscreened) return;
-        const scale = native.get_surface().get_scale(), of = [width, height, scale, dark].join();
+        if (!width || !height || !surface || hasContrast || native.maximized || native.fullscreened) return;
+        const scale = surface.get_scale(), of = [width, height, scale, dark].join();
         if (this.of !== of) {
             const all = new Graphene.Rect().init(0, 0, width, height), strokes = new Gtk.Snapshot();
             strokes.scale(scale, scale);

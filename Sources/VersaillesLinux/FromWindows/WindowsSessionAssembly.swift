@@ -599,7 +599,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Runs one finalized text turn to completion (typed into the invocation
     /// bar path uses `FastPathEngine.typedProviderID` so it is always
     /// addressed to the assistant).
-    public func submitText(_ text: String) async {
+    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = []) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         await ensureSession()
@@ -612,7 +612,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             locale: Self.speechLocale(),
             startedAt: now,
             updatedAt: now,
-            providerID: FastPathEngine.typedProviderID
+            providerID: FastPathEngine.typedProviderID,
+            mentionedApplications: apps
         )
         // The screen is read as the bar opens, and the bar takes the keyboard: that reading has no field in focus, and "corrige o
         // texto" would find none. On the Mac the panel leaves the focus where it is.

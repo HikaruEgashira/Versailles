@@ -11,9 +11,11 @@ import {SortGroup} from 'resource:///org/gnome/shell/ui/ctrlAltTab.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {ReadingTime} from './answer.js';
+import {Bar} from './bar.js';
 import {Cursor, TargetMark} from './cursor.js';
 import {palette, symbol} from './look.js';
 import {OpenMicrophone} from './microphone.js';
+import {BAR_WIDTH, below} from './motion.js';
 import {Pill} from './pill.js';
 import {Shortcut} from './shortcut.js';
 
@@ -24,8 +26,6 @@ const STATES = [['ready', 'Pronto', 'Ready'], ['listening', 'Ouvindo', 'Listenin
 // How long the words of what went wrong, of a question back and of a refusal are there to be read, as in `PillReadingTime.swift`; and
 // those of an action that ended first, from when they can be read.
 const READ_MS = 6000, EXPLAINED_MS = 3000, ACTION_MS = 250;
-const BAR_WIDTH = 420;
-const BARS = 5;
 // As on the Mac (`NotchOverlay.render`): a question can be read before it can be answered, and a click already on its way is no answer.
 const TO_BE_READ_MS = 850;
 // The keys that press a button.
@@ -89,6 +89,10 @@ export class Interface {
         global.display.connectObject('notify::focus-window', () => this._place(), this);
         this.setTheme('system');
         Main.layoutManager.connectObject('monitors-changed', () => this._place(), this);
+        // A notice of the system comes down where the pill hangs, and it is to be read and clicked with nothing closed.
+        const later = () => this._after('notice', 0, () => this._makeRoom());
+        Main.messageTray.connectObject('notify::visible', later, this);
+        Main.messageTray.get_first_child()?.connectObject('notify::allocation', later, this);
         if (icon) this._buildIcon();
     }
 
@@ -101,9 +105,12 @@ export class Interface {
         this._access.disconnectObject(this);
         global.display.disconnectObject(this);
         this._pill.destroy();
+        this._bar.destroy();
         this._microphone.destroy();
         this._dropAnswer();
         Main.layoutManager.disconnectObject(this);
+        Main.messageTray.disconnectObject(this);
+        Main.messageTray.get_first_child()?.disconnectObject(this);
         this._icon?.destroy();
         this._layer.destroy();
     }
@@ -129,10 +136,11 @@ export class Interface {
     _button(style, label, icon, name, work) {
         const button = new St.Button({style_class: `versailles-button ${style}`, label, reactive: true, can_focus: true, accessible_name: name});
         if (icon) {
-            const drawing = new St.DrawingArea({width: 16, height: 16, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+            const side = style.includes('versailles-small') ? 14 : 16;
+            const drawing = new St.DrawingArea({width: side, height: side, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
             drawing.connect('repaint', () => {
                 const context = drawing.get_context();
-                symbol(context, icon, 16, this._colours.text);
+                symbol(context, icon, side, this._colours.text);
                 context.$dispose();
             });
             this._drawings.push(drawing);
@@ -165,7 +173,7 @@ export class Interface {
     /** For who does not see the screen: a screen reader says it. A question and a failure do not wait for what it is saying. */
     say(where, text) {
         const isUrgent = where === 'pill' && [ASKING, FAILED].includes(this._state);
-        (where === 'pill' ? this._pill.actor : this._bar).get_accessible().emit('notification', text, isUrgent ? Atk.Live.ASSERTIVE : Atk.Live.POLITE);
+        (where === 'pill' ? this._pill : this._bar).actor.get_accessible().emit('notification', text, isUrgent ? Atk.Live.ASSERTIVE : Atk.Live.POLITE);
     }
 
     /** What waits, listens or points goes at once. The rest is with the program. */
@@ -196,7 +204,7 @@ export class Interface {
     }
 
     holds(x, y) {
-        return [this._pill.actor, this._microphone.actor, this._bar].some(actor => actor.reactive && isOn(actor, x, y));
+        return [this._pill, this._microphone, this._bar, this._bar.mentions].map(({actor}) => actor).some(actor => actor.reactive && isOn(actor, x, y));
     }
 
     // MARK: Look
@@ -210,11 +218,12 @@ export class Interface {
         const isDark = this._style.get_string('color-scheme') === 'prefer-dark';
         const colours = this._colours = palette({theme: this._theme, isDesktopDark: isDark, hasContrast: this._access.get_boolean('high-contrast')});
         const looks = {'versailles-light': colours.isLight, 'versailles-dark': !colours.isLight, 'versailles-glass': colours.isGlass, 'versailles-contrast': colours.hasContrast};
-        for (const actor of [this._pill.actor, this._microphone.actor, this._bar])
+        for (const {actor} of [this._pill, this._microphone, this._bar])
             for (const [name, isOn] of Object.entries(looks)) actor[isOn ? 'add_style_class_name' : 'remove_style_class_name'](name);
         for (const drawing of this._drawings) drawing.queue_repaint();
         this._pill.paint(colours);
         this._microphone.paint(colours);
+        this._bar.paint(colours);
     }
 
     /** On the screen in use, in the middle, hanging from the panel or from the edge where there is none. Each thing under the one before. */
@@ -224,13 +233,11 @@ export class Interface {
         if (!monitor) return;
         const edge = monitor.y + (monitor === monitors[primaryIndex] && Main.panel.visible && panelBox.visible ? Math.max(0, panelBox.y + panelBox.height - monitor.y) : 0);
         const middle = Math.round(monitor.x + monitor.width / 2);
-        let under = 0;
-        const hang = actor => {
-            const [, width] = actor.get_preferred_width(-1), [, height] = actor.get_preferred_height(width);
-            actor.set_position(Math.round(middle - width / 2), edge + 36 + under);
-            under += height + 8;
-        };
-        if (this._bar.visible) hang(this._bar);
+        let under = this._underNotice(middle, edge);
+        if (this._bar.visible) {
+            this._bar.place(middle, edge + under);
+            under += this._bar.height + 8;
+        }
         const key = [middle, edge, monitor.width, under].join();
         if (this._placed !== key) {
             this._placed = key;
@@ -243,14 +250,23 @@ export class Interface {
         this._microphone.place(middle, edge + 36 + under);
     }
 
-    _appear(actor) {
-        if (!actor.visible) {
-            actor.opacity = 0;
-            actor.show();
-        }
-        actor.remove_transition('opacity');
-        actor.ease({opacity: 255, duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+    /** How much lower everything hangs while a notice of the system is there. The notice is measured where it stops, not on its way. */
+    _underNotice(middle, edge) {
+        const tray = Main.messageTray, notice = tray.get_first_child();
+        if (!tray.visible || !notice) return 0;
+        return below({left: tray.x + notice.x, top: tray.y, width: notice.width, height: notice.height}, middle, edge);
+    }
+
+    /** Goes down under a notice, and back up once it is gone. */
+    _makeRoom() {
+        const actors = [this._pill, this._microphone, this._bar].map(({actor}) => actor).filter(actor => actor.visible), before = actors.map(actor => actor.y);
         this._place();
+        actors.forEach((actor, i) => {
+            const moved = before[i] - actor.y;
+            if (!moved) return;
+            actor.translation_y += moved;
+            actor.ease({translation_y: 0, duration: 200, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        });
     }
 
     // MARK: Pill
@@ -316,21 +332,11 @@ export class Interface {
         this._reach(this._pill.actor, 'Versailles', () => { if (this._pill.hasAnswer) this._closeAnswer(); });
     }
 
-    _newMeter() {
-        const meter = new St.BoxLayout({style_class: 'versailles-meter'});
-        for (let i = 0; i < BARS; i++) meter.add_child(new St.Widget({style_class: 'versailles-level', y_align: Clutter.ActorAlign.CENTER, width: 3, height: 4}));
-        return meter;
-    }
-
     setLevel(level) {
         if (this._microphone.isOpen) return this._microphone.setLevel(level);
         if (!this._bar.visible) return this._pill.setLevel(level);
-        const meter = this._barMeter;
-        if (!meter.visible) return;
-        const loud = Math.min(1, Math.max(0, level) * 6);
-        meter.get_children().forEach((bar, i) => {
-            bar.height = 4 + Math.round(18 * loud * (1 - Math.abs(i - (BARS - 1) / 2) / BARS));
-        });
+        // A voice is far below the full scale.
+        this._bar.setLevel(Math.min(1, Math.max(0, level) * 6));
     }
 
     show(state, title, detail) {
@@ -452,7 +458,7 @@ export class Interface {
         this._dropAnswer();
         this.hideMicrophone();
         this._question = id;
-        this._voice.visible = false;
+        this._sayBar();
         this._hint = '';
         this._deadline = GLib.get_monotonic_time() / 1e6 + seconds;
         this._actionUntil = 0;
@@ -491,8 +497,7 @@ export class Interface {
 
     _endQuestion() {
         this._question = this._hand = null;
-        // Over a question, speaking would be another request in its place.
-        this._voice.visible = true;
+        this._sayBar();
         this._deny.reactive = this._approve.reactive = false;
         this._cancel('answers');
     }
@@ -604,45 +609,51 @@ export class Interface {
     // MARK: Bar
 
     _buildBar() {
-        this._bar = new St.BoxLayout({style_class: 'versailles-bar', visible: false, reactive: true, orientation: Clutter.Orientation.VERTICAL});
-        const top = new St.BoxLayout({style_class: 'versailles-row'});
-        this._barMeter = this._newMeter();
-        this._status = new St.Label({style_class: 'versailles-status', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
-        this._voice = this._button('versailles-plain', this._say('Falar', 'Speak'), null, null, () => this._tell('voice'));
-        const close = this._button('versailles-round', null, 'close', this._say('Fechar', 'Close'), () => this._cancelBar());
-        for (const actor of [this._barMeter, this._status, this._voice, close]) top.add_child(actor);
-        this._entry = new St.Entry({style_class: 'versailles-entry', hint_text: this._say('Digite aqui…', 'Type here…'), can_focus: true, x_expand: true,
-            accessible_name: this._say('Pedido', 'Request')});
+        const round = (name, says, work) => this._button('versailles-round versailles-small', null, name, says, work);
+        const talk = round(null, this._say('Ativar escuta', 'Start Listening'), () => this._tell('voice'));
+        this._bar = new Bar(this._layer, {talk, close: round('close', this._say('Fechar', 'Close'), () => this._cancelBar())},
+            {request: this._say('Pedido', 'Request'), typeHere: this._say('Digite aqui…', 'Type here…'), programs: this._say('Aplicativos', 'Applications'),
+                none: this._say('Nenhum aplicativo encontrado', 'No apps found'), suggested: this._say('Aplicativos sugeridos', 'Suggested applications')},
+            () => this._place(), {ask: asked => this._tell('mention', asked), send: () => this._send(), isOwnInput: this._isOwnInput,
+                tagged: name => this.say('bar', this._say(`Aplicativo ${name} marcado`, `Tagged ${name}`))});
+        this._entry = this._bar.entry;
+        this._entry.get_accessible().set_description(this._say('Digite @ para marcar um aplicativo. Enter envia. Escape fecha.',
+            'Type @ to tag an application. Enter sends. Escape closes.'));
         this._entry.clutter_text.connect('activate', () => {
             // Enter is a key: another program may run this without one.
-            if (Clutter.get_current_event()?.type() !== KEY_PRESS) return;
-            // Nor is a question answered before there was time to read it: the words wait for another Enter.
-            if (this._question && !this._deny.reactive) return;
-            const text = this._entry.text.trim();
-            this._stopListening();
-            // First, so that the request finds the person's program in front.
-            this.closeBar();
-            // Nor is a yes written by another program one. The question is still there.
-            if (this._question && this._isWrittenByProgram) return;
-            if (text) this._tell('text', {text});
+            if (Clutter.get_current_event()?.type() === KEY_PRESS) this._send();
         });
         this._entry.clutter_text.connect('text-changed', () => {
             // By no key: through accessibility, or from the clipboard.
             if (!this._entry.text) this._isWrittenByProgram = false;
-            else if (![KEY_PRESS, IM_COMMIT].includes(Clutter.get_current_event()?.type())) this._isWrittenByProgram = true;
+            else if (!this._bar.mentions.isWriting && ![KEY_PRESS, IM_COMMIT].includes(Clutter.get_current_event()?.type())) this._isWrittenByProgram = true;
             if (this._bar.visible && this._entry.text) this._stopListening();
+            this._sayBar();
         });
-        this._bar.add_child(top);
-        this._bar.add_child(this._entry);
-        this._layer.add_child(this._bar);
-        this._bar.accessible_role = Atk.Role.DIALOG;
-        this._bar.accessible_name = 'Versailles';
-        global.focus_manager.add_group(this._bar);
+        global.focus_manager.add_group(this._bar.actor);
     }
 
-    openBar({voice}) {
+    _send() {
+        // No question is answered before there was time to read it: the words wait for another Enter.
+        if (this._question && !this._deny.reactive) return;
+        const written = this._bar.mentions.written;
+        written.text = written.text.trim();
+        this._stopListening();
+        // First, so that the request finds the person's program in front.
+        this.closeBar();
+        // Nor is a yes written by another program one. The question is still there.
+        if (this._question && this._isWrittenByProgram) return;
+        if (written.text) this._tell('text', written);
+    }
+
+    /** The programs that what follows an `@` may be. */
+    offerApplications(found) { if (this._bar.visible) this._bar.mentions.offer(found); }
+
+    /** `talk`: there is a voice to talk with. `hint`: how to, without the button. */
+    openBar({voice, talk = true, hint = null}) {
         if (this._bar.visible) return;
         this._barHears = voice;
+        this._barTalks = {talk, hint};
         this._entry.text = '';
         this._isWrittenByProgram = false;
         this._setBarListening(false);
@@ -654,7 +665,8 @@ export class Interface {
             this._keysMoved();
         }
         this.hideMicrophone();
-        this._appear(this._bar);
+        this._bar.open();
+        this._place();
         // Or nothing of what is pressed is seen here before it gets where it goes.
         this._layer.reactive = true;
         this._grab = Main.pushModal(this._layer, {actionMode: Shell.ActionMode.POPUP});
@@ -662,6 +674,10 @@ export class Interface {
         this._layer.connectObject('captured-event', (_l, event) => {
             if ([KEY_PRESS, KEY_RELEASE].includes(event.type()) && this._shortcut.isLeftOver(event)) return Clutter.EVENT_STOP;
             if (event.type() === KEY_PRESS && isVirtual(event)) this._isWrittenByProgram = true;
+            if (event.type() === KEY_PRESS && this._bar.mentions.takes(event)) return Clutter.EVENT_STOP;
+            // While the bar has every key, the desktop does not see this one, and the buttons would be out of reach.
+            if (event.type() === KEY_PRESS && [Clutter.KEY_Tab, Clutter.KEY_ISO_Left_Tab].includes(event.get_key_symbol())
+                && global.focus_manager.navigate_from_event(event)) return Clutter.EVENT_STOP;
             const outside = event.type() === Clutter.EventType.BUTTON_PRESS && !this.holds(...event.get_coords());
             const escape = event.type() === Clutter.EventType.KEY_PRESS && event.get_key_symbol() === Clutter.KEY_Escape;
             if (!outside && !escape) return Clutter.EVENT_PROPAGATE;
@@ -686,11 +702,11 @@ export class Interface {
         if (!this._bar.visible) return;
         this._layer.disconnectObject(this);
         this._layer.reactive = false;
+        // The keyboard goes back with it to the window that had it.
         if (this._grab) Main.popModal(this._grab);
         this._grab = null;
         // At once: a bar on its way out would still be there for the program's first look at the screen.
-        this._bar.remove_all_transitions();
-        this._bar.hide();
+        this._bar.close();
         this._place();
     }
 
@@ -708,14 +724,26 @@ export class Interface {
 
     _setBarListening(on, problem) {
         this._listening = on;
-        this._barMeter.visible = on;
-        this._status.text = problem || (on ? this._say('Ouvindo. Fale ou digite.', 'Listening. Speak or type.')
-            : this._say('Pronto. Fale ou digite.', 'Ready. Speak or type.'));
+        this._barSays = problem || null;
+        this._sayBar();
         // Typed before the microphone opened.
         if (on && this._entry.text) this._stopListening();
     }
 
-    setBarStatus(text) { this._status.text = text; }
+    setBarStatus(text) {
+        this._barSays = text;
+        this._sayBar();
+    }
+
+    /** As on the Mac (`InvocationEditor.title`): who types is told nothing of the microphone, and over a question to speak would be another request. */
+    _sayBar() {
+        const isTyping = !!this._entry.text || !this._barHears, {talk, hint} = this._barTalks ?? {};
+        const title = this._entry.text ? null : this._barSays;
+        // While the microphone is on its way there is nothing to offer yet.
+        this._bar.say({hears: !!this._listening, offersTalk: !!talk && (isTyping || !!this._barSays) && !this._listening && !this._question, hint,
+            title: title || (this._listening ? this._say('Ouvindo', 'Listening') : isTyping ? this._say('Digite seu pedido', 'Type your request')
+                : this._say('Pronto. Fale ou digite.', 'Ready. Speak or type.'))});
+    }
 
     // MARK: Keys and icon
 

@@ -155,7 +155,8 @@ Cada mensagem é um objeto JSON:
 | `takenBack` | nada; `about` diz qual mensagem deixou de valer | sempre | ninguém ainda |
 | `key`, `click`, `escape` | `x`, `y` | sempre | extensão, depois de `Watch` |
 | `approved`, `denied` | `id` da pergunta | `approved`, o que resta do prazo dela | pílula |
-| `shortcut`, `voice`, `text` (`text`) | | 2 s, 2 s e 30 s | menu e barra |
+| `shortcut`, `voice`, `text` (`text`, `apps`) | `apps`: os programas marcados com `@`, com `id` e `name`, na ordem em que estão no texto. Cada um ocupa um U+FFFC em `text` | 2 s, 2 s e 30 s | menu e barra |
+| `mention` | `turn`, `text` e `caret`: o que está escrito na barra, quando há um `@` antes do cursor, contado em UTF-16. O app responde com o método `Mentions`: o mesmo `turn`, onde está o `@` e até seis programas | sempre | barra |
 | `stop`, `quit`, `settings`, `welcome`, `opened`, `quiet`, `cancelled` | nada | sempre | pílula, barra e menu |
 
 `ShellMessage.swift` lê as mensagens e `ShellInbox` aplica as regras de validade e de ordem: uma soltura só chega se o aperto dela chegou. O que acontece antes de o app fazer o primeiro pedido espera por ele, e chega com a hora em que aconteceu. Quem depende das mensagens não precisa do GNOME para testar: `FakeShell`, em `Tests/VersaillesLinuxTests`, é a outra ponta de um canal de verdade, responde o que o teste disser e manda qualquer mensagem da tabela, inclusive as que a extensão ainda não manda.

@@ -300,9 +300,9 @@ extension WindowsSessionAssembly {
                 // Who types instead lets the part that runs end. Who closed the bar stops it too (`closeTheRequest`).
                 if !isTyping { await voiceOfTheSession?.live?.leave() }
             }
-        case .invocationTextSubmitted(let text):
+        case let .invocationTextSubmitted(text, apps):
             voiceSession.closes()
-            Task { await submitText(text) }
+            Task { await submitText(text, mentioning: apps) }
         case .invocationVoiceToggle:
             let closings = voiceSession.pressBegins(tail)
             Task { await toggleListening(closings) }

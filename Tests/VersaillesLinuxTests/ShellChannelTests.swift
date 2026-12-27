@@ -35,6 +35,15 @@ struct ShellMessageTests {
         #expect(event("text", #"{"text":"abra a Calculadora"}"#) == .action(.invocationTextSubmitted("abra a Calculadora")))
     }
 
+    @Test("The programs tagged in what was typed come with it, and it reads as a person says it")
+    func tagged() {
+        let notes = MentionedApplication(bundleID: "org.example.Notas", displayName: "Notas")
+        #expect(event("text", #"{"text":"abre \ufffc agora","apps":[{"id":"org.example.Notas","name":"Notas"}]}"#)
+            == .action(.invocationTextSubmitted("abre @Notas agora", mentioning: [notes])))
+        #expect(event("mention", #"{"turn":3,"text":"abre @no","caret":8}"#) == .mention(turn: 3, text: "abre @no", caret: 8))
+        #expect(event("mention", #"{"turn":3,"text":"abre @no"}"#) == nil)
+    }
+
     @Test("A window that opened comes with all the shell knows of it")
     func window() throws {
         let opened = event("window", """

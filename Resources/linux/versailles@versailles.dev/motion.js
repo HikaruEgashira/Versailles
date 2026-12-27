@@ -3,6 +3,25 @@
 
 /** The capsule's own height, and its width as it lands. */
 export const CAPSULE = 56;
+/** How far under the edge the capsule stops. */
+export const FALL = 36;
+export const MOST_WIDE = 640;
+
+export const BAR_WIDTH = 420;
+/** Where the person types: its width with its outline, and what is around the words. */
+export const FIELD = {width: 392, padding: 12, above: 10};
+
+/** As high as its words, from one line to where it scrolls instead. */
+export const fieldHeight = words => Math.min(132, Math.max(46, words));
+
+/** How much lower what hangs from `edge`, around `middle`, has to be for a notice of the system to be read and clicked above it. */
+export function below(notice, middle, edge) {
+    const bottom = notice.top + notice.height, half = MOST_WIDE / 2;
+    const isBeside = notice.left >= middle + half || notice.left + notice.width <= middle - half;
+    // Of a screen above this one, or below it.
+    const isElsewhere = bottom <= edge || notice.top > edge + FALL + CAPSULE;
+    return !notice.height || isBeside || isElsewhere ? 0 : Math.max(0, bottom + 12 - edge - FALL);
+}
 
 const within = (value, least, most) => Math.min(most, Math.max(least, value));
 

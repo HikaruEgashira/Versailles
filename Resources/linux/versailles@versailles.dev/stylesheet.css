@@ -1,26 +1,8 @@
-/* The pill draws itself (`pill.js`), with the colours of `look.js`. The numbers here are the same ones. */
-.versailles-bar { width: 420px; border-radius: 28px; padding: 12px 14px 14px 16px; spacing: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }
-.versailles-row { spacing: 10px; }
-
-.versailles-bar.versailles-dark { background-color: #0a1128; color: #ffffff; border: 1px solid rgba(169, 237, 255, 0.35); }
-.versailles-bar.versailles-dark.versailles-glass { background-color: #1b202b; border-color: rgba(255, 255, 255, 0.3); }
-.versailles-bar.versailles-light { background-color: #ebeff6; color: #101b30; border: 1px solid rgba(22, 42, 77, 0.2); }
-.versailles-bar.versailles-light.versailles-glass { background-color: #f0f2f7; }
-.versailles-contrast.versailles-bar { border-width: 2px; }
-.versailles-contrast.versailles-dark { border-color: rgba(255, 255, 255, 0.9); }
-.versailles-contrast.versailles-light { border-color: rgba(16, 27, 48, 0.72); }
-
-.versailles-status { font-size: 13px; }
-.versailles-dark .versailles-status { color: rgba(255, 255, 255, 0.76); }
-.versailles-light .versailles-status { color: #354866; }
-
-.versailles-meter { spacing: 3px; height: 24px; }
-.versailles-level { border-radius: 2px; background-color: #3a8bff; }
-
+/* The pill, the answer and the bar draw themselves (`glass.js`), with the colours of `look.js`. The numbers here are the same ones. */
 .versailles-button { font-weight: 500; font-size: 14px; border-radius: 18px; padding: 0 4px; height: 36px; }
 .versailles-button:active { opacity: 0.7; }
 .versailles-round { padding: 0; width: 36px; }
-.versailles-bar .versailles-plain { padding: 0 14px; }
+.versailles-small { border-radius: 14px; }
 .versailles-dark .versailles-round, .versailles-dark .versailles-plain { background-color: rgba(255, 255, 255, 0.14); color: #ffffff; }
 .versailles-dark .versailles-round:hover, .versailles-dark .versailles-plain:hover { background-color: rgba(255, 255, 255, 0.27); }
 .versailles-dark.versailles-glass .versailles-round, .versailles-dark.versailles-glass .versailles-plain { border: 1px solid rgba(255, 255, 255, 0.22); }
@@ -41,13 +23,24 @@
 
 .versailles-dark .versailles-button:focus { box-shadow: 0 0 0 2px #ffffff; }
 .versailles-light .versailles-button:focus { box-shadow: 0 0 0 2px #101b30; }
+/* What is around these would be seen through them, and hide their sign. */
+.versailles-dark .versailles-round:focus, .versailles-dark .versailles-plain:focus { box-shadow: inset 0 0 0 2px #ffffff; }
+.versailles-light .versailles-round:focus, .versailles-light .versailles-plain:focus { box-shadow: inset 0 0 0 2px #101b30; }
 
-.versailles-entry { border-radius: 14px; padding: 10px 14px; font-size: 14px; }
-.versailles-dark .versailles-entry { background-color: rgba(255, 255, 255, 0.10); color: #ffffff; }
-.versailles-light .versailles-entry { background-color: rgba(16, 27, 48, 0.065); color: #101b30; }
+.versailles-field { border-radius: 14px; border: 1px solid transparent; padding: 9px 0; }
+.versailles-light .versailles-field { background-color: rgba(16, 27, 48, 0.065); border-color: rgba(19, 85, 184, 0.45); }
+.versailles-dark .versailles-field { background-color: rgba(255, 255, 255, 0.10); border-color: rgba(169, 237, 255, 0.65); }
+.versailles-contrast.versailles-light .versailles-field { border-color: rgba(16, 27, 48, 0.72); }
+.versailles-contrast.versailles-dark .versailles-field { border-color: rgba(169, 237, 255, 0.95); }
 
-.versailles-dark .versailles-entry StLabel.hint-text { color: rgba(255, 255, 255, 0.55); }
-.versailles-light .versailles-entry StLabel.hint-text { color: rgba(16, 27, 48, 0.62); }
+/* The field is what is around it: the Shell's own outline would be a second one. */
+.versailles-entry, .versailles-entry:hover, .versailles-entry:focus { background-color: transparent; border: none; box-shadow: none; border-radius: 0; margin: 0; padding: 2px 13px; font-size: 16px; }
+.versailles-light .versailles-entry { color: #101b30; caret-color: #1152b5; }
+.versailles-dark .versailles-entry { color: #ffffff; caret-color: #a9edff; }
+.versailles-light .versailles-entry StLabel.hint-text { color: #354866; }
+.versailles-dark .versailles-entry StLabel.hint-text { color: rgba(255, 255, 255, 0.76); }
+.versailles-light.versailles-glass .versailles-entry StLabel.hint-text { color: #1f2f49; }
+.versailles-dark.versailles-glass .versailles-entry StLabel.hint-text { color: rgba(255, 255, 255, 0.9); }
 
 /* Over the words of the answer, for who copies it with the keyboard. */
 .versailles-dark .versailles-words:focus { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.8); border-radius: 28px; }

@@ -79,13 +79,13 @@ export class Development {
             const ui = extension._ui;
             Main.layoutManager.uiGroup.insert_child_below(behind, ui._layer);
             // The glass, too, must see only the wall, never a window on the developer's desktop.
-            for (const piece of [ui._pill, ui._microphone]) piece._glass.wall = behind;
+            for (const piece of [ui._pill, ui._microphone, ui._bar]) piece._glass.wall = behind;
             for (const step of JSON.parse(scene)) {
                 if (typeof step === 'number') await later(step);
                 else if (DRAWS.has(step[0])) extension.call(nobody, ...step);
                 else throw new Error(`${step[0]} draws nothing`);
             }
-            const places = Object.fromEntries([['pill', ui._pill.actor], ['microphone', ui._microphone.actor], ['bar', ui._bar], ['arrow', ui._cursor._sprite], ['target', ui._target._box]].filter(([, a]) => a.visible).map(([name, a]) => {
+            const places = Object.fromEntries([['pill', ui._pill.actor], ['microphone', ui._microphone.actor], ['bar', ui._bar.actor], ['arrow', ui._cursor._sprite], ['target', ui._target._box]].filter(([, a]) => a.visible).map(([name, a]) => {
                 const [x, y] = a.get_transformed_position(), [width, height] = a.get_transformed_size();
                 return [name, {x, y, width, height, opacity: a.opacity}];
             }));

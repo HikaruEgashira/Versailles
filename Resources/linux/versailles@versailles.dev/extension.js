@@ -445,6 +445,7 @@ const METHODS = {
     Bar(options, program) { this._shown(program)?.openBar(options); },
     GiveWay(_none, program) { return this._shown(program)?.giveWay() ?? true; },
     CloseBar(_none, program) { this._shown(program)?.closeBar(); },
+    Mentions(found, program) { this._shown(program)?.offerApplications(found); },
     BarStatus({text}, program) { this._shown(program)?.setBarStatus(text); },
     Theme({theme}, program) { this._shown(program)?.setTheme(theme); },
     Shortcut(keys, program) { return this._shown(program)?.setShortcut(keys) ?? false; },

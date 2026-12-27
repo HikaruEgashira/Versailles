@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 import {Settings, installStyle} from '../../Resources/linux/settings-view.js';
-import {gleam, keysIn} from '../../Resources/linux/settings-art.js';
+import {gleam, guideGlass, keysIn} from '../../Resources/linux/settings-art.js';
 import {Rows, placesMoved} from '../../Resources/linux/settings-rows.js';
 
 Adw.init();
@@ -199,8 +199,26 @@ draw(`window\tExample\npage\tkeys\tKeys\npage\tvoices\tVoices\nrow\tTest\nbutton
 check(least() > 320 && window.width_request === least(), 'The window is as wide as its widest row at least');
 draw(noField('l'), 'keys');
 // The toolkit ends the program when it lays the buttons at the bottom in less than they take.
+const complaints = [];
+GLib.log_set_writer_func((_level, fields) => {
+    const message = new TextDecoder().decode(fields.MESSAGE);
+    if (message.includes('size_allocate')) complaints.push(message);
+    return GLib.LogWriterOutput.HANDLED;
+});
 window.content.allocate(1, 554, -1, null);
+GLib.log_set_writer_default();
+check(!complaints.length, `Nothing is laid in less than no room: ${complaints}`);
 window.content.allocate(864, 554, -1, null);
+
+// The glass can be asked to draw before its window is on the screen, or with no window at all.
+for (const isInside of [false, true]) {
+    const all = guideGlass(new Gtk.Label({label: 'Inside'})), glass = all.get_child(), around = isInside ? new Gtk.Window({child: all}) : null;
+    all.allocate(400, 300, -1, null);
+    const snapshot = new Gtk.Snapshot();
+    glass.vfunc_snapshot(snapshot);
+    check(glass.get_width() === 400 && !snapshot.to_node(), 'It waits for the window');
+    around?.destroy();
+}
 
 // The rim of the guide shines most where its edge looks at the light, and what is inside it does not.
 check(gleam(516, 1, 0, -1, 1) > 0.8 && gleam(60, 1, 0, -1, 1) < 0.4 && gleam(516, 24, 0, -1, 24) < 0.001, 'The rim shines over its light');

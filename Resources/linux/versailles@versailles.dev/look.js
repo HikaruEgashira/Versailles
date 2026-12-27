@@ -24,12 +24,16 @@ export function palette({theme, isDesktopDark, hasContrast}) {
     const pick = (light, dark, lightGlass = light, darkGlass = dark) => isGlass ? isLight ? lightGlass : darkGlass : isLight ? light : dark;
     const translucent = !hasContrast;
     const word = isLight ? NIGHT : 0xffffff;
+    /** A colour of what the person points at: by day, by night and with more contrast. */
+    const chosen = (day, night, dayContrast, nightContrast) => hasContrast ? isLight ? ink(NIGHT, dayContrast) : ink(ACTION, nightContrast)
+        : isLight ? ink(0x1355b8, day) : ink(ACTION, night);
     return {
         isLight, isGlass, hasContrast, translucent,
         body: isGlass ? null : isLight ? [0xf4f7fb, 0xebeff6, 0xe3e9f3] : [0x142449, 0x060b1c, 0x141335],
         glass: ink(isLight ? 0xf0f2f7 : 0x1b202b),
         light: isLight ? white(translucent ? 0.4 : 0.38) : ink(0x639eff, translucent ? 0.35 : 0.28),
         text: ink(word),
+        prompt: pick(ink(0x354866), white(0.76), ink(0x1f2f49), white(0.9)),
         detail: ink(pick(0x15468c, ACTION, 0x0b3270, 0xc4f2ff)),
         failed: ink(pick(0xb51532, 0xff9caf, 0x9e0f29)),
         paused: ink(isLight ? 0x33486e : 0xb9cbff),
@@ -37,8 +41,7 @@ export function palette({theme, isDesktopDark, hasContrast}) {
         accent: ink(isLight ? 0x1152b5 : ACTION),
         meterAccent: ink(isLight ? 0x1254bf : ACTION),
         meter: (isLight ? [0x0e47b0, 0x176ae0, 0x2382eb] : [0xffffff, REFLECTION, 0x7096ff]).map(rgb => ink(rgb)),
-        ring: isLight ? [ink(0x0f4ec4), ink(0x2478f0), null, ink(0x5d62e6), ink(0x3540b8), null, ink(0x0f4ec4)]
-            : [ink(ACTION), ink(0x228bff), null, ink(0xb7b6ff), ink(0x6760ff), null, ink(ACTION)],
+        ring: [ink(ACTION), ink(0x228bff), null, ink(0xb7b6ff), ink(0x6760ff), null, ink(ACTION)],
         borderWidth: hasContrast ? 2 : isGlass ? 1.2 : 1,
         border: hasContrast ? {
             stops: isGlass ? [isLight ? ink(0x0e1729, 0.72) : white(0.9), isLight ? ink(0x0e1729, 0.59) : white(0.74)]
@@ -48,6 +51,8 @@ export function palette({theme, isDesktopDark, hasContrast}) {
         // How far each shadow spreads, how far down it falls, and its colour.
         shadows: [[32, 12, pick(ink(0x0c1a36, 0.18), ink(0x03153d, 0.31), ink(0, 0.16), ink(0, 0.3))],
             [8, 4, pick(ink(0x0c1a36, 0.1), ink(0x04194a, 0.21), ink(0, 0.08), ink(0, 0.18))]],
+        tag: {fill: isLight ? ink(0x1355b8, translucent ? 0.11 : 0.14) : ink(ACTION, translucent ? 0.18 : 0.24), border: chosen(0.24, 0.36, 0.68, 0.92)},
+        row: {fill: isLight ? ink(0x1355b8, translucent ? 0.13 : 0.16) : ink(ACTION, translucent ? 0.19 : 0.24), border: chosen(0.28, 0.38, 0.65, 0.88)},
         markShadow: isLight ? [ink(0x0e2247, 0.22), 3] : [ink(0x398aff, 0.6), 6],
     };
 }
@@ -72,9 +77,27 @@ export function capsule(context, x, y, width, height, radius) {
     context.closePath();
 }
 
-/** The surface of the pill, the bar and the answer, with its outline. */
-export function surface(context, width, height, colours, radius = CAPSULE / 2) {
-    capsule(context, 0, 0, width, height, radius);
+/** The corners of the Mac's windows, which turn little by little (`RoundedCornerStyle.continuous`): `capsule` where they do not fit. */
+export function smooth(context, x, y, width, height, radius) {
+    if (Math.min(width, height) < 2 * 1.52866 * radius) {
+        capsule(context, x, y, width, height, radius);
+        return;
+    }
+    // One corner, from the side at its left on: how far each point is from its two sides, in radii.
+    const turn = [[[1.08849, 0], [0.86841, 0], [0.63149, 0.07491]], [[0.37282, 0.16906], [0.16906, 0.37282], [0.07491, 0.63149]], [[0, 0.86841], [0, 1.08849], [0, 1.52866]]];
+    const [right, bottom] = [x + width, y + height], from = 1.52866 * radius;
+    context.newPath();
+    context.moveTo(right - from, y);
+    for (const place of [(a, b) => [right - a, y + b], (a, b) => [right - b, bottom - a], (a, b) => [x + a, bottom - b], (a, b) => [x + b, y + a]]) {
+        context.lineTo(...place(from, 0));
+        for (const curve of turn) context.curveTo(...curve.flatMap(([a, b]) => place(a * radius, b * radius)));
+    }
+    context.closePath();
+}
+
+/** The surface of the pill, the bar and the answer, with its outline. `shape`: how its corners turn. */
+export function surface(context, width, height, colours, radius = CAPSULE / 2, shape = capsule) {
+    shape(context, 0, 0, width, height, radius);
     if (colours.body) {
         const amounts = colours.isLight ? [0.84, 0.88, 0.85] : [0.9, 0.96, 0.91];
         context.setSource(down(height, colours.body.map((rgb, i) => ink(rgb, colours.translucent ? amounts[i] : 1))));
@@ -88,7 +111,7 @@ export function surface(context, width, height, colours, radius = CAPSULE / 2) {
     }
     context.fill();
     const {stops, isAcross} = colours.border, line = colours.borderWidth;
-    capsule(context, line / 2, line / 2, width - line, height - line, radius - line / 2);
+    shape(context, line / 2, line / 2, width - line, height - line, radius - line / 2);
     context.setSource(isAcross ? blend(new Cairo.LinearGradient(0, 0, width, height), stops) : down(height, stops));
     context.setLineWidth(line);
     context.stroke();
@@ -222,11 +245,13 @@ export function symbol(context, name, side, colour) {
         capsule(context, -6, -6, 12, 12, 3);
         context.fill();
     } else if (name === 'close') {
+        // 14 points and medium in a square of 16, 13 and regular in a smaller one.
+        const reach = side < 16 ? 4.4 : 4.8;
         for (const way of [1, -1]) {
-            context.moveTo(-4.8, -4.8 * way);
-            context.lineTo(4.8, 4.8 * way);
+            context.moveTo(-reach, -reach * way);
+            context.lineTo(reach, reach * way);
         }
-        context.setLineWidth(1.5);
+        context.setLineWidth(side < 16 ? 1.3 : 1.5);
         context.stroke();
     } else if (name === 'copy') {
         context.setLineWidth(1.8);
@@ -238,6 +263,25 @@ export function symbol(context, name, side, colour) {
         context.moveTo(-8.5, -5.5);
         context.lineTo(-8.5, 0.5);
         context.arcNegative(-5.5, 0.5, 3, Math.PI, 0.6 * Math.PI);
+        context.stroke();
+    } else if (name === 'enter') {
+        // Down from the end of the line above, and back to the beginning of the next one.
+        context.setLineWidth(1.4);
+        context.moveTo(0.4, -3.6);
+        context.lineTo(3.6, -3.6);
+        context.curveTo(4.6, -3.6, 5.2, -3, 5.2, -2);
+        context.lineTo(5.2, 0);
+        context.curveTo(5.2, 1, 4.6, 1.6, 3.6, 1.6);
+        context.lineTo(-4.8, 1.6);
+        context.moveTo(-2.2, -1);
+        context.lineTo(-4.8, 1.6);
+        context.lineTo(-2.2, 4.2);
+        context.stroke();
+    } else if (name === 'search') {
+        context.setLineWidth(1.4);
+        context.arc(-1.1, -1.1, 4.9, 0, 2 * Math.PI);
+        context.moveTo(2.6, 2.6);
+        context.lineTo(6.2, 6.2);
         context.stroke();
     } else if (name === 'copied') {
         context.arc(0, 0, 10, 0, 2 * Math.PI);

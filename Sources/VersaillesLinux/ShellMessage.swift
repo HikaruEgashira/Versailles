@@ -40,6 +40,9 @@ struct ShellMessage: Equatable, Sendable {
         case focus(window: UInt64?, takesText: Bool)
         case input(Input, at: Point?)
         case action(WindowsUIAction)
+        /// What is written in the bar up to `caret`, when there is an `@` in it: which programs to offer (`LinuxUIHost.tag`). Both count in
+        /// UTF-16 units, with one `AppMentionComposer.attachmentScalar` for each program already tagged.
+        case mention(turn: Int, text: String, caret: Int)
         /// What the message it is about said does not hold any more.
         case takenBack
     }
@@ -70,7 +73,8 @@ private extension ShellMessage.Event {
 
 extension ShellMessage: Decodable {
     private enum Key: CodingKey { case version, id, at, until, about, kind, details }
-    private enum Detail: CodingKey { case phase, here, why, change, id, window, takesText, x, y, text }
+    private enum Detail: CodingKey { case phase, here, why, change, id, window, takesText, x, y, text, apps, turn, caret }
+    private struct Tagged: Decodable { var id: String, name: String }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
@@ -100,7 +104,14 @@ extension ShellMessage: Decodable {
         case "stop": event = .action(.stopRequested)
         case "approved", "denied": event = .action(.confirmationResolved(requestID: try details.decode(String.self, forKey: .id), approved: kind == "approved"))
         case "shortcut": event = .action(.hotkeyPressed)
-        case "text": event = .action(.invocationTextSubmitted(try details.decode(String.self, forKey: .text)))
+        case "text":
+            let tagged = try details.decodeIfPresent([Tagged].self, forKey: .apps) ?? []
+            let written = AppMentionComposer(rawText: try details.decode(String.self, forKey: .text),
+                                             mentions: tagged.map { MentionedApplication(bundleID: $0.id, displayName: $0.name) })
+            event = .action(.invocationTextSubmitted(written.serializedText, mentioning: written.mentions))
+        case "mention":
+            event = .mention(turn: try details.decode(Int.self, forKey: .turn), text: try details.decode(String.self, forKey: .text),
+                             caret: try details.decode(Int.self, forKey: .caret))
         case "voice": event = .action(.invocationVoiceToggle)
         case "settings": event = .action(.openSettings)
         case "welcome": event = .action(.openOnboarding)

@@ -451,10 +451,11 @@ function takesMany(field, adder) {
 export class Settings {
     constructor(app) {
         this.stack = new Gtk.Stack({transition_duration: SHELL.pageTurn});
-        this.tabs = new Gtk.Box({spacing: 1, halign: Gtk.Align.CENTER, accessible_role: Gtk.AccessibleRole.TAB_LIST, css_classes: ['tabs']});
+        // The room around the names of the pages is inside of what scrolls: around it, a narrow window would leave it less than nothing.
+        this.tabs = new Gtk.Box({spacing: 1, halign: Gtk.Align.CENTER, accessible_role: Gtk.AccessibleRole.TAB_LIST, css_classes: ['tabs'],
+            margin_top: 20, margin_bottom: 20, margin_start: 20, margin_end: 20});
         this.strip = new Gtk.ScrolledWindow({
             child: this.tabs, vscrollbar_policy: Gtk.PolicyType.NEVER, hscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
-            css_classes: ['strip'],
         });
         this.strip.get_child().scroll_to_focus = true;
         this.tabs.connect('map', () => {

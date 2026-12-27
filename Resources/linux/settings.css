@@ -87,7 +87,6 @@
 .versailles :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* SetupTabs */
-.strip { padding: 20px; }
 .tabs { background: var(--tab-fill); padding: 4px; border-radius: var(--capsule); }
 .tabs button {
     min-height: 30px;

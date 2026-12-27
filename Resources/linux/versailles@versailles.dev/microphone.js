@@ -5,7 +5,7 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
-import {Glass, reach} from './glass.js';
+import {Glass, reach, typeset} from './glass.js';
 import {capsule, css, microphone, shaded, voice} from './look.js';
 import {ease, spring} from './motion.js';
 
@@ -23,7 +23,7 @@ export class OpenMicrophone {
         this.actor = new St.Button({visible: false, can_focus: true, layout_manager: new Clutter.FixedLayout(), height: HEIGHT,
             accessible_name: say('Microfone aberto. Clique para encerrar.', 'Microphone open. Click to end.')});
         this.actor.connect('clicked', end);
-        this._glass = new Glass(this.actor, [WIDE, HEIGHT], HEIGHT / 2, [[28, 9], [8, 3]]);
+        this._glass = new Glass(this.actor, [WIDE, HEIGHT], HEIGHT / 2, {shadows: [[28, 9], [8, 3]]});
         this._ring = this._drawing(8 - GLOW, RING + 2 * GLOW, context => this._drawRing(context));
         this._words = new St.Widget({layout_manager: new Clutter.FixedLayout(), x: LEFT, height: HEIGHT});
         [this._title, this._detail] = [new St.Label(), new St.Label()];
@@ -142,13 +142,8 @@ export class OpenMicrophone {
     }
 
     _measure(text, size, weight, width = -1) {
-        const layout = this.actor.create_pango_layout(text), font = this.actor.get_theme_node().get_font().copy();
-        font.set_absolute_size(size * Pango.SCALE);
-        font.set_weight(weight);
-        layout.set_font_description(font);
-        layout.set_wrap(Pango.WrapMode.WORD_CHAR);
-        layout.set_width(width < 0 ? -1 : width * Pango.SCALE);
-        return [...layout.get_pixel_size(), layout.get_line_count()];
+        const {layout, size: [wide, high]} = typeset(this.actor, text, size, weight, width);
+        return [wide, high, layout.get_line_count()];
     }
 
     _draw() {

@@ -16,7 +16,7 @@ struct EditorInFront: Observer {
 }
 
 /// Keeps what it is asked to do, and does nothing.
-private actor HandsThatOnlyCount: StepExecutor {
+actor HandsThatOnlyCount: StepExecutor {
     private(set) var actions: [Action] = []
     func executeStep(_ step: ActionStep, approvedTarget: ScreenElement?) async -> ActionExecutionResult {
         actions.append(step.action)
@@ -67,6 +67,23 @@ private actor HandsThatOnlyCount: StepExecutor {
         #expect(transport.recordedRequests().isEmpty == isLocal)
         let says = overlay.recordedStates().compactMap(\.detail).contains { $0.contains(SpokenMessages.localModeOnly()) }
         #expect(says == isLocal, "it says why it does no more, and where to change it")
+    }
+
+    /// Two programs of one name: only the tag says which.
+    @Test func theProgramTaggedInTheBarIsTheOneThatOpens() async throws {
+        let bench = try Bench(saved: []), hands = HandsThatOnlyCount()
+        defer { bench.end() }
+        let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(), configurationStore: bench.store)
+        assembly.voiceModels = bench.voice
+        assembly.test = .init(observer: EditorInFront(), executor: hands)
+        await assembly.setSilentMode(true)
+        await assembly.start()
+        await assembly.hasOnly(["org.example.Notas", "org.example.OutrasNotas"].map { InstalledApp(displayName: "Notas", bundleID: $0, path: "/usr/bin/true") })
+
+        await assembly.submitText("abre @Notas", mentioning: [MentionedApplication(bundleID: "org.example.OutrasNotas", displayName: "Notas")])
+        await assembly.stop()
+
+        #expect(await hands.actions == [.openApplication(name: "org.example.OutrasNotas")])
     }
 }
 
