@@ -316,6 +316,9 @@ void versailles_win_ui_overlay_microphone(void* handle, int remaining_s, int tot
 // Shows "Ainda transcrevendo / Esc cancela" (A30): thinking ring, stop button, and Esc cancels.
 void versailles_win_ui_overlay_transcribing(void* handle);
 void versailles_win_ui_overlay_hide(void* handle);
+// For tests: the width in points of these words in the line under the title of a pill that stopped, which does not wrap,
+// and in room the widest that line gets. -1 when nothing could be measured.
+int versailles_win_ui_pill_line_width(const char* detail_utf8, int* room);
 // The agent's own mouse and lookups by point must reach the app under the pill, never the pill's buttons: call it
 // right before each. The pill takes the mouse again 400 ms after the last call. Without a UI it does nothing.
 void versailles_win_ui_let_input_through(void);
