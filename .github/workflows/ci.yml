@@ -1,260 +1,57 @@
-name: CI
+name: Proof pill black (#779)
 
-# One run per commit. A branch with an open pull request is tested by `pull_request` only; `push` runs just on
-# main (after a merge). Before, every push to a pull request branch started two runs that fought for the same
-# macOS runner.
+# Proof run only. Windows, four runners in parallel, the border test 60 times in each run.
+# Delete this file when the verdict is in; it is not part of the product CI.
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [proof/pilula-preta]
+  workflow_dispatch:
 
-# A newer commit on a pull request cancels the run still going for the older one. Runs on main are never
-# cancelled: each merge keeps its own result.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: proof-pill-${{ matrix.shard }}
+  cancel-in-progress: false
 
 jobs:
-  macos:
-    name: macOS build and tests
-    # The repository variable `MACOS_RUNNER` sends this job to another Mac (the label of a self-hosted runner) while the
-    # hosted queue is long. Without it, the job runs on the hosted runner. A pull request from a fork is always on the
-    # hosted one: the repository is public, and code from outside must not run on a private Mac. A pull request can
-    # edit this file, though, so read the workflow changes of an outside one before approving its run.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || 'xcode-27' }}
-    timeout-minutes: 40
+  pill:
+    name: pill shard ${{ matrix.shard }}
+    runs-on: windows-2022
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
-      # A pull request starts from the build main left, and compiles only what is different. These two make the build
-      # compare the content of the files: after a checkout every file has a new date, and all of them would look changed.
-      FileSystemMode: checksum-only
-      SWIFT_FLAGS: -Xswiftc -warnings-as-errors -Xswiftc -enable-incremental-file-hashing
-      # The tests run against an optimized VersaillesCore: see Package.swift. Linux still compiles it as in development.
-      VERSAILLES_FAST_TESTS: 1
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 4
     steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode 27.3
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.3.app
-          swift --version
-      # Another compiler, folder, flag or Package.swift means another key, so the build starts from nothing.
-      - name: Name the build to keep
-        id: kept
-        run: |
-          set -o pipefail
-          what=$({ swift --version 2>&1; xcodebuild -version; uname -m; pwd; echo "$FileSystemMode $SWIFT_FLAGS $VERSAILLES_FAST_TESTS"; cat Package.swift; } | shasum -a 256 | cut -c1-16)
-          echo "name=build-1-mac-$what-" >> "$GITHUB_OUTPUT"
-      - name: Bring the build of main
-        if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
-        with:
-          path: .build
-          key: ${{ steps.kept.outputs.name }}${{ github.event.pull_request.base.sha }}
-          restore-keys: ${{ steps.kept.outputs.name }}
-      - name: Check portable imports
-        run: ./scripts/check-portable.sh
-      # On main everything is always compiled from nothing: what main keeps never comes from an older build.
-      - name: Build the app and the tests
-        run: swift build --build-tests $SWIFT_FLAGS
-      - name: Keep the build for the pull requests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: .build
-          key: ${{ steps.kept.outputs.name }}${{ github.sha }}
-      # Which tests stay out of the runner, and why, is in the script.
-      - name: Test
-        run: ./scripts/test.sh --skip-build
-
-  linux-imports:
-    name: Linux portable imports
-    # Always compiled from nothing, one target at a time: a target that imports another without declaring it only fails
-    # while the other is not built yet. So this never starts from a kept build, and it runs beside the tests.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 25
-    container: swift:6.4
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check portable imports
-        run: ./scripts/check-portable.sh
-      - name: Build portable targets
-        run: |
-          swift build --target VersaillesCore
-          swift build --target VersaillesProviders
-          swift build --target VersaillesPlatform
-          swift build --target VersaillesRuntime
-          swift build --target VersaillesTestSupport
-          swift build --target versailles-mcp
-
-  linux-portable:
-    name: Linux portable build and tests
-    # Same idea as `MACOS_RUNNER`: the repository variable `LINUX_RUNNER` sends this job to another runner, today a
-    # throwaway BoxLite box (`boxlite-4vcpu-16gbmem-40gbdisk`; one compiler process alone takes more than 8 GB).
-    # Without it, and always for a fork, the job runs on GitHub. Deleting the variable is the way back.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 25
-    container: swift:6.4
-    env:
-      # Same limit as scripts/test.sh, and for the same reason.
-      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 64
-      # A pull request starts from the build main left, and compiles only what is different. These two make the build
-      # compare the content of the files: after a checkout every file has a new date, and all of them would look changed.
-      # The second one is read by Package.swift.
-      FileSystemMode: checksum-only
-      VERSAILLES_KEPT_BUILD: 1
-    steps:
-      - uses: actions/checkout@v4
-      # Another compiler, system, folder or Package.swift means another key, so the build starts from nothing.
-      - name: Name the build to keep
-        id: kept
-        shell: bash
-        run: |
-          set -o pipefail
-          what=$({ swift --version 2>&1; dpkg-query -W; uname -m; pwd; env | grep -E '^(VERSAILLES_|FileSystemMode)' | sort; cat Package.swift; } | sha256sum | cut -c1-16)
-          echo "name=build-1-linux-$what-" >> "$GITHUB_OUTPUT"
-      # The image has no zstd, and without it the cache is packed with gzip, which is several times slower.
-      - name: Install zstd
-        run: apt-get -qq update && apt-get -qq install -y zstd > /dev/null
-      - name: Bring the build of main
-        if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
-        with:
-          path: .build
-          key: ${{ steps.kept.outputs.name }}${{ github.event.pull_request.base.sha }}
-          restore-keys: ${{ steps.kept.outputs.name }}
-      # On main everything is always compiled from nothing: what main keeps never comes from an older build.
-      # Once in about a thousand calls SwiftPM itself crashes on Linux while planning (signal 11 in libdispatch), and the
-      # shell sees 139. Only that is tried again: a compile error exits with 1.
-      - name: Build the tests
-        run: |
-          code=0; swift build --build-tests || code=$?
-          if [ "$code" -eq 139 ]; then code=0; swift build --build-tests || code=$?; fi
-          exit "$code"
-      - name: Keep the build for the pull requests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: .build
-          key: ${{ steps.kept.outputs.name }}${{ github.sha }}
-      - name: Test portable targets
-        run: swift test
-
-  # A fork can edit runs-on. Keep the desktop off the public runner pool and ask it
-  # to test a verified merge commit instead. Only a completed build can give a verdict.
-  windows-instabox:
-    name: Try the Windows desktop
-    if: vars.WINDOWS_INSTABOX == 'true' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
-    permissions: {}
-    timeout-minutes: 45
-    outputs:
-      verdict: ${{ steps.desktop.outputs.verdict }}
-    steps:
-      - id: desktop
-        env:
-          URL: ${{ secrets.WINDOWS_CI_URL }}
-          AUTH: ${{ secrets.WINDOWS_CI_TOKEN }}
-          PR: ${{ github.event.pull_request.number || 'main' }}
-        run: |
-          if [[ -z $URL || -z $AUTH ]]; then echo "Desktop not configured"; exit 0; fi
-          id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_SHA"
-          request() {
-            curl -qfs --max-time "$1" -X "$2" -H "Content-Length: 0" -H "Authorization: Bearer $AUTH" "${URL%/}/$id$3"
-          }
-          status=$(request 60 POST "/$PR") || { echo "Desktop unavailable"; exit 0; }
-          echo "Desktop replied after ${SECONDS}s"
-          if [[ $status == busy ]]; then echo "Desktop busy"; exit 0; fi
-          [[ $status == accepted ]] || exit 0
-          seen=0 names=0
-          LC_ALL=C
-          while (( SECONDS < 2400 )); do
-            sleep 10
-            report=$(request 20 GET "") || { echo "Desktop disconnected"; exit 0; }
-            while read -r step seconds rc; do
-              if [[ $step =~ ^[A-Za-z]+$ && $seconds =~ ^[0-9]+$ && $rc =~ ^-?[0-9]+$ ]]; then
-                echo "$step took ${seconds}s (exit $rc)"
-              elif [[ $step == Failed && $seconds =~ ^[A-Za-z0-9_]{1,80}$ && -z $rc ]] && (( ++names <= 20 )); then
-                echo "  failed: $seconds"
-              fi
-            done < <(tail -n "+$((seen+1))" <<< "$report")
-            seen=$(grep -c " " <<< "$report" || true)
-            case "${report##*$'\n'}" in
-              running) continue ;;
-              passed|failed) echo "verdict=${report##*$'\n'}" >> "$GITHUB_OUTPUT" ;;
-              *) echo "Desktop unavailable" ;;
-            esac
-            exit 0
-          done
-          echo "Desktop timed out"
-
-  windows:
-    name: Windows build and tests
-    needs: windows-instabox
-    if: ${{ !cancelled() }}
-    runs-on: ${{ needs.windows-instabox.outputs.verdict && 'ubuntu-latest' || 'windows-2022' }}
-    permissions:
-      contents: read
-    timeout-minutes: 90
-    env:
-      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 64
-    steps:
-      - name: Check the desktop result
-        if: runner.os == 'Linux'
-        run: |
-          echo "The steps and the failed tests are in the job Try the Windows desktop"
-          test "${{ needs.windows-instabox.outputs.verdict }}" = passed
       - name: Keep the line endings of the repository
-        if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-        if: runner.os == 'Windows'
         with:
           persist-credentials: false
       - name: Install Swift 6.4.4
-        if: runner.os == 'Windows'
         run: |
           $installer = "$env:RUNNER_TEMP\swift.exe"
           curl.exe -sSfL --retry 3 -o $installer https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe
           if ((Get-FileHash $installer).Hash -ne 'ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525') { throw 'This is not the Swift installer this job expects.' }
           exit (Start-Process $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru).ExitCode
-      # --build-tests so the per-target `swift test --skip-build` steps below
-      # find prebuilt bundles; a single unfiltered `swift test` hangs on the
-      # Swift 6.4 Windows toolchain when targets build/run in parallel.
-      - name: Build all targets
-        if: runner.os == 'Windows'
+      - name: Build the tests
         run: scripts\build-windows.cmd build --build-system native --build-tests -j 2
-      - name: Test VersaillesCoreTests
-        timeout-minutes: 10
-        if: runner.os == 'Windows'
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter VersaillesCoreTests
-      - name: Test VersaillesPlatformTests
-        timeout-minutes: 10
-        if: runner.os == 'Windows'
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter VersaillesPlatformTests
-      - name: Test VersaillesProvidersTests
-        timeout-minutes: 10
-        if: runner.os == 'Windows'
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter VersaillesProvidersTests
-      - name: Test VersaillesRuntimeTests
-        timeout-minutes: 10
-        if: runner.os == 'Windows'
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter VersaillesRuntimeTests --skip wordsThatKeepChangingNeverPayForADraft
-      - name: Test VersaillesWindowsTests, except the ones that open windows
-        timeout-minutes: 10
-        if: runner.os == 'Windows'
-        env:
-          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 4
-        run: scripts\build-windows.cmd test --build-system native --skip-build --filter VersaillesWindowsTests --skip WindowsPillTests
-      - name: Test the ones that open windows, except on a real Edge, Explorer or Paint
-        timeout-minutes: 10
-        if: runner.os == 'Windows'
-        run: >-
-          scripts\build-windows.cmd test --build-system native --skip-build --filter WindowsPillTests
-          --skip reopeningBringsSettingsInFrontOfAnotherApp
-          --skip aFolderThatWindowsKnowsOpensInFront
-          --skip deletingAFileByNameSelectsIt
-          --skip endOfPageWithFocusOnTheBrowserButton
-          --skip firstResultLinkAlmostOffScreen
-          --skip goingToADuplicatedTabName
-          --skip theGateIsToldWhereALinkThatSendsGoes
-          --skip theTabsOfABrowserAreReadAndSearched
-          --skip oneClickOnAFileChoosesItWithoutOpeningIt
+      - name: Run the border test 60 times
+        shell: pwsh
+        run: |
+          $failed = 0
+          1..60 | ForEach-Object {
+            Write-Host "=== attempt $_ of 60 (shard ${{ matrix.shard }}) ==="
+            & scripts\build-windows.cmd test --build-system native --skip-build --filter WindowsPillTests/lightGlassBorderBlendsSmoothly 2>&1 | Tee-Object -Variable out
+            if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "FAILED attempt $_ rc=$LASTEXITCODE" }
+            $out | Select-String "Pill #779|printwindow-black|screen-copy-black" | ForEach-Object { Write-Host $_ }
+          }
+          Write-Host "shard ${{ matrix.shard }}: $failed failed of 60"
+          exit $failed
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pill-proof-shard-${{ matrix.shard }}
+          path: "*.log"
+          if-no-files-found: ignore
