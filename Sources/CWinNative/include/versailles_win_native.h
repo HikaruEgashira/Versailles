@@ -214,6 +214,9 @@ void versailles_win_tool_end(void* handle);
 int versailles_win_sha256(const char* path_utf8, char hex[65]);
 // SHA-256 of a byte buffer, in lowercase hex. 0 on failure.
 int versailles_win_sha256_bytes(const uint8_t* data, size_t size, char hex[65]);
+// Volume, file id, size, time of last write and of last change (100 ns units) of a file. 0 when it cannot be opened as
+// versailles_win_sha256 opens it, or its volume does not keep the time of the last change.
+int versailles_win_file_stamp(const char* path_utf8, uint64_t stamp[5]);
 
 // --- Shell and system sound -------------------------------------------------
 // Strings are malloc'd UTF-8 (release with versailles_win_free) or NULL.

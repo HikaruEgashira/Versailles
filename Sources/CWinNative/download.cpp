@@ -95,6 +95,25 @@ int versailles_win_sha256(const char* path_utf8, char hex[65]) {
     return 1;
 }
 
+// Opened as versailles_win_sha256 opens it: while somebody writes to the file there is no stamp either.
+// The time of the last change moves even when the time of the last write is put back.
+int versailles_win_file_stamp(const char* path_utf8, uint64_t stamp[5]) {
+    HANDLE file = CreateFileW(wide(path_utf8).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    BY_HANDLE_FILE_INFORMATION information{};
+    FILE_BASIC_INFO times{};
+    const bool ok = GetFileInformationByHandle(file, &information) != 0
+        && GetFileInformationByHandleEx(file, FileBasicInfo, &times, sizeof(times)) != 0 && times.ChangeTime.QuadPart != 0;
+    CloseHandle(file);
+    if (!ok) return 0;
+    stamp[0] = information.dwVolumeSerialNumber;
+    stamp[1] = static_cast<uint64_t>(information.nFileIndexHigh) << 32 | information.nFileIndexLow;
+    stamp[2] = static_cast<uint64_t>(information.nFileSizeHigh) << 32 | information.nFileSizeLow;
+    stamp[3] = static_cast<uint64_t>(information.ftLastWriteTime.dwHighDateTime) << 32 | information.ftLastWriteTime.dwLowDateTime;
+    stamp[4] = static_cast<uint64_t>(times.ChangeTime.QuadPart);
+    return 1;
+}
+
 int versailles_win_sha256_bytes(const uint8_t* data, size_t size, char hex[65]) {
     if (!hex || (size > 0 && !data)) return 0;
     BCRYPT_HASH_HANDLE hash = nullptr;

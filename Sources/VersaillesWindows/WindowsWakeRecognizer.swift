@@ -32,7 +32,7 @@ public struct WindowsWakeRecognizer: WakeRecognizer {
         guard let model = models.inUse, let folder = models.folder(of: model) else { return nil }
         let engine = WindowsParakeet(
             folder: folder,
-            verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
+            verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder, trusting: true) },
             onLoadFailed: { Task { await models.markDamaged(folder: folder) } })
         return WindowsWakeRecognizer(provider: onDeviceProvider(inference: engine))
     }
