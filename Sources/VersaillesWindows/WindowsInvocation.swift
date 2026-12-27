@@ -174,10 +174,11 @@ public final class WindowsInvocation: @unchecked Sendable {
         WindowsTrace.log("bar: closed by itself, \(ending)")
         // A question on the pill is not written over, and "Ativar escuta" ends quietly.
         let wasForARequest = if case .request = assembly.listensFor { !assembly.isConversing } else { false }
+        let wasTooLow = assembly.takeWasTooLow()
         let why: String? = switch ending {
         case .untyped: nil
         case .unheard: wasForARequest ? SpokenMessages.heardNoRequest() : nil
-        case .notUnderstood: SpokenMessages.requestNotUnderstood()
+        case .notUnderstood: wasTooLow ? SpokenMessages.voiceTooLow() : SpokenMessages.requestNotUnderstood()
         case .neverEnded: SpokenMessages.transcriptionSilent()
         }
         keys?.closed()

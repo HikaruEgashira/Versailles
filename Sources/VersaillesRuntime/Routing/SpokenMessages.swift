@@ -294,6 +294,12 @@ public enum SpokenMessages: Sendable {
         isPortuguese(preferredLanguages) ? "Não entendi o pedido. Tente de novo." : "I didn't understand the request. Try again."
     }
 
+    /// Somebody spoke too low, or too far, for any words to come of it.
+    public static func voiceTooLow(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Sua voz chegou baixa demais. Fale mais perto do microfone."
+            : "Your voice came in too low. Speak closer to the microphone."
+    }
+
     /// Neither the end of the speech nor its words came in ``InvocationConfiguration/speechLimit``.
     public static func transcriptionSilent(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         isPortuguese(preferredLanguages) ? "A transcrição não respondeu. Tente de novo." : "Transcription didn't respond. Try again."

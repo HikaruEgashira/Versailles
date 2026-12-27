@@ -18,6 +18,29 @@ struct ParakeetReading: Sendable {
     }
 }
 
+/// A voice too low for the model, which loses what is quiet in a sound: the same voice, louder, is read right.
+///
+/// Measured 26/12/2026 with the model of Windows and Linux (Parakeet v3 int8), on 48 short requests in two languages from 5% down to 0.2% of
+/// the full scale, with and without the noise of a room: read right 283 times of 576 as they came, and 344 like this.
+enum QuietVoice {
+    /// A voice below this is raised to `ordinary`. Above it, the sound goes in as it came.
+    static let limit: Float = 0.03
+    static let ordinary: Float = 0.1
+    /// Raised, a cough or a fan may pass for a word too: what the model is less sure of than this was nobody talking.
+    static let surest = 0.7
+
+    /// The sound with its voice at `ordinary`; nil when it is loud enough, or is no sound at all.
+    static func raised(_ samples: [Float]) -> [Float]? {
+        var levels = ParakeetSpeechLevels(fixedLevel: 0)
+        levels.append(samples)
+        guard levels.voice > 0, levels.voice < limit else { return nil }
+        let gain = ordinary / levels.voice
+        return samples.map { $0 * gain }
+    }
+
+    static func isVoice(_ reading: ParakeetReading) -> Bool { reading.confidence.map { $0 >= surest } ?? true }
+}
+
 /// What a press that did not become speech left of the voice model (logged as `voice model not needed … action=`).
 public enum ParakeetListeningRelease: String, Sendable {
     /// The press loaded the model (or was loading it), and it went back at once.
@@ -236,6 +259,7 @@ actor ParakeetSpeechSession: SpeechToTextSession {
     private let format: AudioFormat
     private let providerID: String
     private let inference: any ParakeetTranscribing
+    private let raisesAQuietVoice: Bool
     /// The same reader, when it keeps the windows it read.
     private let windowed: (any ParakeetWindowReading)?
     private let words: PersonalWords
@@ -287,8 +311,10 @@ actor ParakeetSpeechSession: SpeechToTextSession {
     nonisolated var transcripts: AsyncThrowingStream<Transcript, Error> { pair.stream }
 
     init(locale: String, format: AudioFormat, providerID: String, inference: any ParakeetTranscribing,
-         partials: ParakeetPartialPolicy? = nil, words: PersonalWords = PersonalWords(), clock: any Clock<Duration> = ContinuousClock()) {
+         partials: ParakeetPartialPolicy? = nil, words: PersonalWords = PersonalWords(), raisesAQuietVoice: Bool = false,
+         clock: any Clock<Duration> = ContinuousClock()) {
         self.clock = clock
+        self.raisesAQuietVoice = raisesAQuietVoice
         self.locale = locale
         self.format = format
         self.providerID = providerID
@@ -351,7 +377,9 @@ actor ParakeetSpeechSession: SpeechToTextSession {
     /// Partials and the final with the same words, or what was acted on early would not be what was asked.
     private nonisolated func read(_ samples: [Float], progress: ParakeetProgress) async throws -> ParakeetReading {
         if let windowed { return try await windowed.read(samples, words: words, progress: progress) }
-        return words.isEmpty ? try await inference.read(samples) : try await inference.read(samples, words: words)
+        let raised = raisesAQuietVoice ? QuietVoice.raised(samples) : nil, heard = raised ?? samples
+        let reading = words.isEmpty ? try await inference.read(heard) : try await inference.read(heard, words: words)
+        return raised == nil || QuietVoice.isVoice(reading) ? reading : ParakeetReading(text: "")
     }
 
     /// Re-transcribes the utterance so far when the person paused after new speech, or when enough new speech arrived.

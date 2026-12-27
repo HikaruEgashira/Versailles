@@ -22,7 +22,7 @@ struct ParakeetSpeechLevels: Sendable {
     private var pendingEnergy: Float = 0
     private var pendingCount = 0
     /// Loudest level held for two windows in a row: a click does not set it.
-    private var voice: Float = 0
+    private(set) var voice: Float = 0
 
     init(fixedLevel: Float) {
         self.fixedLevel = fixedLevel

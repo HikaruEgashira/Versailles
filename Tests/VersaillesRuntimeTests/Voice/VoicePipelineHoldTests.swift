@@ -65,8 +65,11 @@ private actor CountingSession: SpeechToTextSession {
     private let continuation: AsyncThrowingStream<Transcript, Error>.Continuation
     private(set) var appended = 0
     private(set) var finishes: [Int] = []
+    /// What it writes at the end; nil: how many chunks it was given.
+    private let words: String?
 
-    init() {
+    init(words: String? = nil) {
+        self.words = words
         (transcripts, continuation) = AsyncThrowingStream<Transcript, Error>.makeStream()
     }
 
@@ -75,11 +78,18 @@ private actor CountingSession: SpeechToTextSession {
     func finishInput() async throws {
         finishes.append(appended)
         let now = Date()
-        continuation.yield(Transcript(id: UUID(), text: "chunks=\(appended)", isFinal: true, locale: "pt-BR",
+        continuation.yield(Transcript(id: UUID(), text: words ?? "chunks=\(appended)", isFinal: true, locale: "pt-BR",
                                       startedAt: now, updatedAt: now, providerID: "counting"))
     }
 
     func cancel() async { continuation.finish() }
+}
+
+private final class Told: @unchecked Sendable {
+    private let lock = NSLock()
+    private var times = 0
+    var count: Int { lock.withLock { times } }
+    func add() { lock.withLock { times += 1 } }
 }
 
 /// Makes its session only when the test lets it, and does not stop early when its caller is cancelled. (It used to
@@ -106,11 +116,14 @@ private actor CountingSTT: SpeechToTextProvider {
     nonisolated let displayName = "Counting STT"
     nonisolated let capabilities: Set<Capability> = [.speechToText]
     private(set) var sessions: [CountingSession] = []
+    private let words: String?
+
+    init(words: String? = nil) { self.words = words }
 
     func supportedLocales() async -> [String] { ["pt-BR"] }
 
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
-        let session = CountingSession()
+        let session = CountingSession(words: words)
         sessions.append(session)
         return session
     }
@@ -181,6 +194,24 @@ struct VoicePipelineHoldTests {
         #expect(microphone.stops == 1)
         await pipeline.stop()
         #expect(microphone.stops == 1, "the microphone was already closed by the release")
+    }
+
+    /// Held, and no words came: whoever answers is told whether the voice was too low for them.
+    @Test(.timeLimit(.minutes(5)), arguments: [(Int16(150), "", true), (150, "abre as notas", false), (12_000, "", false), (0, "", false)])
+    func aVoiceTooLowForWordsIsTold(amplitude: Int16, words: String, isTold: Bool) async throws {
+        let microphone = HeldMicrophone(), told = Told()
+        let stt = CountingSTT(words: words)
+        let pipeline = VoicePipeline(dependencies: .init(audioInput: microphone, speechToText: stt, voiceWasTooLow: { told.add() }))
+        await pipeline.setManualEndpointing(true)
+        let events = await pipeline.events
+        let ends = Task { for await event in events where event == .endpointReached { return told.count } ; return -1 }
+        try await pipeline.start(locale: "pt-BR", format: holdFormat)
+        microphone.emit(stride(from: 10_000_000, to: 810_000_000, by: 10_000_000).map { holdChunk(amplitude: amplitude, at: $0) })
+        let session = try #require(await waitForSession(stt))
+        #expect(await waitUntil { await session.appended == 80 })
+        await pipeline.finishUtterance()
+        #expect(await ends.value == (isTold ? 1 : 0), "before the end of the speech is told")
+        await pipeline.stop()
     }
 
     // MARK: Let go with the last syllable

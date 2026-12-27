@@ -5,6 +5,9 @@ import Foundation
 /// The level its loudest 0.4 s stay above: the silence before and after, however long, does not lower it, and neither does
 /// a click raise it. That is what the voice gate compares, which wants a level to last (`WakeVoiceGate`).
 struct HeldVoiceLevel: Sendable {
+    /// Below this, no words are the fault of how low it came, and not of what was said.
+    static let low: Float = 0.01
+
     private static let measured: Duration = .milliseconds(400)
     /// A minute and a half of buffers of 85 ms.
     private static let limit = 1_024
