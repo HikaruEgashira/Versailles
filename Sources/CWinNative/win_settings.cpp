@@ -2227,6 +2227,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             }
             for (size_t k = drawn; k < capsules.size(); ++k) OffsetRect(&capsules[k], 0, y + (height - s(kTabsHeight)) / 2);
             y += height - (wave ? s(8) : 0); // it has air of its own around it
+            if (aside && bare && item.text.empty() && !g->setup().asks) y += s(7); // the button of the test is farther from the switches than they are from one another
             if (lower) {
                 const bool hasButton = std::any_of(items.begin() + first, items.begin() + end, [](const Item& control) { return isButton(control); });
                 int at = x, high = 0, all = -s(12);
@@ -2414,7 +2415,9 @@ void place() {
                 for (Item& item : items) if (!item.story && !item.aside && !item.footer) OffsetRect(&item.at, 0, ctrlShift);
                 for (size_t i = asidePanels; i < g->panels.size(); ++i) OffsetRect(&g->panels[i], 0, ctrlShift);
             }
-            g->height = (std::max)(storyEnd + storyShift, ctrlEnd + ctrlShift) + s(16);
+            // What fits has no scroll bar: only the room left under it gets smaller.
+            const int shown = (std::max)(storyEnd + storyShift, ctrlEnd + ctrlShift);
+            g->height = shown + s(4) <= pageH ? (std::min)(shown + s(16), pageH) : shown + s(16);
         } else {
             int storyEnd = layoutStory(side, pageW - 2 * side, s(8));
             if (hasAside) storyEnd = placeFlow(items, side, pageW - side, storyEnd + s(g->setup().asks ? 3 : 17), false, true);
