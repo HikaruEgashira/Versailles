@@ -52,14 +52,17 @@ struct UnreadPageTests {
     /// `after`: how many readings after the first one still show nothing; nil: all of them.
     private func say(
         _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, after: Int? = 0, sound: Bool? = false, asTree: Bool = false,
-        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false
+        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false,
+        startsOnceItActed: Bool = false
     ) async -> (pressed: [String], readings: Int, told: [String], shown: [Bool?]) {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: InstalledAppsCatalog(initialApps: [
             InstalledApp(displayName: "Notas", bundleID: "test.notes", path: "/Applications/Notas.app"),
         ])))
         let rounds = Rounds(answers)
         let image = picture ? ImagePayload(data: Data([1]), mimeType: "image/jpeg", pixelWidth: 800, pixelHeight: 600) : nil
+        let isPressed = Flag()
         let observer = FakeObserver(snapshot: first, reobserveHandler: { action, index in
+            if startsOnceItActed, isPressed.isUp { return ObservationUpdate(snapshot: Self.page(plays: true, generation: index + 2), generation: UInt64(index + 2)) }
             // Only another reading shows the page, never the wait after a step.
             if unreadOnceItActed { return ObservationUpdate(snapshot: after != nil && action == .wait(milliseconds: 0) ? next : Self.unread(), image: image, generation: UInt64(index + 2)) }
             return ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, image: image, generation: UInt64(index + 2))
@@ -69,6 +72,10 @@ struct UnreadPageTests {
         front.elements = []
         await observer.answerGlance(ObservationUpdate(snapshot: front, generation: 1))
         if asTree { await observer.answerTree(ObservationUpdate(snapshot: first, generation: 1)) }
+        let pressing = FakeStepExecutor(customHandler: { step in
+            isPressed.raise()
+            return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+        })
         let harness = LoopTestHarness(
             observer: observer,
             router: FakeTurnRouter(routeHandler: { transcript, context in
@@ -77,6 +84,7 @@ struct UnreadPageTests {
             }, continueHandler: { _, context in await rounds.next(on: context.snapshot).map(makePlannedStream) },
                                    need: { engine.screenNeed($0, context: $1) }, settled: { engine.settles($0, on: $1, context: $2) },
                                    decidesAlone: { engine.needsNoModel($0, on: $1, context: $2) }),
+            executor: startsOnceItActed ? pressing : FakeStepExecutor(),
             mediaPlayback: Sound(playing: sound))
         let over = Flag()
         let turn = Task {
@@ -139,8 +147,9 @@ struct UnreadPageTests {
 
     /// It is read until something shows, and no further.
     @Test func itStopsAtTheFirstReadingThatShowsSomething() async {
-        let did = await say("toca o vídeo", over: Self.unread(), then: Self.page(generation: 2), after: 3)
-        #expect(did.pressed == ["control"] && did.readings == 4, "\(did)")
+        let did = await say("toca o vídeo", over: Self.unread(), then: Self.page(generation: 2), after: 3, startsOnceItActed: true)
+        // And once after the press, for whether it plays.
+        #expect(did.pressed == ["control"] && did.readings == 5, "\(did)")
     }
 
     /// A plain stop never waits for a reading and never tells of one: with nothing heard and nothing seen to play, nothing is done.
@@ -247,8 +256,9 @@ struct UnreadPageTests {
 
     @Test(arguments: ["toca o vídeo", "play the video"])
     func aPageAlreadyReadIsNotReadAgain(said: String) async {
-        let did = await say(said, over: Self.page(), then: Self.page(generation: 2))
-        #expect(did.pressed == ["control"] && did.readings == 0, "\(did)")
+        let did = await say(said, over: Self.page(), then: Self.page(generation: 2), startsOnceItActed: true)
+        // Only after the press, for whether it plays.
+        #expect(did.pressed == ["control"] && did.readings == 1, "\(did)")
     }
 
     /// The words settle these, whatever the page shows.
