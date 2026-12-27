@@ -2,6 +2,7 @@ import CWinNative
 import Foundation
 import Testing
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesRuntime
 import WinSDK
 @testable import VersaillesWindows
@@ -16,7 +17,7 @@ struct WindowsMenuCommandTests {
 
     private func command(_ menus: [WindowsMenuCommand.Menu], answer: WindowsMenuCommand.PressAnswer = .done) -> (WindowsMenuCommand, Reading) {
         let reading = Reading(answer)
-        return (WindowsMenuCommand(read: { _ in menus }, press: reading.press), reading)
+        return (WindowsMenuCommand(read: { _ in menus }, press: reading.press, checkReach: {}), reading)
     }
 
     private final class Reading: @unchecked Sendable {
@@ -34,37 +35,49 @@ struct WindowsMenuCommandTests {
         var pressed: [UInt32] { lock.withLock { commands } }
     }
 
-    @Test func pressesTheEnabledItemByNormalizedTitle() async {
+    @Test func pressesTheEnabledItemByNormalizedTitle() async throws {
         let menus = [WindowsMenuCommand.Menu(title: "Arquivo", items: [item("Entrar em Tela Cheia…", 10)])]
         let (command, reading) = command(menus)
-        let outcome = await command.pressMenuItem(titledAnyOf: ["enter full screen", "entrar em tela cheia"], in: app, timeout: .seconds(1))
+        let outcome = try await command.pressMenuItem(titledAnyOf: ["enter full screen", "entrar em tela cheia"], in: app, timeout: .seconds(1))
         #expect(outcome == .pressed)
         #expect(reading.pressed == [10])
     }
 
-    @Test func skipsDisabledAndDoesNotPressAfterDeadline() async {
+    @Test func skipsDisabledAndDoesNotPressAfterDeadline() async throws {
         let menus = [WindowsMenuCommand.Menu(title: "Arquivo", items: [item("Apagar", 11, enabled: false), item("Apagar", 12)])]
         let (command, reading) = command(menus)
-        let outcome = await command.pressMenuItem(titledAnyOf: ["apagar"], in: app, timeout: .zero)
+        let outcome = try await command.pressMenuItem(titledAnyOf: ["apagar"], in: app, timeout: .zero)
         #expect(outcome == .notPressed)
         #expect(reading.pressed.isEmpty)
     }
 
-    @Test func pressesOnlyInsideTheAskedSubmenu() async {
+    @Test func pressesOnlyInsideTheAskedSubmenu() async throws {
         let submenu = item("Mover e Redimensionar", 20, items: [item("Esquerda", 21)])
         let menus = [WindowsMenuCommand.Menu(title: "Janela", items: [item("Esquerda", 22), submenu])]
         let (command, reading) = command(menus)
-        let outcome = await command.pressMenuItem(titledAnyOf: ["Left", "Esquerda"], inSubmenuTitledAnyOf: ["Move & Resize", "Mover e Redimensionar"],
+        let outcome = try await command.pressMenuItem(titledAnyOf: ["Left", "Esquerda"], inSubmenuTitledAnyOf: ["Move & Resize", "Mover e Redimensionar"],
                                                   in: app, timeout: .seconds(1))
         #expect(outcome == .pressed)
         #expect(reading.pressed == [21])
     }
 
-    @Test func anUnclearAnswerIsNeverNotPressed() async {
+    @Test func anUnclearAnswerIsNeverNotPressed() async throws {
         let menus = [WindowsMenuCommand.Menu(title: "Arquivo", items: [item("Apagar", 30)])]
         let (command, _) = command(menus, answer: .unclear)
-        let outcome = await command.pressMenuItem(titledAnyOf: ["apagar"], in: app, timeout: .seconds(1))
+        let outcome = try await command.pressMenuItem(titledAnyOf: ["apagar"], in: app, timeout: .seconds(1))
         #expect(outcome == .unconfirmed)
+    }
+
+    /// An item is pressed with no key and no click, so it is here that the screen is looked at, whoever asked.
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func aCoveredScreenRefusesTheItemWithItsReason(_ reason: ScreenOutOfReach) async {
+        let menus = [WindowsMenuCommand.Menu(title: "Arquivo", items: [item("Apagar", 50)])]
+        let reading = Reading(.done)
+        let command = WindowsMenuCommand(read: { _ in menus }, press: reading.press, checkReach: { throw reason })
+        await #expect(throws: reason) {
+            _ = try await command.pressMenuItem(titledAnyOf: ["apagar"], in: app, timeout: .seconds(1))
+        }
+        #expect(reading.pressed.isEmpty)
     }
 
     @Test func offersReadsWithoutPressing() async {
@@ -95,9 +108,9 @@ struct WindowsMenuCommandTests {
         let menuCommand = WindowsMenuCommand(
             read: { _ in menus },
             press: { _, id in versailles_win_press_menu_command(HWND(bitPattern: handleBits), id) == 0 ? .done : .refused })
-        #expect(await menuCommand.pressMenuItem(titledAnyOf: ["Exit"], in: app, timeout: .seconds(1)) == .pressed)
-        #expect(await menuCommand.pressMenuItem(titledAnyOf: ["Left"], inSubmenuTitledAnyOf: ["Move & Resize"], in: app, timeout: .seconds(1)) == .pressed)
-        #expect(await menuCommand.pressMenuItem(titledAnyOf: ["Delete"], in: app, timeout: .seconds(1)) == .notPressed)
+        #expect(try await menuCommand.pressMenuItem(titledAnyOf: ["Exit"], in: app, timeout: .seconds(1)) == .pressed)
+        #expect(try await menuCommand.pressMenuItem(titledAnyOf: ["Left"], inSubmenuTitledAnyOf: ["Move & Resize"], in: app, timeout: .seconds(1)) == .pressed)
+        #expect(try await menuCommand.pressMenuItem(titledAnyOf: ["Delete"], in: app, timeout: .seconds(1)) == .notPressed)
         #expect(await host.waitForCommands([103, 105]))
     }
 

@@ -200,6 +200,9 @@ enum HTTPRedirectPolicy {
     }
 }
 
+/// Thrown by a transport that refuses to send: no network or model failed, so providers hand it on as it is.
+public protocol RefusalToSend: Error {}
+
 /// A transport abstraction that makes provider implementations testable without network access.
 public protocol HTTPTransport: Sendable {
     /// Sends one request and returns the complete response.

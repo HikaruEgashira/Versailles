@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import VersaillesCore
 import VersaillesPlatform
 import VersaillesRuntime
 import WinSDK
@@ -20,6 +21,16 @@ struct WindowsScreenLockTests {
         #expect(WindowsScreenLock.decide(session: { session }, desktop: { desktop }).decision == expected)
     }
 
+    /// The element does not exist: what answers is the screen, asked before anything is tried on it.
+    @Test func nothingIsChangedByAccessibilityOnACoveredScreen() async {
+        let reader = WindowsAccessibilityReader(checkReach: { throw ScreenOutOfReach.locked })
+        let field = ElementID(rawValue: "1.2.3")
+        await #expect(throws: ScreenOutOfReach.locked) { try await reader.perform("AXPress", on: field) }
+        await #expect(throws: ScreenOutOfReach.locked) { try await reader.setValue("azul", on: field) }
+        await #expect(throws: ScreenOutOfReach.locked) { try await reader.select(field) }
+        await #expect(throws: ScreenOutOfReach.locked) { try await reader.focus(field) }
+    }
+
     /// Report the cost on the Windows runner without making machine speed a pass condition.
     @Test func costOfCheckingBeforeInput() {
         let samples = 100
@@ -27,6 +38,10 @@ struct WindowsScreenLockTests {
             for _ in 0..<samples { try? WindowsInputDriver.refuseIfOutOfReach() }
         }
         print("Windows input check (ms, mean of \(samples)): \(elapsed / .milliseconds(1) / Double(samples))")
+        let screen = ContinuousClock().measure {
+            for _ in 0..<samples { _ = ScreenOutOfReach.now() }
+        }
+        print("Windows screen check before a model request (ms, mean of \(samples)): \(screen / .milliseconds(1) / Double(samples))")
     }
 
     /// Other tests count in the same process, so only the growth is asked about.
@@ -49,8 +64,9 @@ struct WindowsScreenLockTests {
         #expect(reason?.message(preferredLanguages: ["pt-BR"]).contains("pedindo a sua permissão") == true)
     }
 
-    /// An absence goes only with the unlock, which never comes for a permission window or a source that failed once.
-    @Test(arguments: [(0, -1), (-1, -1)] as [(Int32, Int32)])
+    /// An absence goes only with the unlock, which never comes for a permission window, a desktop of its own that can be
+    /// read (a screen saver, a program that asks for a password apart) or a source that failed once.
+    @Test(arguments: [(0, -1), (-1, -1), (0, 1), (-1, 1)] as [(Int32, Int32)])
     @MainActor func aQuestionOfWindowsLeavesThePersonPresent(session: Int32, desktop: Int32) {
         let windows = Answers()
         let presence = SessionPresence(observe: { _ in {} }, read: {

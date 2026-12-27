@@ -1,5 +1,6 @@
 import Foundation
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesProviders
 
 /// What one Jev-only round did. For logs and benches; never carries the request text or any screen text.
@@ -153,6 +154,23 @@ public actor JevOnlyPlanner {
         done: [String] = [],
         preferredLanguages: [String] = Locale.preferredLanguages
     ) async -> [PlannedStep] {
+        (try? await stepsUnlessHeld(
+            transcript: transcript, snapshot: snapshot, metadata: metadata, generation: generation, replanReason: replanReason,
+            startsTurn: startsTurn, done: done, preferredLanguages: preferredLanguages)) ?? []
+    }
+
+    /// `nextSteps`, except that a request to the model held because nobody can see the screen is thrown on: the turn ends
+    /// for that reason, not for a model that failed.
+    func stepsUnlessHeld(
+        transcript: Transcript,
+        snapshot: AccessibilitySnapshot,
+        metadata: ObservationMetadata?,
+        generation: UInt64?,
+        replanReason: String?,
+        startsTurn: Bool,
+        done: [String] = [],
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) async throws -> [PlannedStep] {
         let clock = ContinuousClock()
         let roundStarted = clock.now
         var state: Turn
@@ -295,6 +313,8 @@ public actor JevOnlyPlanner {
             let response: DecisionResponse
             do {
                 response = try await decision.decide(request)
+            } catch let reason as ScreenOutOfReach {
+                throw reason
             } catch {
                 let problem: SpokenMessages.DecisionProblem = OpenCodeRefusal(error).map { .openCode($0) }
                     ?? ((error as? VersaillesError) == .timeout ? .timedOut : .failed)

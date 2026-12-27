@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesRuntime
 import WinSDK
 @testable import VersaillesWindows
@@ -65,17 +66,26 @@ struct WindowsVirtualKeyTests {
         if let stroke { #expect(stroke.key == WindowsInputDriver.punctuation("/", fallback: 0xBF).0) }
     }
 
+    /// A program of the system may come to the front between the screen's reading and this one.
+    @Test(arguments: ["consent", "CredentialUIBroker", "LogonUI", "LockApp"])
+    func aSystemProgramThatCameToTheFrontIsTheScreenRefusal(program: String) {
+        #expect(throws: ScreenOutOfReach.systemWindow) {
+            try WindowsInputDriver.refuseFront(program: program, frontElevated: false, selfElevated: false)
+        }
+    }
+
+    @Test func anAdministratorWindowKeepsItsOwnWords() {
+        #expect(throws: VersaillesError.invalidInput(InputFailureText.administratorWindow())) {
+            try WindowsInputDriver.refuseFront(program: "taskmgr", frontElevated: true, selfElevated: false)
+        }
+    }
+
     @Test("an administrator window is refused, one our own height is not")
     func reach() {
-        #expect(WindowsInputDriver.reachRefusal(program: "consent", frontElevated: false, selfElevated: false) != nil)
-        #expect(WindowsInputDriver.reachRefusal(program: "CredentialUIBroker", frontElevated: false, selfElevated: false) != nil)
-        #expect(WindowsInputDriver.reachRefusal(program: "logonui", frontElevated: false, selfElevated: false) != nil)
-        #expect(WindowsInputDriver.reachRefusal(program: "taskmgr", frontElevated: true, selfElevated: false) != nil)
-        #expect(WindowsInputDriver.reachRefusal(program: "taskmgr", frontElevated: true, selfElevated: true) == nil)
-        #expect(WindowsInputDriver.reachRefusal(program: "notepad", frontElevated: false, selfElevated: false) == nil)
-        #expect(WindowsInputDriver.reachRefusal(program: "consent", frontElevated: false, selfElevated: false,
-                                                preferredLanguages: ["pt-BR"]) == InputFailureText.windowsAsksForPassword(preferredLanguages: ["pt-BR"]))
-        #expect(WindowsInputDriver.reachRefusal(program: "taskmgr", frontElevated: true, selfElevated: false,
+        #expect(WindowsInputDriver.reachRefusal(frontElevated: true, selfElevated: false) != nil)
+        #expect(WindowsInputDriver.reachRefusal(frontElevated: true, selfElevated: true) == nil)
+        #expect(WindowsInputDriver.reachRefusal(frontElevated: false, selfElevated: false) == nil)
+        #expect(WindowsInputDriver.reachRefusal(frontElevated: true, selfElevated: false,
                                                 preferredLanguages: ["en-US"]) == InputFailureText.administratorWindow(preferredLanguages: ["en-US"]))
     }
 

@@ -77,9 +77,16 @@ extension WindowsAccessibilityReader {
             written = writing(in: element.id)
         }
         guard let text = written?.lines.plain, !WrittenFieldReading.isMasked(text) else { return nil }
-        return TextPlacing(
+        // A refused selection has to reach the caller as the refusal, and `TextPlacing` only takes a yes or a no.
+        var refused: (any Error)?
+        let placed = TextPlacing(
             value: text, selected: { self.writing(in: element.id)?.selected }, selectedText: { self.writing(in: element.id)?.words },
-            select: { self.select($0, in: element.id) }).put(placement)
+            select: { range in
+                do { try self.checkReach() } catch { refused = error; return false }
+                return self.select(range, in: element.id)
+            }).put(placement)
+        if let refused { throw refused }
+        return placed
     }
 
     public func selectedRange(in element: ScreenElement, holding value: String) async -> Range<Int>? {

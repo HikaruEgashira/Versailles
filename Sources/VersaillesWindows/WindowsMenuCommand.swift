@@ -1,6 +1,7 @@
 import Foundation
 import WinSDK
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesRuntime
 import CWinNative
 
@@ -42,28 +43,35 @@ public struct WindowsMenuCommand: MenuCommandPressing, Sendable {
 
     private let read: @Sendable (AppRef) -> [Menu]?
     private let press: @Sendable (AppRef, UInt32) -> PressAnswer
+    private let checkReach: @Sendable () throws -> Void
 
     public init() {
         self.init(read: { Self.readClassic($0, updatedWithin: .milliseconds(100)) }, press: Self.pressClassic)
     }
 
     init(read: @escaping @Sendable (AppRef) -> [Menu]?,
-         press: @escaping @Sendable (AppRef, UInt32) -> PressAnswer) {
+         press: @escaping @Sendable (AppRef, UInt32) -> PressAnswer,
+         checkReach: @escaping @Sendable () throws -> Void = { if let reason = ScreenOutOfReach.now() { throw reason } }) {
         self.read = read
         self.press = press
+        self.checkReach = checkReach
     }
 
-    public func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
-        await pressMenuItem(titledAnyOf: titles, inSubmenuTitledAnyOf: [], in: app, timeout: timeout)
+    public func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
+        try await pressMenuItem(titledAnyOf: titles, inSubmenuTitledAnyOf: [], in: app, timeout: timeout)
     }
 
     public func pressMenuItem(titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String],
-                              in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
+                              in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
         guard app.pid > 0, !titles.isEmpty else { return .notPressed }
         let deadline = ContinuousClock.now.advanced(by: timeout)
-        return await Task.detached(priority: .userInitiated) { [read, press] in
-            Self.press(titles: titles, submenus: submenus, in: app, menus: read(app),
-                       isPastDeadline: { ContinuousClock.now >= deadline }, press: press)
+        return try await Task.detached(priority: .userInitiated) { [read, press, checkReach] in
+            try Self.press(titles: titles, submenus: submenus, in: app, menus: read(app),
+                           isPastDeadline: { ContinuousClock.now >= deadline }) { app, command in
+                // An item is pressed with no key and no click: this is the one place that looks, whoever asked.
+                try checkReach()
+                return press(app, command)
+            }
         }.value
     }
 
@@ -76,14 +84,14 @@ public struct WindowsMenuCommand: MenuCommandPressing, Sendable {
     }
 
     static func press(titles: [String], submenus: [String], in app: AppRef, menus: [Menu]?,
-                      isPastDeadline: () -> Bool, press: (AppRef, UInt32) -> PressAnswer) -> MenuCommandOutcome {
+                      isPastDeadline: () -> Bool, press: (AppRef, UInt32) throws -> PressAnswer) rethrows -> MenuCommandOutcome {
         let wanted = Set(titles.map(ScreenIntentResolver.normalizedName).filter { !$0.isEmpty })
         guard let menus, !wanted.isEmpty else { return .notPressed }
         let holders = Set(submenus.map(ScreenIntentResolver.normalizedName).filter { !$0.isEmpty })
         for menu in menus {
             if isPastDeadline() { return .notPressed }
             let candidates = holders.isEmpty ? menu.items : Self.items(inSubmenu: holders, among: menu.items, isPastDeadline: isPastDeadline)
-            if let outcome = pressItem(candidates, wanted: wanted, app: app, isPastDeadline: isPastDeadline, press: press) {
+            if let outcome = try pressItem(candidates, wanted: wanted, app: app, isPastDeadline: isPastDeadline, press: press) {
                 return outcome
             }
         }
@@ -101,11 +109,12 @@ public struct WindowsMenuCommand: MenuCommandPressing, Sendable {
     }
 
     private static func pressItem(_ items: [Item], wanted: Set<String>, app: AppRef,
-                                  isPastDeadline: () -> Bool, press: (AppRef, UInt32) -> PressAnswer) -> MenuCommandOutcome? {
+                                  isPastDeadline: () -> Bool,
+                                  press: (AppRef, UInt32) throws -> PressAnswer) rethrows -> MenuCommandOutcome? {
         for item in items {
             if isPastDeadline() { return .notPressed }
             guard wanted.contains(ScreenIntentResolver.normalizedName(item.title)), item.enabled else { continue }
-            switch press(app, item.command) {
+            switch try press(app, item.command) {
             case .done: return .pressed
             case .refused: return .notPressed
             case .unclear: return .unconfirmed
