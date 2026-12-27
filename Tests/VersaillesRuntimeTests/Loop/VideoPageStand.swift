@@ -133,6 +133,13 @@ actor VideoStand: Observer {
         var hidesControls = false
         /// The media key goes to what else sounds.
         var keyReachesIt = true
+        /// Its button has one name for good: true for the one that plays. Whether it says that it is down, as a page does with `aria-pressed`.
+        var alwaysSaysPlay: Bool?
+        var saysItIsDown = false
+        /// Whether it has a bar and a time.
+        var tellsTime = true
+        /// How long its sound stays open after a pause.
+        var soundStays: Duration = .zero
     }
 
     private(set) var page: Page
@@ -152,7 +159,17 @@ actor VideoStand: Observer {
     var isThere: Bool { !page.isList && time.elapsed >= arrives }
     var plays: Bool { page.plays }
     var isList: Bool { page.isList }
-    var sounds: Bool { isThere && page.plays }
+    var sounds: Bool { isThere && (page.plays || stoppedAt.map { time.elapsed - $0 < page.soundStays } == true) }
+    private var stoppedAt: Duration?
+    /// Readings since the last thing done to the page, and how long after it the last one was.
+    private(set) var readings = 0
+    private var doneAt: Duration = .zero
+    private(set) var readAfter: Duration = .zero
+    /// What happens during the first reading after something was done.
+    private var meanwhile: (@Sendable () async -> Void)?
+    private var isUnderWay: Task<Void, Never>?
+    func whenDone(_ meanwhile: @escaping @Sendable () async -> Void) { self.meanwhile = meanwhile }
+    func meanwhileIsOver() async { await isUnderWay?.value }
     var second: Int {
         guard page.plays, time.elapsed > max(since, arrives) else { return page.second }
         return min(page.second + Int((time.elapsed - max(since, arrives)) / .seconds(1)), page.total)
@@ -162,9 +179,11 @@ actor VideoStand: Observer {
     private func toggle() {
         move(to: second)
         page.plays.toggle()
+        stoppedAt = page.plays ? nil : time.elapsed
     }
 
     func act(_ action: Action) {
+        (readings, doneAt, readAfter) = (0, time.elapsed, .zero)
         switch action {
         case .moveMouse: hovers = true
         case let .wait(milliseconds): time.pass(.milliseconds(milliseconds))
@@ -219,6 +238,11 @@ actor VideoStand: Observer {
         guard isThere else { return browser.page(Self.title, []) }
         let shows = !page.hidesControls || hovers || !page.plays
         var elements = browser.player("video", Self.frame, second: second, of: page.total, playing: page.plays, shows: shows, fullScreen: isFullScreen)
+        if let name = page.alwaysSaysPlay, let at = elements.firstIndex(where: { $0.id.rawValue == "video-play" }) {
+            elements[at].label = name ? browser.play : browser.pause
+            if page.saysItIsDown { (elements[at].role, elements[at].value) = (.checkbox, page.plays ? "1" : "0") }
+        }
+        if !page.tellsTime { elements.removeAll { ["video-bar", "video-elapsed", "video-remaining"].contains($0.id.rawValue) } }
         elements.append(browser.text("name", Self.title, Rect(x: 20, y: 700, width: 600, height: 24)))
         if page.another != nil {
             elements += browser.player("another", Rect(x: 980, y: 140, width: 304, height: 171), second: 12, of: 90, playing: anotherPlays, shows: true, fullScreen: false)
@@ -226,14 +250,26 @@ actor VideoStand: Observer {
         return browser.page(Self.title, elements)
     }
 
-    private func reading() -> ObservationUpdate { ObservationUpdate(snapshot: snapshot, generation: 1) }
+    private func reading() -> ObservationUpdate {
+        (readings, readAfter) = (readings + 1, time.elapsed - doneAt)
+        return ObservationUpdate(snapshot: snapshot, generation: 1)
+    }
     func currentObservation() async throws -> ObservationUpdate { reading() }
     func reobserve(after action: Action) async throws -> ObservationUpdate {
         // Nothing settled any sooner.
         time.pass(.milliseconds(450))
         return reading()
     }
-    func readNow() async throws -> ObservationUpdate { reading() }
+    func readNow() async throws -> ObservationUpdate {
+        if !done.isEmpty, let meanwhile {
+            self.meanwhile = nil
+            let task = Task { await meanwhile() }
+            isUnderWay = task
+            // The reading comes back only after it.
+            await task.value
+        }
+        return reading()
+    }
 }
 
 /// A request said to that page, with the app's own decisions. What the model would do is given, and every call of it counted.
@@ -265,6 +301,9 @@ struct VideoSession {
         var errors: [String]
         var shown: [String]
         var took: Duration
+        /// Readings after the last thing that was done, and how long after it the last one was.
+        var readings: Int
+        var after: Duration
         var lines: [String]
     }
 
@@ -299,7 +338,7 @@ struct VideoSession {
 
     /// `model`: the steps it answers with, for a request that goes to it whatever the app would have decided.
     static func say(
-        _ text: String, _ page: VideoStand.Page, model: [Action]? = nil, soundElsewhere: Bool = false, soundIsKnown: Bool = true
+        _ text: String, _ page: VideoStand.Page, model: [Action]? = nil, soundElsewhere: Bool = false, soundIsKnown: Bool = true, then next: String? = nil
     ) async -> Outcome {
         let time = PassingTime(), stand = VideoStand(page, time: time), engine = TurnRouterEngine(), asked = Lines(), lines = Lines(), overlay = LoopFakeOverlay()
         let steps = (model ?? []).map { PlannedStep.action(LoopTestFixtures.step($0)) } + [.control(.done)]
@@ -315,12 +354,17 @@ struct VideoSession {
                 diagnostics: { lines.add($0) }, mediaPlayback: Sound(stand: stand, elsewhere: soundElsewhere, isKnown: soundIsKnown)),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)),
             timeSource: time.source)
+        if let next {
+            // Said, and done, before the first reading behind the press comes back.
+            await stand.whenDone { await coordinator.runTurn(transcript: LoopTestFixtures.asked(next)) }
+        }
         await coordinator.runTurn(transcript: LoopTestFixtures.asked(text))
-        let took = time.elapsed
+        await stand.meanwhileIsOver()
+        let took = time.elapsed, readings = await stand.readings, after = await stand.readAfter
         await coordinator.stop()
         let states = await overlay.states
         return await Outcome(
             done: stand.done, second: stand.second, plays: stand.plays, isList: stand.isList, isFullScreen: stand.isFullScreen, anotherPlays: stand.anotherPlays,
-            asked: asked.all.count, errors: states.filter { $0.0 == .error }.compactMap(\.1), shown: states.compactMap(\.1), took: took, lines: lines.all)
+            asked: asked.all.count, errors: states.filter { $0.0 == .error }.compactMap(\.1), shown: states.compactMap(\.1), took: took, readings: readings, after: after, lines: lines.all)
     }
 }

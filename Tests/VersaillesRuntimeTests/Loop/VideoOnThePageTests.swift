@@ -89,6 +89,52 @@ struct VideoOnThePageTests {
         #expect(fine.plays && fine.done == ["video-play"] && fine.asked == 0 && fine.errors.isEmpty, "\(fine)")
     }
 
+    /// Some players call their button the same whether they play or not. The sound, the time, or the button being down tells then.
+    @Test("a button with one name for good is not taken for a failure", arguments: VideoBrowser.all)
+    func oneNameForGood(browser: VideoBrowser) async {
+        for (text, plays, key) in [("dá play no vídeo", true, Self.space), ("play the video", true, Self.space), ("pausa o vídeo", false, Self.space), ("pause the video", false, Self.space)] {
+            for (tellsTime, saysItIsDown, elsewhere) in [(true, false, false), (true, false, true), (false, true, true), (false, false, false), (false, false, true)] {
+                // Browsers keep their sound open for some seconds.
+                let page = VideoStand.Page(browser: browser, second: 60, plays: !plays, spacePauses: true, alwaysSaysPlay: plays, saysItIsDown: saysItIsDown,
+                                           tellsTime: tellsTime, soundStays: .seconds(5))
+                let did = await VideoSession.say(text, page, soundElsewhere: elsewhere)
+                #expect(did.done == ["video-play"] && did.plays == plays && did.asked == 0 && did.errors.isEmpty, "\(text) \(tellsTime) \(saysItIsDown) \(elsewhere) \(did)")
+                // Pressed once more after the model's key, it would undo it. With no time, no sign and another sound, nothing tells.
+                guard tellsTime || saysItIsDown else { continue }
+                let model = await VideoSession.say(text, page, model: [key], soundElsewhere: elsewhere)
+                #expect(model.done == ["key space"] && model.plays == plays && model.errors.isEmpty, "\(text) \(tellsTime) \(saysItIsDown) \(elsewhere) \(model)")
+            }
+        }
+    }
+
+    /// With another sound on, the time that stands still, or goes on, is what tells.
+    @Test("a button with one name for good that does nothing is told", arguments: VideoBrowser.all)
+    func oneNameForGoodThatDoesNothing(browser: VideoBrowser) async {
+        for (text, plays) in [("dá play no vídeo", true), ("pause the video", false)] {
+            for elsewhere in [false, true] {
+                let page = VideoStand.Page(browser: browser, second: 60, plays: !plays, obeys: false, alwaysSaysPlay: plays)
+                let did = await VideoSession.say(text, page, soundElsewhere: elsewhere)
+                #expect(did.done == ["video-play"] && did.plays == !plays && did.errors.count == 1, "\(text) \(elsewhere) \(did)")
+            }
+        }
+    }
+
+    /// What is added to a play or a pause that went right: one reading after the press, and no wait.
+    @Test("one that did as asked is read once", arguments: VideoBrowser.all)
+    func isReadOnce(browser: VideoBrowser) async {
+        for (text, plays) in [("dá play no vídeo", true), ("pausa o vídeo", false)] {
+            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: !plays))
+            #expect(did.done == ["video-play"] && did.plays == plays && did.readings == 1 && did.after == .zero, "\(text) \(did)")
+        }
+    }
+
+    /// Said while the player is still being read: it is done at once, and the first one says nothing more.
+    @Test("the next request does not wait for the reading", arguments: VideoBrowser.all)
+    func theNextRequest(browser: VideoBrowser) async {
+        let did = await VideoSession.say("pausa o vídeo", .init(browser: browser, second: 60), then: "avança 10 segundos no vídeo")
+        #expect(did.done == ["video-play", "bar"] && !did.plays && abs(did.second - 70) <= 2 && did.errors.isEmpty, "\(did)")
+    }
+
     /// The music is what is heard, and the video of the page stands stopped: nothing on the page is touched, nor asked about.
     @Test("pausing the music leaves the video alone", arguments: VideoBrowser.all)
     func theMusic(browser: VideoBrowser) async {

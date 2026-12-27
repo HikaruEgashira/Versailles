@@ -4064,7 +4064,8 @@ public actor SessionCoordinator {
         // Looked at once the key is out, which may go to something else.
         let playerToStop = steps.count == 1 && steps[0].action == ScreenIntentResolver.mediaKey && PlayerControls.playOrPauseOfTheVideo(transcript) == .pause
             ? currentObservation.flatMap { PlayerControls.playerThatSaysNothing(in: $0.snapshot) } : nil
-        let playerGoal = steps.count == 1 ? PlayerGoal(transcript, pressed: steps[0].action, on: currentObservation?.snapshot, at: timeSource.now()) : nil
+        var playerGoal = steps.count == 1 ? PlayerGoal(transcript, pressed: steps[0].action, on: currentObservation?.snapshot, at: timeSource.now()) : nil
+        if playerGoal != nil { playerGoal?.heard = await dependencies.mediaPlayback?.isAudioPlaying() }
         // A sum typed on the calculator is done when its result comes up on the display.
         let sum = steps.last?.rationale == CalculatorRequest.rationale ? CalculatorRequest.read(transcript.text, locale: transcript.locale) : nil
         let results = sum?.results
@@ -4195,7 +4196,7 @@ public actor SessionCoordinator {
         }
         if let playerToStop, await !stops(
             playerToStop, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
-        if let playerGoal, await !sees(playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
+        if let playerGoal, await sees(playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) == nil { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
         if takesTheSelection, let clipboardBeforeStep, await !wasCopied(since: clipboardBeforeStep) {
             guard canContinueGeneration(generation) else { return nil }
@@ -4586,52 +4587,74 @@ public actor SessionCoordinator {
     private static let looksAtAPausedPlayer = 3
 
     /// Reads the player until it is as `goal` says. One that stays as it was gets its own control pressed, once; when not even that does it, the person is
-    /// told, unless not `tells`. False when the turn ended here. A player that says nothing is taken as it is.
+    /// told, unless not `tells`. Nil when the turn ended here. A player that says nothing is taken as it is.
     private func sees(
         _ goal: PlayerGoal, tells: Bool = true, turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
-    ) async -> Bool {
+    ) async -> PlayerGoal.Reading? {
         var reading = await look(for: goal, generation: generation)
         if reading == .untold, goal.mayHideItsButtons, canContinueGeneration(generation), let screen = currentObservation?.snapshot,
            let player = PlayerControls.playerThatSaysNothing(in: screen), await !goal.isHeard(dependencies.mediaPlayback?.isAudioPlaying()) {
             do {
                 guard try await bringUpControls(of: player, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
-                else { return false }
-            } catch { return canContinueGeneration(generation) }
+                else { return nil }
+            } catch { return canContinueGeneration(generation) ? reading : nil }
             reading = await look(for: goal, generation: generation)
         }
-        guard reading == .notSo else { return canContinueGeneration(generation) }
+        guard reading == .notSo else { return canContinueGeneration(generation) ? reading : nil }
         // Where its own control is what was pressed, one more press could undo what is only late.
+        var goal = goal
         if goal.place == nil, let screen = currentObservation?.snapshot, let action = goal.action(on: screen, at: timeSource.now()) {
             diagnose("player not as asked; its own control")
+            if let button = goal.button(on: screen) { goal = goal.pressing(button, heard: await dependencies.mediaPlayback?.isAudioPlaying()) }
             var own = step(on: action, origin: .fastPath)
             own.movesThePlayer = ScreenIntentResolver.movesThePlayer(action, for: goal.intent, on: screen)
             own.rationale = ScreenIntentResolver.seekRationale(for: goal.intent, on: screen)
             let done = await runSingleStep(
                 own, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation, reobserveAfter: false, picture: false)
-            guard await goesOn(after: done, generation: generation) else { return false }
-            guard await look(for: goal, generation: generation) == .notSo else { return canContinueGeneration(generation) }
+            guard await goesOn(after: done, generation: generation) else { return nil }
+            reading = await look(for: goal, generation: generation)
+            guard reading == .notSo else { return canContinueGeneration(generation) ? reading : nil }
         }
-        guard canContinueGeneration(generation), tells else { return canContinueGeneration(generation) }
+        guard canContinueGeneration(generation) else { return nil }
+        guard tells else { return reading }
         diagnose("player still not as asked; told the person")
         launchDetachedTeardownIfActive(generation: generation)
         await presentFailure(goal.message(), generation: generation)
-        guard canContinueGeneration(generation) else { return false }
+        guard canContinueGeneration(generation) else { return nil }
         await emitTiming(stage: .turnFinished, detail: "failed")
         await transition(to: .idle, detail: nil, expectedGeneration: generation)
-        return false
+        return nil
     }
 
+    /// One reading is all it takes when the player shows at once that it did as asked.
     private func look(for goal: PlayerGoal, generation: UInt64) async -> PlayerGoal.Reading {
-        for look in 0..<PlayerGoal.looks {
+        let began = timeSource.now()
+        var earlier: (second: Int, at: ContinuousClock.Instant)?, wentOn: Bool?
+        for look in 0..<PlayerGoal.looks where wentOn == nil && (look == 0 || began.duration(to: timeSource.now()) < PlayerGoal.longestLook) {
             // The first time as it is; then as it is once it settled.
-            guard let now = try? await look == 0 ? dependencies.observer.readNow() : reobserveForLoop(after: .wait(milliseconds: 0), picture: false),
-                  canContinueGeneration(generation) else { return .untold }
+            let now = look == 0 ? await treeAsItIs() : try? await reobserveForLoop(after: .wait(milliseconds: 0), picture: false)
+            guard let now, canContinueGeneration(generation) else { return .untold }
             currentObservation = now
             observationLacksPicture = true
-            let reading = goal.reading(on: now.snapshot, at: timeSource.now())
-            if reading != .notSo { return reading }
+            let at = timeSource.now(), reading = goal.reading(on: now.snapshot, at: at)
+            guard reading == .notSo else { return reading }
+            if goal.isSwitched(on: now.snapshot) { return .so }
+            if goal.isHeard(await dependencies.mediaPlayback?.isAudioPlaying()) { return .so }
+            // From the second look on: what was pressed may take a moment to stop.
+            guard look > 0, let time = ScreenIntentResolver.mediaTime(in: now.snapshot), time.isToTheSecond else { continue }
+            guard let from = earlier else {
+                earlier = (time.current, at)
+                continue
+            }
+            if time.current > from.second { wentOn = true } else if from.at.duration(to: at) >= PlayerGoal.longEnough { wentOn = false }
         }
-        return .notSo
+        return goal.verdict(wentOn: wentOn)
+    }
+
+    /// The screen this instant, with no picture where the observer can do without one.
+    private func treeAsItIs() async -> ObservationUpdate? {
+        if let tree = await dependencies.observer.treeNow() { return tree }
+        return try? await dependencies.observer.readNow()
     }
 
     /// The turn ends asking which item: a short answer goes on with it (`ItemQuestion`). An answer is not asked about again.
@@ -6002,8 +6025,8 @@ public actor SessionCoordinator {
                             if let turnSkip, step.origin != .fastPath,
                                turnSkip.isDone(on: currentObservation?.snapshot, at: timeSource.now()) {
                                 // It may have gone further than asked.
-                                if let playerGoal, currentObservation.map({ playerGoal.reading(on: $0.snapshot, at: timeSource.now()) }) == .notSo, await !sees(
-                                    playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return .turnOver }
+                                if let playerGoal, currentObservation.map({ playerGoal.reading(on: $0.snapshot, at: timeSource.now()) }) == .notSo, await sees(
+                                    playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) == nil { return .turnOver }
                                 diagnose("planner round=\(iteration) the media went as far as asked; turn finished")
                                 launchDetachedTeardownIfActive(generation: generation)
                                 await emitTiming(stage: .turnFinished, detail: "done")
@@ -6443,8 +6466,11 @@ public actor SessionCoordinator {
             }
             // The player that was there still waits to be played: its own button, before the model is asked again.
             if sawTerminal, playbackRounds == 0, let playerGoal, playerGoal.end == .playing, untoldRefusal == nil, unrecoveredFailure == nil,
-               let screenBefore, let now = currentObservation?.snapshot, !PlaybackRequest.isAnotherScreen(now, than: screenBefore),
-               await !sees(playerGoal, tells: false, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return }
+               let screenBefore, let now = currentObservation?.snapshot, !PlaybackRequest.isAnotherScreen(now, than: screenBefore) {
+                guard let seen = await sees(playerGoal, tells: false, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
+                else { return }
+                wasSeenToPlay = wasSeenToPlay || seen == .so
+            }
             if sawTerminal, let soundBefore, untoldRefusal == nil, unrecoveredFailure == nil,
                PlaybackRequest.asks(transcript.text, opened: opened) {
                 switch await seeThatItPlays(soundBefore, executedSteps) {
@@ -6466,7 +6492,7 @@ public actor SessionCoordinator {
                     _ = await playbackStarted(soundBefore: heardBefore == true, screenBefore: before, acted: true, turnDeadline: turnDeadline,
                                               generation: generation, wait: PlayerGoal.startWait)
                 }
-                guard await sees(playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) else { return }
+                guard await sees(playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) != nil else { return }
             }
 
             let endWithTheAnswer: (Int) async -> Void = { [self] executedSteps in

@@ -18,7 +18,9 @@ struct PlayerGoal: Equatable, Sendable {
 
     let end: End
     /// The button that was pressed for it: of two players, the one it is on.
-    var place: Rect?
+    private(set) var place: Rect?
+    /// Whether that button, or the one of the player in front, was down then. Some are called the same whether it plays or not.
+    private var pressed: String?
     /// Whether anything sounded when it was asked.
     var heard: Bool?
     private let since: ContinuousClock.Instant
@@ -29,7 +31,7 @@ struct PlayerGoal: Equatable, Sendable {
         // Which of the two it is, the button says: "coloca o vídeo de novo" plays, and so does "volta".
         let isPause = VideosOnScreen.does(button, .pause)
         guard isPause || VideosOnScreen.does(button, .play), PlayerControls.playsOrPauses(transcript) || VideosOnScreen.request(in: transcript) != nil else { return nil }
-        (end, place, since) = (isPause ? .stopped : .playing, frame, now)
+        (end, place, pressed, since) = (isPause ? .stopped : .playing, frame, Self.state(of: button), now)
     }
 
     /// What the words leave the player in front at, or the last of their parts does ("abre o vídeo … e pausa"). Nil when they name what is heard, which may
@@ -49,6 +51,14 @@ struct PlayerGoal: Equatable, Sendable {
         case let .seekTo(seconds): end = .at(max(seconds, 0))
         default: return nil
         }
+        if let snapshot { pressed = (pause(on: snapshot) + play(on: snapshot)).only.flatMap(Self.state) }
+    }
+
+    /// The same, once the player's own control, `button`, is pressed for it, with this sound just before.
+    func pressing(_ button: ScreenElement, heard: Bool?) -> PlayerGoal {
+        var goal = self
+        (goal.place, goal.pressed, goal.heard) = (button.frame, Self.state(of: button), heard)
+        return goal
     }
 
     /// The order for a player in the words: all of them, or their last part.
@@ -93,6 +103,15 @@ struct PlayerGoal: Equatable, Sendable {
         }
     }
 
+    /// Its button, for a play or a pause.
+    func button(on snapshot: AccessibilitySnapshot) -> ScreenElement? {
+        switch end {
+        case .playing: play(on: snapshot).only
+        case .stopped: pause(on: snapshot).only
+        case .at: nil
+        }
+    }
+
     var intent: ScreenIntent {
         switch end {
         case .playing: .media(.play)
@@ -104,7 +123,29 @@ struct PlayerGoal: Equatable, Sendable {
     /// Its buttons tell it, and none was pressed where they are.
     var mayHideItsButtons: Bool { place == nil && [.playing, .stopped].contains(end) }
 
-    /// What the sound tells of a player with its buttons away: it went with the request, or came.
+    /// The button is called what it was, and it went down or up since.
+    func isSwitched(on snapshot: AccessibilitySnapshot) -> Bool {
+        guard let pressed, end == .playing || end == .stopped, let now = (pause(on: snapshot) + play(on: snapshot)).only.flatMap(Self.state) else { return false }
+        return now != pressed
+    }
+
+    private static func state(of button: ScreenElement) -> String? { button.role == .checkbox ? button.value : nil }
+
+    /// What the media itself says when nothing else shows that it did as asked: whether it went on while it was looked at, nil when no time could be
+    /// read or it was not looked at for long enough. A button's name alone proves little against the press that was made on it.
+    func verdict(wentOn: Bool?) -> Reading {
+        switch (end, wentOn) {
+        case (.at, _), (.playing, false?), (.stopped, true?): .notSo
+        case (.playing, true?): .so
+        // Its name says that it plays, and it stands still.
+        case (.stopped, false?): .untold
+        // Browsers keep their sound open for some seconds after a pause, and another sound tells nothing of this player.
+        case (.playing, nil): place != nil && heard != false ? .untold : .notSo
+        case (.stopped, nil): place != nil ? .untold : .notSo
+        }
+    }
+
+    /// Whether the sound went with the request, or came. One that was there for something else proves nothing.
     func isHeard(_ sound: Bool?) -> Bool { heard != nil && sound != nil && sound != heard && sound == (end == .playing) }
 
     /// The media stands stopped after its start: it played, and somebody stopped it.
@@ -127,7 +168,11 @@ struct PlayerGoal: Equatable, Sendable {
 
     private static let slack = 3
     /// A player writes the new state a moment after the press: only one that stays as it was, each time the screen settled, is held against it.
-    static let looks = 4
+    static let looks = 8
+    /// How long a time has to stand still to be stopped: it is written in whole seconds.
+    static let longEnough: Duration = .milliseconds(1_200)
+    /// The longest it is looked at.
+    static let longestLook: Duration = .milliseconds(1_800)
     /// The longest a page that opened is given to start its video.
     static let startWait: Duration = .seconds(3)
 
