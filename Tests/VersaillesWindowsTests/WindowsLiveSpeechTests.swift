@@ -220,9 +220,9 @@ struct WindowsLiveSpeechTests {
             await session.start(monitorVoice: false)
         }
 
-        func press(held: Bool = false) async {
+        func press(held: Bool = false, conversation: Bool = false) async {
             await assembly.requests.begins(opensMicrophone: true)
-            voice.press(held: held)
+            voice.press(held: held, conversation: conversation)
             await session.beginListening()
         }
 
@@ -269,6 +269,37 @@ struct WindowsLiveSpeechTests {
         }
         return try #require(ItemQuestion(ItemRequest(action: .like), said: "Curte o post", by: .person, items: items,
                                          on: AccessibilitySnapshot(app: AppRef(name: "Navegador", pid: 11), elements: [], capturedAt: Date())))
+    }
+
+    /// Said whole, the first one is the session's alone, and this knew nothing of it: the next one took its place.
+    @Test("a request of the conversation waits for the one before, said right behind it or while it acts", arguments: [false, true])
+    func theNextRequestWaits(whileItActs: Bool) async throws {
+        let bench = try await Bench([], finals: ["Abre o bloco de notas.", "Abre a pintura."], gate: .holds)
+        await bench.press(conversation: true)
+        if whileItActs {
+            bench.clock.goOn(until: .seconds(4.5))
+            await pollWhile { await bench.gate.seen < 1 }
+        }
+        bench.clock.goOn(until: .seconds(7))
+        await pollWhile { await bench.voice.live?.live.hasRequestRunning != true }
+        bench.gate.letGo()
+        try await bench.opens(2)
+        #expect(bench.opened == [Self.notepad, Self.painting])
+        try await bench.end()
+    }
+
+    /// Only what asks for something waits.
+    @Test func aStopDoesNotWaitForWhatItStops() async throws {
+        let bench = try await Bench([], finals: ["Abre o bloco de notas.", "Cancela isso."], gate: .holds)
+        await bench.press(conversation: true)
+        bench.clock.goOn(until: .seconds(4.5))
+        await pollWhile { await bench.gate.seen < 1 }
+        bench.clock.goOn(until: .seconds(7))
+        await pollWhile { await !bench.session.wasStopped }
+        #expect(await bench.session.wasStopped)
+        bench.gate.letGo()
+        #expect(bench.opened == [])
+        try await bench.end()
     }
 
     private static let twoOrders = "Abre o bloco de notas e abre a pintura."

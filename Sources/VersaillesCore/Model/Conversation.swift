@@ -204,6 +204,8 @@ public enum InterruptSource: String, CaseIterable, Hashable, Codable, Sendable {
     case escapeKey
     /// The global shortcut pressed again while a request runs.
     case shortcut
+    /// The global shortcut went down to talk: what stops gives its place to what is being said.
+    case heldShortcut
     case userMouse
     case userKeyboard
     case ui

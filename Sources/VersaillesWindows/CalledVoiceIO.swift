@@ -44,7 +44,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private var origin = RequestOrigin.shortcut
     private var isJudged = false
     private var unfinishedCall: UnwrittenCall?
-    private var held = false
+    private var held = false, isLate = false
     private var next = Next.anybody
     private var open = false
     private var talking = false
@@ -62,6 +62,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// How many conversations ended: words said in one of them are no request in the next.
     private var ended = 0
     private var reason = Reason.answer
+    /// Whose the open microphone was before the shortcut went down over it.
+    private var beforeTheHold: (next: Next, origin: RequestOrigin, isJudged: Bool, call: UnwrittenCall?, conversing: Bool, reason: Reason)?
     private var question: Question?
     /// The question on the screen as each final came, by the final: judging the words takes a moment, and it may be gone after it.
     private var saidTo: [UUID: UUID] = [:]
@@ -99,11 +101,13 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     /// The person pressed the button: the next microphone to open is for their request. `conversation`: "Ativar escuta", which goes on
     /// after it. A held shortcut never does. `origin`: `.wakePhrase` when it was the name that opened it. No key was pressed then: a
-    /// video can say the name, so the words prove nobody's hand, and they stay on this computer.
+    /// video can say the name, so the words prove nobody's hand, and they stay on this computer. `isLate`: said long ago, and nothing
+    /// of it runs before the person is asked (`LateRequest`).
     @discardableResult
     func press(held: Bool = false, conversation: Bool = false, origin: RequestOrigin = .shortcut,
-               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil) -> Int {
+               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, isLate: Bool = false) -> Int {
         lock.withLock {
+            self.isLate = isLate
             (opening, conversing, self.held, gaveSoundHint, talksOver) = (.request, conversation && !held, held, false, false)
             (self.origin, self.isJudged, self.unfinishedCall) = (origin, isJudged, unfinishedCall)
             presses += 1
@@ -111,16 +115,42 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         }
     }
     /// The same, with who opens the microphone. The session may refuse, with the screen locked: the next microphone, which nobody pressed
-    /// for, is then not for a request.
+    /// for, is then not for a request. `open` is false when another request goes on instead: "Ativar escuta" listens after that one.
+    /// Returns the same.
+    @discardableResult
     func press(held: Bool = false, conversation: Bool = false, origin: RequestOrigin = .shortcut,
-               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, open: @Sendable () async -> Void) async {
-        let press = press(held: held, conversation: conversation, origin: origin, isJudged: isJudged, unfinishedCall: unfinishedCall)
-        await open()
+               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, isLate: Bool = false, open: @Sendable () async -> Bool) async -> Bool {
+        let press = press(held: held, conversation: conversation, origin: origin, isJudged: isJudged, unfinishedCall: unfinishedCall, isLate: isLate)
+        let isOver = await open()
         lock.withLock {
             // Not of a press that came meanwhile.
             guard opening == .request, presses == press else { return }
-            (opening, conversing, self.held, self.isJudged, self.unfinishedCall) = (.answer, false, false, false, nil)
+            (opening, self.held, self.isJudged, self.unfinishedCall) = (.answer, false, false, nil)
+            if isOver { conversing = false }
         }
+        return isOver
+    }
+    /// The shortcut went down over the microphone that is open. As with any held request, no conversation goes on after it.
+    func joins() async {
+        lock.withLock {
+            beforeTheHold = (next, origin, isJudged, unfinishedCall, conversing, reason)
+            (next, origin, isJudged, unfinishedCall) = (.request, .shortcut, false, nil)
+            (conversing, talksOver, reason) = (false, false, .request(held: true))
+        }
+        await live?.isHeldNow(true)
+        await base.setManualEndpointing(true)
+    }
+    /// Another key joined: it is whose it was.
+    func leaves() async {
+        let isBack = lock.withLock { () -> Bool in
+            guard let before = beforeTheHold, open else { return false }
+            (next, origin, isJudged, unfinishedCall, conversing, reason) = before
+            beforeTheHold = nil
+            return true
+        }
+        guard isBack else { return }
+        await live?.isHeldNow(false)
+        await base.setManualEndpointing(false)
     }
     func finishUtterance() async {
         await live?.released()
@@ -358,7 +388,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             let manual = next == .request && held
             reason = Self.reason(for: next, held: manual)
             // After the name, whose words they are is only known at the end.
-            return (manual, next == .request && origin == .shortcut, next == .anybody || next == .request && origin == .shortcut)
+            return (manual, next == .request && origin == .shortcut, next == .anybody || next == .request && origin == .shortcut && !isLate)
         }
         await live?.opened(runsEarly: runsEarly, held: manual)
         do {

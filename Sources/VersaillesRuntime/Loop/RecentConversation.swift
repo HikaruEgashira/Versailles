@@ -49,6 +49,8 @@ public final class RecentConversation: Sendable {
         var thread: Thread?
         /// The text it left, typed or only shown.
         var text: Text?
+        /// The person stopped it to say something else, which may correct it.
+        var wasStopped = false
 
         var isAnswer: Bool { if case .answered = outcome { true } else { false } }
         /// What was answered, asked or done.

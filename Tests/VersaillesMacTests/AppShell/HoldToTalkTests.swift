@@ -14,6 +14,7 @@ import AppKit
 @Suite("Hold to talk", .timeLimit(.minutes(5))) @MainActor
 struct HoldToTalkTests {
     private let t0 = ContinuousClock.now
+    private func ms(_ milliseconds: Int) -> ContinuousClock.Instant { t0 + .milliseconds(milliseconds) }
 
     // MARK: - Tap or hold
 
@@ -46,6 +47,35 @@ struct HoldToTalkTests {
         #expect(!hold.isHolding)
     }
 
+    /// A tap and then a hold, before the pill is there: the last press says whether the person talks.
+    @Test("a hold right after a tap is heard, wherever the opening ends", arguments: ["after both", "in the middle of the second"])
+    func aHoldAfterATapWhileItOpens(ends: String) {
+        var hold = ShortcutHold()
+        #expect(hold.press(at: ms(0), canHold: true) == .open)
+        #expect(hold.release(at: ms(100)) == .none)
+        #expect(hold.press(at: ms(180), canHold: false) == .reopen)
+        #expect(hold.isSpeech)
+        if ends == "after both" {
+            #expect(hold.release(at: ms(2_180)) == .none)
+            #expect(hold.opened() == .end(.talk))
+        } else {
+            #expect(hold.opened() == .none)
+            #expect(hold.heldFor(at: ms(1_180)) == .seconds(1), "counted from the second press")
+            #expect(hold.release(at: ms(2_180)) == .end(.talk))
+        }
+        #expect(!hold.isHolding)
+    }
+
+    @Test("two taps are a tap, and another key with the second calls it off", arguments: [false, true])
+    func anotherPressAfterATapIsOnItsOwn(anotherKey: Bool) {
+        var hold = ShortcutHold()
+        _ = hold.press(at: ms(0), canHold: true)
+        _ = hold.release(at: ms(100))
+        _ = hold.press(at: ms(180), canHold: false)
+        #expect((anotherKey ? hold.cancel() : hold.release(at: ms(290))) == .none)
+        #expect(hold.opened() == (anotherKey ? .cancel : .end(.tap)))
+    }
+
     @Test func escapeDuringTheHoldKeepsTheReleaseFromOpeningAnything() {
         var hold = ShortcutHold()
         _ = hold.press(at: t0, canHold: true)
@@ -76,6 +106,87 @@ struct HoldToTalkTests {
         hold.pressedForNothing()
         #expect(hold.release(at: now + .seconds(1)) == .none)
         #expect(hold.press(at: now + .seconds(2), canHold: true) == .open)
+    }
+
+    // MARK: - With something going on already
+
+    @Test func aPressOverARequestStopsItAndListensAtOnce() {
+        var hold = ShortcutHold()
+        #expect(hold.press(at: t0, canHold: false, requestGoesOn: true) == .openInstead)
+        #expect(hold.isSpeech, "what is said counts from the press")
+        #expect(hold.opened() == .none)
+        #expect(hold.release(at: t0 + .seconds(2)) == .end(.talk))
+
+        // Let go before the listening was ready: the speech is not lost.
+        #expect(hold.press(at: t0, canHold: false, requestGoesOn: true) == .openInstead)
+        #expect(hold.release(at: t0 + .seconds(2)) == .none)
+        #expect(hold.opened() == .end(.talk))
+    }
+
+    @Test func aTapOverARequestOnlyStopsIt() {
+        var hold = ShortcutHold()
+        _ = hold.press(at: t0, canHold: false, requestGoesOn: true)
+        #expect(hold.release(at: t0 + .milliseconds(120)) == .none)
+        #expect(hold.isCalledOff && !hold.isSpeech, "nothing is left to open, the typing field neither")
+        hold.closed()
+
+        _ = hold.press(at: t0, canHold: false, requestGoesOn: true)
+        _ = hold.opened()
+        #expect(hold.release(at: t0 + .milliseconds(120)) == .cancel, "the listening closes, with no typing field in its place")
+    }
+
+    /// A tap to stop, and a hold right after it, with the request before still ending.
+    @Test func aHoldRightAfterTheTapIsHeard() {
+        var hold = ShortcutHold()
+        _ = hold.press(at: t0, canHold: false, requestGoesOn: true)
+        _ = hold.release(at: t0 + .milliseconds(100))
+        #expect(hold.press(at: t0 + .milliseconds(200), canHold: true) == .reopen)
+        #expect(!hold.isCalledOff && hold.isSpeech)
+        #expect(hold.opened() == .none)
+        #expect(hold.release(at: t0 + .seconds(2)) == .end(.talk))
+    }
+
+    /// Said with one press and then with another, before anybody listens: both are one request.
+    @Test("a second press goes on with what was said before", arguments: ["talk", "tap", "another key"])
+    func aSecondPressGoesOnWithTheFirst(how: String) {
+        var hold = ShortcutHold()
+        _ = hold.press(at: t0, canHold: false, requestGoesOn: true)
+        _ = hold.release(at: t0 + .seconds(1))
+        #expect(hold.press(at: t0 + .seconds(2), canHold: true, speechIsKept: true) == .follow)
+        #expect(hold.heldFor(at: t0 + .seconds(3)) == .seconds(1), "it is held, and its release counts")
+        switch how {
+        case "talk": #expect(hold.release(at: t0 + .seconds(3)) == .none)
+        case "tap": #expect(hold.release(at: t0 + .milliseconds(2_100)) == .none)
+        default: #expect(hold.cancel() == .none)
+        }
+        #expect(hold.isSpeech, "what was said with the first is never lost")
+        #expect(hold.opened() == .end(.talk))
+    }
+
+    @Test func aHoldOverAListeningGoesOnWithIt() {
+        var hold = ShortcutHold()
+        #expect(hold.press(at: t0, canHold: false, isListening: true) == .join)
+        #expect(hold.isSpeech && hold.heldFor(at: t0 + .seconds(1)) == .seconds(1))
+        #expect(hold.release(at: t0 + .seconds(2)) == .end(.talk))
+        // As it always did: the plain action, which closes it.
+        _ = hold.press(at: t0, canHold: false, isListening: true)
+        #expect(hold.release(at: t0 + .milliseconds(120)) == .passThrough)
+        // The keys belonged to something else.
+        _ = hold.press(at: t0, canHold: false, isListening: true)
+        #expect(hold.cancel() == .leave)
+        #expect(hold.release(at: t0 + .seconds(1)) == .none)
+        // It closed by itself meanwhile.
+        _ = hold.press(at: t0, canHold: false, isListening: true)
+        hold.closed()
+        #expect(hold.release(at: t0 + .seconds(1)) == .none)
+    }
+
+    @Test func aQuestionAndWordsStillBecomingTextComeBeforeTheRequest() {
+        var hold = ShortcutHold()
+        #expect(hold.press(at: t0, canHold: false, canAnswer: true, requestGoesOn: true) == .answer)
+        hold = ShortcutHold()
+        #expect(hold.press(at: t0, canHold: false, requestWaits: true, requestGoesOn: true, isListening: true) == .none)
+        #expect(hold.release(at: t0 + .seconds(1)) == .none)
     }
 
     @Test func aPillThatNeverOpenedAfterTheReleaseLeavesNothingBehind() {

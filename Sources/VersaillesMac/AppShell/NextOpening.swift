@@ -1,7 +1,7 @@
 import Foundation
 
 /// The one owner of what opens after the pill that is closing: the hold of the shortcut, the typing field that leaves
-/// for the microphone, and what waits for a session to end.
+/// for the microphone, the request that stops for it, and what waits for a session to end.
 ///
 /// What waits is for that session only, and a new pill empties it: nothing asked for before may open later on its own,
 /// least of all with the microphone.
@@ -21,14 +21,16 @@ public final class NextOpening {
         self.session = session
     }
 
-    /// The typing field is closing, and listening opens in its place.
+    /// The typing field is closing, or the request that went on, and listening opens in its place.
     public var replacesTyping: Bool { replacing != nil }
+    /// It is a request.
+    public private(set) var replacesARequest = false
 
     /// A new pill starts. `held`: by the shortcut, whose hold is then the new pill's.
     public func begins(held: Bool) {
         next = nil
         guard replacing != nil else { return }
-        replacing = nil
+        (replacing, replacesARequest) = (nil, false)
         if !held { hold.closed() }
     }
 
@@ -55,7 +57,7 @@ public final class NextOpening {
     public func endedShowingFailure() {
         next = nil
         guard let replacing else { return }
-        self.replacing = nil
+        (self.replacing, replacesARequest) = (nil, false)
         hold.closed()
         replacing.gaveUp()
     }
@@ -82,13 +84,30 @@ public final class NextOpening {
                 return typeAgain()
             }
             typing.cancel()
-            onceIdle { [self] in
-                guard replacing?.number == number else { return }
-                replacing = nil
-                // Only a tap: the field is closed, and that is all.
-                if held, hold.isCalledOff { return hold.closed() }
-                listen()
+            listenOnceIdle(number, held: held, listen)
+        }
+    }
+
+    /// The request that goes on stops now, and listening opens in its place, for the hold that stopped it. `calledOff`: it was only a
+    /// tap, or the keys were for something else.
+    public func replaceRequest(calledOff: @escaping @MainActor () -> Void, listen: @escaping @MainActor () -> Void) {
+        guard let running = invocation(), running.requestGoesOn, replacing == nil else { return hold.closed() }
+        replacements += 1
+        (replacing, replacesARequest) = ((replacements, calledOff), true)
+        running.stopForTheShortcut()
+        listenOnceIdle(replacements, held: true, calledOff: calledOff, listen)
+    }
+
+    private func listenOnceIdle(_ number: Int, held: Bool, calledOff: @escaping @MainActor () -> Void = {}, _ listen: @escaping @MainActor () -> Void) {
+        onceIdle { [self] in
+            guard replacing?.number == number else { return }
+            (replacing, replacesARequest) = (nil, false)
+            // Only a tap: what was there is closed, and that is all.
+            if held, hold.isCalledOff {
+                hold.closed()
+                return calledOff()
             }
+            listen()
         }
     }
 

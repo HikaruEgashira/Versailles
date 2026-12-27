@@ -286,6 +286,7 @@ HPOWERNOTIFY lidNotify = nullptr;
 int hotkeyId = HOTKEY_ID;       // or the one after it: the next shortcut is registered before this one goes
 UINT registeredHotkeyVk = 0;
 UINT registeredHotkeyMods = 0;
+std::atomic<unsigned int> shortcutInForce{0};
 UINT registeredChordMask = 0;
 std::wstring hotkeyName;
 
@@ -384,10 +385,12 @@ void stop() {
     window = nullptr;
     hotkeyId = HOTKEY_ID;
     registeredHotkeyVk = registeredHotkeyMods = registeredChordMask = 0;
+    shortcutInForce.store(0);
     hotkeyName.clear();
 }
 
 const std::wstring& name() { return hotkeyName; }
+unsigned int shortcut() { return shortcutInForce.load(std::memory_order_relaxed); }
 
 } // namespace keys
 
@@ -409,6 +412,7 @@ int versailles_win_ui_set_hotkey(void* handle, unsigned int modifiers, unsigned 
             hotkeyId = next;
             registeredHotkeyMods = modifiers;
             registeredHotkeyVk = vk;
+            shortcutInForce.store(modifiers << 16 | vk);
             registeredChordMask = 0;
             selectMode(false, 0);
         }
@@ -440,6 +444,7 @@ int versailles_win_ui_set_modifier_chord(void* handle, unsigned int physical_mod
             }
             if (registeredHotkeyVk) UnregisterHotKey(window, hotkeyId);
             registeredHotkeyVk = registeredHotkeyMods = 0;
+            shortcutInForce.store(0);
             registeredChordMask = physical_modifiers;
         }
         hotkeyName = name;

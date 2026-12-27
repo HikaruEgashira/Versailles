@@ -244,6 +244,36 @@ extension WindowsPillTests {
         await bench.end()
     }
 
+    /// Said before the question, so it was no answer to it. Answering does not hide that nobody heard it.
+    @Test(.timeLimit(.minutes(1))) @MainActor func theAnswerDoesNotHideThatWordsWereMissed() async throws {
+        let bench = try AnswerBench(answer: "confirmar")
+        _ = try await bench.ask()
+        bench.assembly.missedWords()
+        await bench.answerWithTheShortcut()
+        await bench.until { await bench.hands.steps == 1 }
+        await bench.until { textOf(ownWindow("VersaillesPill")).contains(SpokenMessages.spokeOverARequest()) }
+        await bench.end()
+    }
+
+    /// The bar is there to type in, and nobody spoke yet.
+    @Test(.timeLimit(.minutes(1))) @MainActor func theBarOpenedOverARequestSaysNothingOfMissedWords() async throws {
+        let voice = SlowVoice(hears: ""), part = TakesItsTime(.thinking)
+        for each in SlowVoice.Part.allCases { voice.isReady(each) }
+        let bench = try AnswerBench(slow: (voice, part)), bar = try #require(ownWindow("VersaillesInvocationBar"))
+        await bench.assembly.start()
+        let session = try #require(bench.assembly.currentSession())
+        Task { [assembly = bench.assembly] in await assembly.submitText("arruma a janela") }
+        await bench.until { await part.isInPlace }
+        bench.invocation.open()
+        await bench.until { IsWindowVisible(bar) }
+        try await Task.sleep(for: .milliseconds(200))
+        part.letGo()
+        await bench.until { await session.state == .idle }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!textOf(ownWindow("VersaillesPill")).contains(SpokenMessages.spokeOverARequest()))
+        await bench.end()
+    }
+
     /// A word people say to each other approves nothing, not even so: the pill says what does.
     @Test(.timeLimit(.minutes(1))) @MainActor func aBareYesTeachesWhatToSay() async throws {
         let bench = try AnswerBench(answer: "sim")
@@ -323,6 +353,54 @@ extension WindowsPillTests {
             await bench.until { await session.state == .idle && !IsWindowVisible(bar) }
         }
         #expect(await part.asked == (said.isEmpty ? 0 : 3))
+        await bench.end()
+    }
+
+    /// Whoever holds the shortcut over a request speaks, and is heard: the request stops at the press and what is said comes in its place.
+    /// A tap only stops it.
+    @Test("the shortcut over a request that goes on", .timeLimit(.minutes(1)), arguments: [true, false], [1_000, 100])
+    @MainActor func theShortcutOverARequestThatGoesOn(whileItThinks: Bool, heldFor milliseconds: UInt64) async throws {
+        let slow = SlowVoice(hears: "não, é o site"), part = TakesItsTime(whileItThinks ? .thinking : .acting), isTap = milliseconds < 350
+        for each in SlowVoice.Part.allCases { slow.isReady(each) }
+        let bench = try AnswerBench(slow: (slow, part)), bar = try #require(ownWindow("VersaillesInvocationBar"))
+        await bench.assembly.start()
+        let session = try #require(bench.assembly.currentSession())
+        Task { [assembly = bench.assembly] in await assembly.submitText("abre o Notas") }
+        await bench.until { await part.isInPlace && bench.invocation.situation().requestGoesOn }
+        #expect(!bench.invocation.situation().canHold)
+        // A while ago: what the microphone brings after a release is not waited for.
+        let released = WindowsAudioInput.hostTimeNanos() - 2_000_000_000
+        bench.host.onShortcut?(.pressed, released - milliseconds * 1_000_000)
+        if !isTap { await bench.until { await session.state == .listening } }
+        part.letGo()
+        bench.host.onShortcut?(.released, released)
+        if !isTap { await bench.until { await part.asked == 2 } }
+        await bench.until { await session.state == .idle && !IsWindowVisible(bar) }
+        #expect(await part.asked == (isTap ? 1 : 2))
+        #expect(bench.invocation.situation().canHold, "and the next press finds everything free")
+        await bench.end()
+    }
+
+    /// The microphone is open already: it goes on, and what it hears is a request made with the shortcut.
+    @Test(.timeLimit(.minutes(1))) @MainActor func theShortcutHeldOverAnOpenListeningGoesOnWithIt() async throws {
+        let slow = SlowVoice(hears: "que horas são"), part = TakesItsTime(.thinking)
+        for each in SlowVoice.Part.allCases { slow.isReady(each) }
+        let bench = try AnswerBench(slow: (slow, part))
+        await bench.assembly.start()
+        let session = try #require(bench.assembly.currentSession())
+        Task { [assembly = bench.assembly] in _ = await assembly.listenForTheBar(held: false) }
+        await bench.until { await session.state == .listening && bench.invocation.situation().isListening }
+        let called = bench.assembly.stateLock.withLock { bench.assembly.voiceState.called }
+        let voice = try #require(called)
+        await bench.until { voice.isOpen }
+        let released = WindowsAudioInput.hostTimeNanos() - 2_000_000_000
+        bench.host.onShortcut?(.pressed, released - 1_000_000_000)
+        await bench.until { voice.listensFor == .request(held: true) }
+        #expect(voice.isOpen, "the same microphone, from the first word")
+        bench.host.onShortcut?(.released, released)
+        await bench.until { await part.asked == 1 }
+        part.letGo()
+        await bench.until { await session.state == .idle }
         await bench.end()
     }
 

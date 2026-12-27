@@ -8,22 +8,31 @@ public final class ConversationEnd {
     private let conversation: RecentConversation
     private let presence: SessionPresence
     private let defaults: UserDefaults
+    private let personLeft: @MainActor () -> Void
     private var wasOn = false
     private var settings: (any NSObjectProtocol)?
 
-    public convenience init(of conversation: RecentConversation) {
-        self.init(of: conversation, presence: SessionPresence(), defaults: .standard)
+    /// `personLeft`: what was asked for goes too.
+    public convenience init(of conversation: RecentConversation, personLeft: @escaping @MainActor () -> Void) {
+        self.init(of: conversation, presence: SessionPresence(), defaults: .standard, personLeft: personLeft)
     }
 
-    init(of conversation: RecentConversation, presence: SessionPresence, defaults: UserDefaults) {
+    init(of conversation: RecentConversation, presence: SessionPresence, defaults: UserDefaults,
+         personLeft: @escaping @MainActor () -> Void = {}) {
         self.conversation = conversation
         self.presence = presence
         self.defaults = defaults
+        self.personLeft = personLeft
     }
+
+    public var personIsAway: Bool { presence.hasLeft }
 
     public func start() {
         guard settings == nil else { return }
-        presence.start { [conversation] present in if !present { conversation.personLeft() } }
+        presence.start(changed: { _ in }, personLeft: { [conversation, personLeft] in
+            conversation.personLeft()
+            personLeft()
+        })
         wasOn = WakeSettings.load(from: defaults).isActive
         settings = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: defaults, queue: .main

@@ -101,6 +101,8 @@ extension WindowsSessionAssembly {
         var hearsForTheBar: (@Sendable (VoiceEvent) -> Void)?
         /// Whoever closes what waits for a request when the person clicks in another app.
         var clickedElsewhere: (@Sendable () -> Void)?
+        /// Tells the person that a request was in the way of what they said.
+        var missedWords: (@Sendable () -> Void)?
         /// Ends the answer being said, before the session that asked goes.
         var settlesTheAnswer: (@Sendable () async -> Void)?
 
@@ -416,7 +418,7 @@ extension WindowsSessionAssembly {
                     await coordinator.handleAnswer(words, to: question)
                 } else if case let .transcript(words) = event, words.isFinal, called.wasOverAReply(words), StopPhrases.stopsTheAssistant(words.text) {
                     // Said to the voice that was reading, and not to the music that plays.
-                    await coordinator.interrupt(source: .voice, keepsMicrophone: called.isConversing && self?.hearsHere == true)
+                    await coordinator.interrupt(source: .voice, keepsMicrophone: called.isConversing && self?.hearsHere == true, saidAt: words.updatedAt)
                 } else if case let .transcript(words) = event, words.isFinal, StopPhrases.stopsTheAssistant(words.text),
                           await self?.isBetweenRequests(coordinator) == true {
                     // Nothing runs, so there is nothing to stop, and the conversation listens on.
@@ -553,20 +555,27 @@ extension WindowsSessionAssembly {
         await listen(conversation: true)
     }
 
-    /// Starts a voice listening turn, of a request that began.
-    private func listen(held: Bool = false, conversation: Bool = false) async {
+    /// Starts a voice listening turn, of a request that began. False: another request goes on, and nothing opened.
+    @discardableResult
+    private func listen(held: Bool = false, conversation: Bool = false, cutsARequest: Bool = false) async -> Bool {
         await ensureSession()
         if let trouble = await whyItCannotHear() {
             // The shortcut and the bar may have opened it ahead.
             await listening.closeIfUnused()
             await requests.cameBack(goesOn: false)
-            return say(trouble)
+            say(trouble)
+            return true
         }
         lastVoiceTrouble.forget()
-        await stateLock.withLock { voiceState.called }?.press(held: held, conversation: conversation) {
-            await currentSession()?.beginListening(locale: nil)
+        let isLate = held && listening.theHoldIsLate(at: WindowsAudioInput.hostTimeNanos())
+        let isOver = await stateLock.withLock { voiceState.called }?.press(held: held, conversation: conversation, isLate: isLate) {
+            if held { listening.theHoldIsNext() }
+            let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: cutsARequest, isLate: isLate) ?? true
+            if held, !isOver { listening.theHoldIsNext(false) }
+            return isOver
         }
         await requests.cameBack(goesOn: false)
+        return isOver ?? true
     }
 
     /// Words of the person that are a request already, said with the shortcut.
@@ -583,25 +592,29 @@ extension WindowsSessionAssembly {
     var isSpeaking: Bool { stateLock.withLock { voiceState.called }?.isSpeaking ?? false }
 
     /// The bar opened to speak or type: listens at once, unless a request is under way. A reply read aloud gives way. False: nothing is
-    /// listening.
+    /// listening, and why was told. `inTurn` is asked for when a request is in the way: it waits for its end, or tells the person, and
+    /// is false when nobody waits.
     @discardableResult
-    public func listenForTheBar(held: Bool = false) async -> Bool {
+    public func listenForTheBar(held: Bool = false, inTurn: ((@escaping @Sendable () async -> Void) async -> Bool)? = nil) async -> Bool {
         // Now, and not when the session is ready: the person speaks with the key.
         await requests.begins(opensMicrophone: true)
         // A held shortcut already opened it on key down. A plain invocation may still be waiting for the first session.
         let opening = !held && hearsSpeech ? Task { await listening.openAhead(WindowsHoldToTalk.inputOfARequest) } : nil
-        await ensureSession()
-        // Only what listens: a request under way keeps its conversation.
-        if await currentSession()?.state == .listening { await endListening() }
-        let state = await currentSession()?.state, isReadingAloud = await currentSession()?.isReadingAloud ?? false
-        guard state?.isResting == true || isReadingAloud, hearsSpeech else {
-            await opening?.value
-            await listening.closeIfUnused()
-            await requests.cameBack(goesOn: false)
-            return false
-        }
-        await listen(held: held)
-        return await currentSession()?.state == .listening
+        // Not held, nobody spoke yet, and there is nothing to say again.
+        if await ListeningStart.inTurn(of: { currentSession() }, open: {
+            await ensureSession()
+            // Only what listens: a request under way keeps its conversation.
+            if await currentSession()?.state == .listening { await endListening() }
+            guard hearsSpeech else { return .failed }
+            let state = await currentSession()?.state, isReadingAloud = await currentSession()?.isReadingAloud ?? false
+            // Just now it may have been the reply that ended on its own, or another request that came first.
+            guard state?.isResting == true || isReadingAloud, await listen(held: held) else { return .inTheWay }
+            return await currentSession()?.state == .listening ? .listens : .failed
+        }, inTurn: { await inTurn?($0) ?? false }, missed: { if held { missedWords() } }) { return true }
+        await opening?.value
+        await listening.closeIfUnused()
+        await requests.cameBack(goesOn: false)
+        return false
     }
 
     /// A part of a sentence ran, and the person may still be saying the rest.
@@ -610,6 +623,8 @@ extension WindowsSessionAssembly {
     /// What the microphone of the request was last opened for.
     var listensFor: CalledVoiceIO.Reason { stateLock.withLock { voiceState.called }?.listensFor ?? .conversation }
     func whenClickedElsewhere(_ clicked: @escaping @Sendable () -> Void) { stateLock.withLock { voiceState.clickedElsewhere = clicked } }
+    func whenWordsAreMissed(_ tell: @escaping @Sendable () -> Void) { stateLock.withLock { voiceState.missedWords = tell } }
+    func missedWords() { stateLock.withLock { voiceState.missedWords }?() }
     func hearsForTheBar(_ heard: @escaping @Sendable (VoiceEvent) -> Void) { stateLock.withLock { voiceState.hearsForTheBar = heard } }
 
     // MARK: - An answer with the shortcut held
@@ -647,6 +662,11 @@ extension WindowsSessionAssembly {
     }
     func soundMayComeBack() { voice.volume.listeningEnded() }
 
+    /// The shortcut went down with the microphone open: what it hears is a request made with the shortcut, and only the release ends it.
+    func joinTheListening() async { await stateLock.withLock { voiceState.called }?.joins() }
+    /// The keys were for something else.
+    func leaveTheListening() async { await stateLock.withLock { voiceState.called }?.leaves() }
+
     /// The release ends a held request through the same recognizer as the press.
     public func finishHeldUtterance() async {
         waitForWords()
@@ -683,14 +703,14 @@ extension WindowsSessionAssembly {
     }
 
     /// The bar closed, by hand or by itself: what runs of a sentence still being said stops too, as on the Mac.
-    func closeTheRequest() async {
+    func closeTheRequest(byItself: Bool = false) async {
         await endListening()
-        await stateLock.withLock { voiceState.called }?.live?.leave()
+        await stateLock.withLock { voiceState.called }?.live?.leave(byItself: byItself)
     }
 
     /// The microphone closes by itself, and the pill says why when there is something to say. Not over what came meanwhile.
     func closeUnused(_ why: String?) async {
-        await closeTheRequest()
+        await closeTheRequest(byItself: true)
         guard let why, await currentSession()?.state == .idle else { return }
         await overlay.show(state: .interrupted, detail: why)
     }
@@ -716,7 +736,7 @@ extension WindowsSessionAssembly {
             await stopListening()
         } else {
             await requests.begins(opensMicrophone: true)
-            await listen()
+            if await !listen(cutsARequest: true) { missedWords() }
         }
     }
 

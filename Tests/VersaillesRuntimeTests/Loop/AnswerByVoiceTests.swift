@@ -658,6 +658,22 @@ struct AnswerByVoiceTests {
         await bench.end(turn)
     }
 
+    /// Whoever keeps other requests in line asks this before the words take the place of the question.
+    @Test("another request is no answer to the question, a yes that is not enough still is, and after it only an answer is", arguments: [
+        ("pode mandar", true), ("sim", true), ("não", true), ("abre o Safari", false), ("rola para baixo", false),
+    ])
+    func whatAnswersIt(words: String, isAnswer: Bool) async throws {
+        let bench = Bench()
+        let turn = await bench.ask()
+        let question = try #require(await bench.coordinator.pendingQuestion)
+        #expect(await bench.coordinator.answers(words, to: question) == isAnswer)
+        #expect(await bench.coordinator.isSaid(words, to: question), "nothing answered it yet")
+        await bench.coordinator.resolveConfirmation(id: question, approved: true)
+        #expect(await bench.runs())
+        #expect(await bench.coordinator.isSaid(words, to: question) == isAnswer)
+        await bench.end(turn)
+    }
+
     @Test("a sentence of a video that starts as a stop does stops nothing", arguments: [
         "Para quem não me conhece, eu sou o apresentador", "Para começar, abra o aplicativo", "Espera que eu vou te mostrar",
         "Segura essa informação", "cancela",

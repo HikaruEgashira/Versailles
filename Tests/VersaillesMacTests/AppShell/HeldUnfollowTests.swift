@@ -103,6 +103,24 @@ struct HeldUnfollowTests {
         await controller.shutdown()
     }
 
+    @Test("they take back that one thing: what was asked after it is still done")
+    func whatWasAskedAfterItGoesOn() async {
+        let voice = Voice(), coordinator = Coordinator(), controller = panel(voice, coordinator, conversation: true)
+        controller.open()
+        for (count, text) in ["Segue a Ana Luz.", "Abre uma nova aba.", "Para de seguir a Ana Luz."].enumerated() {
+            voice.emit(.userSpeechStarted)
+            voice.emit(words(text, final: true))
+            voice.emit(.endpointReached)
+            if count == 0 { await pollWhile { await coordinator.started.isEmpty } }
+            if count == 1 { await pollWhile { controller.waitingRequestsForTesting == 0 } }
+        }
+        await pollWhile { await coordinator.started.count < 2 }
+        #expect(await coordinator.started == ["Segue a Ana Luz.", "Abre uma nova aba."])
+        #expect(await coordinator.interruptions > 0)
+        await coordinator.letGo()
+        await controller.shutdown()
+    }
+
     /// Said only as the shortcut came up, they arrive in the last words of all.
     @Test("so do the last words of what was held, and the rest of them still runs", arguments: [
         ("para de seguir a Ana Luz", 1), ("para de seguir a Ana Luz e abre uma nova aba", 2), ("para de seguir a Ana Luz e a Bia Reis", 2),

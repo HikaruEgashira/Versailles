@@ -138,8 +138,9 @@ final class WindowsUserActivityHub: @unchecked Sendable {
             event = .mouseMoved
         case 2:
             event = .mouseClicked
-        case 3, 4:
+        case 3:
             event = .keyPressed
+        // A modifier alone types nothing: it may be the shortcut going down, which is told on its own.
         default:
             return
         }

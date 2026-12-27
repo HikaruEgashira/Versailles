@@ -193,17 +193,28 @@ struct OnlyTheRequestLeavesTests {
     @Test("a press that opened nothing does not vouch for the next microphone")
     func aRefusedPress() async throws {
         let microphone = Microphone(), voice = CalledVoiceIO(microphone)
-        await voice.press(conversation: true) {}
+        await voice.press(conversation: true) { true }
         #expect(!voice.isConversing)
         try await voice.startListening(locale: "pt-BR", format: format)
         #expect(voice.listensFor == .answer)
         // One that came while the other was being refused is a request all the same.
-        await voice.press { voice.press() }
+        await voice.press { voice.press() > 0 }
         try await voice.startListening(locale: "pt-BR", format: format)
         #expect(voice.listensFor == .request(held: false))
-        await voice.press(held: true) { try? await voice.startListening(locale: "pt-BR", format: format) }
+        await voice.press(held: true) { (try? await voice.startListening(locale: "pt-BR", format: format)) != nil }
         #expect(voice.listensFor == .request(held: true))
         #expect(microphone.asked.withLock { $0 } == [false, true, true])
+    }
+
+    /// "Ativar escuta" went back to off by itself, and what was said to it reached nobody.
+    @Test("a conversation asked for while another request goes on listens after that one")
+    func aConversationBehindAnotherRequest() async throws {
+        let voice = CalledVoiceIO(Microphone())
+        await voice.press(conversation: true) { false }
+        #expect(voice.isConversing)
+        // Only the conversation is kept: another request that is refused leaves nothing behind.
+        await voice.press { false }
+        #expect(!voice.isConversing)
     }
 }
 

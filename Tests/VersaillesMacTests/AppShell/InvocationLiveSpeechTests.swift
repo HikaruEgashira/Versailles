@@ -217,4 +217,66 @@ struct InvocationLiveSpeechTests {
         await bench.settle()
         #expect(await bench.session.turns == ["abre as notas"])
     }
+
+    // MARK: What was said before a stop
+
+    private let t0 = Date()
+
+    /// Said whole `seconds` after `t0`.
+    private func words(_ text: String, at seconds: TimeInterval) -> Transcript {
+        let said = t0 + seconds
+        return Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: said, updatedAt: said, providerID: "teste")
+    }
+
+    private func request(_ text: String, at seconds: TimeInterval) -> LiveSpeechRequest {
+        LiveSpeechRequest(kind: .finalTurn(words(text, at: seconds)), detail: "")
+    }
+
+    private func stop(at seconds: TimeInterval) -> LiveSpeechRequest {
+        LiveSpeechRequest(kind: .stop(words("pare", at: seconds)), detail: "", clause: .other)
+    }
+
+    @Test("what was said before a stop never runs, however it gets here", arguments: ["before it", "with it", "after it"], [false, true])
+    func whatWasSaidBeforeAStopNeverRuns(comes: String, whileOneRuns: Bool) async {
+        let bench = Bench(holdingTheFirst: whileOneRuns)
+        if whileOneRuns {
+            bench.live.enqueue([request("abre as notas", at: -10)])
+            await bench.session.reached(1)
+        }
+        let old = request("rola pra baixo", at: 0)
+        switch comes {
+        case "before it": bench.live.enqueue([old, stop(at: 10)])
+        case "with it": bench.live.enqueue([stop(at: 10), old])
+        default:
+            bench.live.enqueue([stop(at: 10)])
+            bench.live.enqueue([old])
+        }
+        bench.live.enqueue([request("rola pra cima", at: 20)])
+        await bench.settle()
+        #expect(await bench.session.turns == (whileOneRuns ? ["abre as notas"] : []) + ["rola pra cima"])
+    }
+
+    /// "Para, rola pra cima": the final of that speech has the time it began, before the stop, and may be written an instant before the
+    /// stop was cut from its partial.
+    @Test func whatFollowsAStopInTheSameSpeechRuns() async {
+        let bench = Bench(holdingTheFirst: true)
+        bench.live.enqueue([request("abre as notas", at: -10)])
+        await bench.session.reached(1)
+        var partial = words("para", at: 0)
+        partial.isFinal = false
+        bench.live.hear(partial)
+        bench.live.stop(words("para", at: 2))
+        bench.live.enqueue([request("rola pra cima", at: 0)])
+        await bench.settle()
+        #expect(await bench.session.turns == ["abre as notas", "rola pra cima"])
+    }
+
+    /// "Para de seguir a Ana" takes back that one thing only.
+    @Test func aStopOfOneThingLeavesWhatWasSaidBefore() async {
+        let bench = Bench()
+        bench.live.stop(words("para de seguir a Ana Luz", at: 10), all: false)
+        bench.live.enqueue([request("rola pra baixo", at: 0)])
+        await bench.settle()
+        #expect(await bench.session.turns == ["rola pra baixo"])
+    }
 }

@@ -5,6 +5,7 @@
 
 #include "versailles_win_native.h"
 #include "versailles_win_hands.h"
+#include "win_keys.h"
 
 #include <windows.h>
 
@@ -157,7 +158,9 @@ LRESULT CALLBACK keyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
             if (isDown) g_heldModifiers.fetch_or(bit);
             else g_heldModifiers.fetch_and(~bit);
         }
-        if (isTheirs && isDown) {
+        // Calling the app is no typing: the request that goes on is stopped by the shortcut itself, or not at all.
+        const bool calls = isTheirs && versailles_win_hooks_is_shortcut(keys::shortcut(), kb->vkCode, g_heldModifiers.load());
+        if (isTheirs && isDown && !calls) {
             if (watcher->includeMouse) {
                 POINT point{};
                 GetCursorPos(&point);
@@ -533,6 +536,11 @@ void versailles_win_hooks_stop(void* handle) {
 
 int versailles_win_hooks_held_modifiers(void) {
     return g_keyboardHooks.load() > 0 ? g_heldModifiers.load() : -1;
+}
+
+int versailles_win_hooks_is_shortcut(unsigned int shortcut, unsigned int key, int held) {
+    const unsigned int down = (held & 0x30 ? MOD_ALT : 0) | (held & 0x0C ? MOD_CONTROL : 0) | (held & 0x03 ? MOD_SHIFT : 0) | (held & 0xC0 ? MOD_WIN : 0);
+    return shortcut != 0 && key == (shortcut & 0xFFFF) && down == ((shortcut >> 16) & 0xF);
 }
 
 char* versailles_win_menu_bar(void* window, uint32_t update_ms) {

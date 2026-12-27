@@ -241,7 +241,7 @@ struct SessionCoordinatorR8Tests {
         #expect(await asked.waitUntilEntered())
         await harness.coordinator.stop()
         await asked.open()
-        await listening.value
+        _ = await listening.value
         #expect(await voice.startListeningCount == 0)
         #expect(await harness.coordinator.state == .idle)
     }
@@ -254,7 +254,7 @@ struct SessionCoordinatorR8Tests {
         #expect(await voice.opening.waitUntilEntered())
         await harness.coordinator.stop()
         await voice.opening.open()
-        await listening.value
+        _ = await listening.value
         #expect(await !voice.isOpen)
     }
 }

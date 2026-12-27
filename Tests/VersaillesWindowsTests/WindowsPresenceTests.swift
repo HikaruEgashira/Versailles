@@ -34,7 +34,11 @@ struct WindowsPresenceTests {
 
         @MainActor func lock() {
             facts.locked = true
-            for sink in sinks { sink(.screenLocked) }
+            send(.screenLocked)
+        }
+
+        @MainActor func send(_ signal: SessionPresence.Signal) {
+            for sink in sinks { sink(signal) }
         }
 
         @MainActor func unlock() {
@@ -53,6 +57,24 @@ struct WindowsPresenceTests {
         }
         func route(transcript: Transcript, context: RoutingContext, preparedRoute: PreparedRoute?) async throws -> TurnRoute {
             .local(steps: [step])
+        }
+    }
+
+    /// The request it is given goes on until it is let go, or stopped.
+    private actor HeldRouter: TurnRouter {
+        private(set) var asked: [String] = []
+        private(set) var stopped: [String] = []
+        private var isHeld = true
+        func letGo() { isHeld = false }
+        func route(transcript: Transcript, context: RoutingContext) async throws -> TurnRoute {
+            asked.append(transcript.text)
+            do {
+                while isHeld { try await Task.sleep(for: .milliseconds(3)) }
+            } catch {
+                stopped.append(transcript.text)
+                throw error
+            }
+            return .local(steps: [])
         }
     }
 
@@ -182,6 +204,46 @@ struct WindowsPresenceTests {
         // Unlock: presence returns to normal.
         await MainActor.run { harness.unlock() }
         #expect(await assembly.confirmSessionPresent() == true)
+    }
+
+    /// The person may be right there, waiting for it: only a lock, sleep or another user stop what was asked, and empty the line.
+    @Test(arguments: [SessionPresence.Signal.screenLocked, .willSleep, .sessionResigned], [false, true])
+    func onlyThePersonLeavingStopsWhatWasAsked(gone: SessionPresence.Signal, withTheDisplayOff: Bool) async throws {
+        let harness = PresenceHarness(), router = HeldRouter()
+        let assembly = WindowsSessionAssembly(
+            secrets: InMemorySecretStore(),
+            configurationStore: ConfigurationStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString)),
+            microphone: WindowsAudioInput(device: FakeWindowsMicrophone().opened), voicesFolder: folderWithNoVoices(), presence: { harness.makePresence() })
+        var hooks = WindowsSessionAssembly.TestHooks()
+        (hooks.router, hooks.observer, hooks.executor) = (router, NotepadInFront(), HandsThatOnlyCount())
+        assembly.use(hooks)
+        await assembly.start()
+        await assembly.ensureSession()
+        let live = try #require(assembly.voiceState.called?.live)
+        assembly.recentRequest.conversation.note(.init(said: "quanto é 20 vezes 30", outcome: .answered("600"), thread: .sum(.init(value: 600))), at: .now)
+        let now = Date()
+        let requests = ["abre a pintura", "abre as fotos"].map {
+            LiveSpeechRequest(kind: .finalTurn(Transcript(id: Foundation.UUID(), text: $0, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                                          providerID: "teste")), detail: $0, clause: .other)
+        }
+        await MainActor.run { live.live.enqueue(requests) }
+        await pollWhile { await router.asked.isEmpty }
+
+        if withTheDisplayOff {
+            await MainActor.run { harness.send(.displayOff) }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(!assembly.recentRequest.conversation.exchanges().isEmpty)
+            #expect(await assembly.confirmSessionPresent())
+            #expect(await router.stopped.isEmpty)
+            #expect(await live.live.hasOneWaiting)
+        }
+        await MainActor.run { harness.send(gone) }
+        #expect(await assembly.confirmSessionPresent() == false)
+        await pollWhile { await router.stopped.isEmpty }
+        await pollWhile { await live.live.queueTask != nil }
+        #expect(await router.asked == ["abre a pintura"], "what waited for it never begins")
+        #expect(assembly.recentRequest.conversation.exchanges().isEmpty)
+        await assembly.stop()
     }
 
     /// Turned on or off, the listening for the name takes nothing from the session, and hears of the lock itself.

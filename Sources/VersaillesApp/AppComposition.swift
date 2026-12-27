@@ -77,7 +77,11 @@ final class AppComposition {
     private var wake: WakeController?
     private let wakePresence = SessionPresence()
     /// The conversation ends with the person gone, however the requests were made.
-    private lazy var conversationEnd = ConversationEnd(of: assembly.recentRequest.conversation)
+    private lazy var conversationEnd = ConversationEnd(of: assembly.recentRequest.conversation, personLeft: { [weak self] in
+        guard let self else { return }
+        invocation?.personLeft()
+        if running { stop() }
+    })
     /// The open invocation was called by voice, and whether a request came of it.
     private var calledByVoice = false
     /// For the rest of a sentence whose start ran at a pause.
@@ -258,8 +262,10 @@ final class AppComposition {
             let overTyping = invocation?.isActive == true && invocationModel.listensInstead && !opening.replacesTyping
             let canHold = configured && voice && !running && (!invoking || overTyping)
             let canAnswer = configured && voice && overlay.isAsking && session != nil
+            let hears = configured && voice && !practises && !practice && !overlay.isAsking
             switch hold.press(at: now, canHold: canHold, tapCloses: overTyping, canAnswer: canAnswer, requestWaits: invocation?.isWaitingForWords == true,
-                              answerWaits: answering?.isBecomingWords == true) {
+                              answerWaits: answering?.isBecomingWords == true, requestGoesOn: hears && invocation?.requestGoesOn == true,
+                              isListening: hears && invocation?.isListeningForARequest == true, speechIsKept: assembly.listening.keepsTheHold) {
             case .open:
                 ShortcutTrace.log("hold pressed: opening the pill listening overTyping=\(overTyping)")
                 if overTyping {
@@ -267,6 +273,25 @@ final class AppComposition {
                 } else {
                     toggleInvocation(holdToTalk: true, practice: practises)
                 }
+            case .openInstead:
+                ShortcutTrace.log("hold pressed: stopping the request and listening in its place")
+                listenInsteadOfTheRequest()
+            case .reopen:
+                ShortcutTrace.log("hold pressed again: what still opens listens to this one")
+                if opening.replacesARequest || assembly.listening.keepsTheHold {
+                    keepWhatIsSaid(again: true)
+                } else {
+                    // The release of the press before ended the sound there.
+                    assembly.tail.beginAtThePress()
+                }
+                if practice { model.spokenTest.pressed() }
+                if !opening.replacesTyping { lowerTheSound(after: ShortcutHold.tapLimit) }
+            case .follow:
+                ShortcutTrace.log("hold pressed again: going on with what was said before")
+                keepWhatIsSaid(follows: true)
+            case .join:
+                invocation?.joinHold()
+                lowerTheSound(after: ShortcutHold.tapLimit)
             case .answer:
                 ShortcutTrace.log("hold pressed: answering the question")
                 beginAnswer()
@@ -282,11 +307,13 @@ final class AppComposition {
                 // Now, even with the pill still getting ready: what is said from here on is not for it.
                 // An answer that never got to listen leaves the one before it as it was.
                 if answering?.isWaiting != true { assembly.tail.endAtTheRelease() }
+                assembly.listening.holdEnds()
                 if practice { model.spokenTest.released(after: heldFor) }
             }
             switch action {
             case .passThrough:
                 answering?.drop()
+                invocation?.leaveHold()
                 // On the page of the spoken test the plain action has nothing to open.
                 if !model.spokenTest.isOn { activated() }
             case let .end(release): invocation.map { endHold(of: $0, release) }
@@ -294,17 +321,24 @@ final class AppComposition {
             case .dropAnswer: answering?.drop()
             // A tap over the typing field: it closes.
             case .cancel: invocation?.cancel()
-            case .none, .open, .answer: break
+            case .none, .open, .openInstead, .reopen, .follow, .join, .leave, .answer: break
             }
         case .cancelled:
             listeningVolume.listeningEnded()
-            switch hold.cancel() {
+            let wasHeld = hold.heldFor(at: now) != nil, action = hold.cancel()
+            // Of two presses, only what was said with the first is still for somebody.
+            if wasHeld, hold.isSpeech {
+                assembly.tail.endAtTheRelease()
+                assembly.listening.holdGoesBack()
+            }
+            switch action {
             case .cancel:
                 ShortcutTrace.log("hold cancelled: another key joined the shortcut")
                 invocation?.cancel()
             case .dropAnswer:
                 ShortcutTrace.log("answer dropped: another key joined the shortcut")
                 answering?.drop()
+            case .leave: invocation?.leaveHold()
             default: break
             }
         }
@@ -562,8 +596,9 @@ final class AppComposition {
 
     /// `said`: a request already heard with the shortcut held; no microphone opens for it.
     /// `practice`: the setup's spoken test. The same pill, microphone and voice, and only Calculator can open.
+    /// `wasPressed`: the shortcut went down over the request before, and what was said since is kept (``keepWhatIsSaid()``).
     func toggleInvocation(textOnly: Bool = false, holdToTalk: Bool = false, wake activation: WakeActivation? = nil,
-                          said: String? = nil, practice: Bool = false) {
+                          said: String? = nil, practice: Bool = false, wasPressed: Bool = false) {
         if let invocation, invocation.isActive {
             ShortcutTrace.log("invocation: shortcut while open, closing")
             invocation.shortcutPressed()
@@ -586,7 +621,8 @@ final class AppComposition {
         let heard = activation?.request ?? said
         let opensMicrophone = !voiceSkipped && heard == nil
         earlyCall.take()
-        wake?.requestStarted(opensMicrophone: opensMicrophone, isStillBeingSaid: activation?.isStillBeingSaid == true)
+        wake?.requestStarted(opensMicrophone: opensMicrophone, isStillBeingSaid: activation?.isStillBeingSaid == true,
+                             wasPressed: wasPressed)
         calledByVoice = activation != nil
         requestMade = false
         self.practice = practice
@@ -784,7 +820,8 @@ final class AppComposition {
                 }
                 if practice { await current.start(monitorVoice: false) } else { await controller.prepareVoice() }
                 let stream = await events.subscribe()
-                guard !practice || model.spokenTest.isOn, invocationGate.isCurrent(ticket), invocation?.isActive != true, !earlyCall.wasClosed else {
+                guard !practice || model.spokenTest.isOn, invocationGate.isCurrent(ticket), invocation?.isActive != true, !earlyCall.wasClosed,
+                      !conversationEnd.personIsAway else {
                     ShortcutTrace.log("invocation discarded: preparation was abandoned", level: .warning)
                     return
                 }
@@ -804,7 +841,7 @@ final class AppComposition {
                     switch hold.opened() {
                     case let .end(release): endHold(of: controller, release)
                     case .cancel: controller.cancel()
-                    case .none, .open, .passThrough, .answer, .endAnswer, .dropAnswer: break
+                    case .none, .open, .openInstead, .reopen, .follow, .join, .leave, .passThrough, .answer, .endAnswer, .dropAnswer: break
                     }
                 }
             } catch {
@@ -932,6 +969,26 @@ final class AppComposition {
             listen: listen)
     }
 
+    /// The shortcut went down over a request. It stops at once, and what is said from the press on is kept until the listening that opens in
+    /// its place is there.
+    private func listenInsteadOfTheRequest() {
+        keepWhatIsSaid()
+        opening.replaceRequest(calledOff: { [weak self] in self?.closeMicrophoneAhead() }, listen: { [weak self] in
+            guard let self else { return }
+            assembly.listening.theHoldIsNext()
+            toggleInvocation(holdToTalk: true, wasPressed: true)
+            // Refused: nobody comes for what was kept.
+            if !hold.isHolding { closeMicrophoneAhead() }
+        })
+    }
+
+    private func keepWhatIsSaid(follows: Bool = false, again: Bool = false) {
+        assembly.tail.beginAtThePress()
+        assembly.listening.holdBegins(follows: follows, again: again)
+        guard !recordedMicrophone || voiceTest?.room != nil else { return }
+        microphoneAhead = Task { [assembly] in await assembly.openMicrophoneAhead() }
+    }
+
     /// The request will read what is in front, and a browser nobody has read yet takes 2 s to show its whole page.
     /// Beside everything: neither the pill nor the voice waits for it.
     private func prepareApplicationInFront() {
@@ -963,6 +1020,7 @@ final class AppComposition {
     }
 
     private func closeMicrophoneAhead() {
+        assembly.listening.dropTheHold()
         Task { [listening = assembly.listening, opening = microphoneAhead] in
             await opening?.value
             await listening.closeIfUnused()
@@ -1283,7 +1341,8 @@ final class AppComposition {
         invocationWindow.hide()
         stateChanged(.idle)
         shortcut.revalidate()
-        wake?.requestEnded(madeRequest: OpenWindowAfter.follows(madeRequest: requestMade, isTest: practice, endedByThePerson: endedListening))
+        wake?.requestEnded(madeRequest: !opening.replacesTyping
+            && OpenWindowAfter.follows(madeRequest: requestMade, isTest: practice, endedByThePerson: endedListening))
         if requestMade, !practice { notListening.aRequestEnded() }
         calledByVoice = false
         ShortcutTrace.log("invocation finished; back to idle")

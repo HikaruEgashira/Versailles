@@ -86,4 +86,5 @@ ScreenSource.prepareCapture(_:): There is no permission to ask for, and nothing 
 SessionCoordinator.isUnanswered(): A final said over a question puts nothing back in the queue there.
 SpeechToTextSession.another(): The local recognizer marks the pauses itself, and the others are paid by what they hear.
 TaintTracker: Each gate makes its own, and each session has its own gate, as on the Mac.
+WakeController.requestStarted(wasPressed:): There the hold itself notes when its keys went down, and nothing notes it again.
 WakeListener.settle(): Test-only helper already called through WakeController.settleForTesting() in Windows tests.

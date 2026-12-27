@@ -88,6 +88,18 @@ struct SharedSessionPresenceTests {
         #expect(harness.stopped)
     }
 
+    /// Who listens rests with the display off too. Only a lock, sleep or another user say that the person left.
+    @Test(arguments: [SessionPresence.Signal.screenLocked, .willSleep, .sessionResigned]) func aDisplayOffAloneIsNobodyLeaving(gone: SessionPresence.Signal) {
+        let harness = Harness()
+        var changes: [Bool] = [], left = 0
+        harness.presence.start(changed: { changes.append($0) }, personLeft: { left += 1 })
+        harness.send(.displayOff)
+        #expect(changes == [false] && left == 0 && !harness.presence.hasLeft)
+        harness.send(gone)
+        #expect(changes == [false] && left == 1 && harness.presence.hasLeft)
+        harness.presence.stop()
+    }
+
     @Test func wakingUpLockedRemainsAbsentUntilUnlocked() async {
         let harness = Harness()
         harness.presence.start { _ in }

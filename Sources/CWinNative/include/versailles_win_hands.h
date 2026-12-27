@@ -16,6 +16,8 @@ extern "C" {
 // 2: left Ctrl, 3: right Ctrl, 4: left Alt, 5: right Alt, 6: left Windows, 7: right Windows. -1 when no hook of
 // versailles_win_hooks_start is on to know it.
 int versailles_win_hooks_held_modifiers(void);
+// Whether a key that goes down with `held` (those bits) is `shortcut`: its MOD_* in the high word, its key in the low one, 0 for none.
+int versailles_win_hooks_is_shortcut(unsigned int shortcut, unsigned int key, int held);
 
 // The name the taskbar groups a window by (its AppUserModelID): its own, or the one of the package its program came in.
 // NULL for a window that has none, as those of most programs.

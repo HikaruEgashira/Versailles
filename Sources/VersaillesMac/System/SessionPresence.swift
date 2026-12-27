@@ -9,8 +9,8 @@ import Foundation
 /// Whether the person is at this computer: unlocked, awake, with the display on, and theirs the session on screen.
 ///
 /// Listening and screen actions run only then. With the screen locked, whoever walks by could otherwise give orders
-/// by voice or have actions fire on a locked session. The display being off counts too: an open microphone keeps the
-/// computer from going to sleep on its own.
+/// by voice or have actions fire on a locked session. The display being off counts for the listening too: an open microphone
+/// keeps the computer from going to sleep on its own. It stops no request: the person may be right there (``hasLeft``).
 ///
 /// Observes only between ``start(changed:)`` and ``stop()``.
 @MainActor
@@ -75,6 +75,7 @@ public final class SessionPresence {
     private let settle: Duration
     private var stopObserving: (@MainActor () -> Void)?
     private var changed: ((Bool) -> Void)?
+    private var personLeft: (() -> Void)?
     private var returning: [Absence: Task<Void, Never>] = [:]
     public private(set) var absences: Set<Absence> = []
 
@@ -121,12 +122,15 @@ public final class SessionPresence {
 
     public var isObserving: Bool { stopObserving != nil }
     public var isPresent: Bool { isObserving && absences.isEmpty }
+    /// Locked, asleep or another user in front. A display that only went off says nothing of the person.
+    public var hasLeft: Bool { !absences.isSubset(of: [.displayOff]) }
 
     /// Starts observing, from what the system says now. `changed` runs when ``isPresent`` changes, on the main thread
     /// and before the notification returns: closing the microphone starts before the computer goes to sleep.
-    public func start(changed: @escaping (Bool) -> Void) {
+    /// `personLeft` runs before it, as ``hasLeft`` becomes true, also with the display off already.
+    public func start(changed: @escaping (Bool) -> Void, personLeft: @escaping () -> Void = {}) {
         guard stopObserving == nil else { return }
-        self.changed = changed
+        (self.changed, self.personLeft) = (changed, personLeft)
         absences = Self.absences(in: read())
         stopObserving = startObserving { [weak self] signal in self?.received(signal) }
     }
@@ -134,7 +138,7 @@ public final class SessionPresence {
     public func stop() {
         stopObserving?()
         stopObserving = nil
-        changed = nil
+        (changed, personLeft) = (nil, nil)
         for task in returning.values { task.cancel() }
         returning = [:]
         absences = []
@@ -193,11 +197,12 @@ public final class SessionPresence {
     }
 
     private func update(_ change: (inout Set<Absence>) -> Void) {
-        let before = absences
+        let before = absences, hadLeft = hasLeft
         change(&absences)
         guard absences != before else { return }
         ShortcutTrace.log("session present=\(absences.isEmpty) "
             + "away=[\(absences.map(\.rawValue).sorted().joined(separator: ","))]", category: "wake")
+        if !hadLeft, hasLeft { personLeft?() }
         if before.isEmpty != absences.isEmpty { changed?(absences.isEmpty) }
     }
 

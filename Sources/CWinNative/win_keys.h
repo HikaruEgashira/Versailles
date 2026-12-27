@@ -10,5 +10,7 @@ void start();
 void stop();
 // The shortcut as the bar shows it.
 const std::wstring& name();
+// The ordinary hot key in force, for the hooks of any thread: its MOD_* in the high word and its key in the low one; 0 with none.
+unsigned int shortcut();
 
 } // namespace keys

@@ -49,6 +49,26 @@ struct CalledVoiceIOTests {
         await voice.stopListening()
     }
 
+    /// The shortcut goes down over a microphone that is open for the conversation: music plays, and yet the words are the person's.
+    @Test func aHoldOverTheOpenMicrophoneTakesItAndMayGiveItBack() async throws {
+        let source = Source(), voice = CalledVoiceIO(source, soundPlaying: { true })
+        var events = voice.events.makeAsyncIterator()
+        voice.press()
+        voice.goOn()
+        try await voice.startListening(locale: "pt-BR", format: format)
+        #expect(voice.listensFor == .conversation && !source.isHeld)
+        await voice.joins()
+        #expect(voice.listensFor == .request(held: true) && source.isHeld && source.open)
+        // Another key joined the shortcut.
+        await voice.leaves()
+        #expect(voice.listensFor == .conversation && !source.isHeld && source.open)
+        await voice.joins()
+        source.say("abre o Notas")
+        guard case let .transcript(heard) = await events.next() else { Issue.record("it was not heard"); return }
+        #expect(heard.origin == .shortcut && heard.conversation == nil)
+        await voice.stopListening()
+    }
+
     /// The session says it listens before the microphone is open, and the time to talk is counted from then: a held shortcut taken for
     /// anything else, or anything else for one, waited a minute for nobody.
     @Test func whatItListensForIsKnownBeforeTheMicrophoneOpens() async throws {
