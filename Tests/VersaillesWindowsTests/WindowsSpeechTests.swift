@@ -337,7 +337,7 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
                          "provider.add\t", "provider.addKind:openAI\t",
                          "provider.new.title\tMeu Servidor", "provider.new.address\thttps://meu.exemplo/v1",
                          "provider.new.model\tmodelo-x", "provider.new.key\tchave-inventada-1234",
-                         "provider.new.save\t", "provider.back\t", "provider.up:meu-servidor\t")
+                         "provider.new.save\t", "provider.back\t", "provider.move:meu-servidor\t-1")
         let second = try #require(bench.speechReply)
         #expect(second.enabled && second.model == "tts-1-hd" && second.options["voice"] == "nova")
         #expect(second.baseURL?.absoluteString == "https://meu.exemplo/v1")

@@ -12,7 +12,7 @@ private func page(
     [
         .page(.providers, title: "Primeira"),
         .group("Em ordem"), .button("restore", "Restaurar", .link, enabled: !first),
-        .row("Um lugar", "Explica o lugar"), .icon("up", "Subir", .up, enabled: !first), .icon("down", "Descer", .down, enabled: first), .toggle("locked", true, enabled: on),
+        .row("Um lugar", "Explica o lugar"), .icon("up", "Subir", .add, enabled: !first), .icon("down", "Descer", .remove, enabled: first), .toggle("locked", true, enabled: on),
         .row("Um texto longo", "Explica o texto"), .paragraph("long", value: text, lines: 3, hint: "Conte o que houve"),
         .row("Um texto pronto"), .preview(preview, lines: 3),
         .row("Um nome", "Explica o nome"), .button("close", "Fechar"),
@@ -23,7 +23,24 @@ private func page(
     ] + (1...20).flatMap { [SettingsLine.row("Linha \($0)"), .toggle("line\($0)", false)] } + (note ? [.note("Uma nota")] : [])
 }
 
+/// Tabs over rows that are put in order, a recorder that is a field, and what has no card.
+private func ordered(tab: String = "decision", _ rows: [String] = ["a", "b", "c"]) -> [SettingsLine] {
+    [
+        .page(.providers, title: "Primeira"),
+        .tabs("kind", value: tab, [.init(value: "decision", title: "Decisão"), .init(value: "text", title: "Texto")]), .icon("add", "Adicionar", .add),
+    ] + rows.flatMap { id -> [SettingsLine] in
+        [.row("Linha \(id.uppercased())", "Explica a linha", on: .line), .handle("move:\(id)", up: "Subir", down: "Descer"), .button("edit:\(id)", "Configurar")]
+    } + [
+        .row("", "Usar só o que é daqui", on: .bare), .toggle("local", true, side: .left),
+        .row("Atalho"), .recorder("record", "De outro jeito", recording: "Pressione", wide: true, hint: "A mudança é imediata."),
+        .row("", on: .bare), .button("test", "Testar"), .button("restore", "Voltar ao padrão"),
+        .page(.voice, title: "Segunda"),
+    ]
+}
+
 private extension HiddenSettings {
+    /// The upper half of each handle.
+    var grips: [HWND] { controls("BUTTON").filter { text($0) == "Subir" } }
     var fields: [HWND] { controls("EDIT") } // the long text, the one to read and the search
     var list: HWND { controls("LISTBOX")[0] }
     /// What the list of the search has in sight.
@@ -54,8 +71,29 @@ private extension HiddenSettings {
     @Test func whatIsOffSaysSo() {
         #expect(SettingsLine.encode([.toggle("a", true, word: "Perguntar"), .toggle("a", true, enabled: false)])
             == "switch\ta\t1\t\tPerguntar\nswitch\ta\t1\toff\t")
-        #expect(SettingsLine.encode([.button("a", "B", enabled: false), .icon("a", "B", .up)]) == "button\ta\tB\tplain\toff\nbutton\ta\tB\ticon\t\t\u{E74A}")
+        #expect(SettingsLine.encode([.button("a", "B", enabled: false), .icon("a", "B", .add)]) == "button\ta\tB\tplain\toff\nbutton\ta\tB\ticon\t\t\u{E710}")
     }
+
+    /// The Linux window reads these too: what is written here is what it draws.
+    @Test(arguments: [
+        (SettingsLine.tabs("provider.tab", value: "text", [.init(value: "decision", title: "Decisão"), .init(value: "text", title: "Texto")]),
+         "tabs\tprovider.tab\ttext\tdecision\tDecisão\ttext\tTexto"),
+        (.group("Tema da barra"), "group\tTema da barra"),
+        (.group("Tema da barra", detail: "Vale já."), "group\tTema da barra\tVale já."),
+        (.group("Palavras", mark: .words), "group\tPalavras\t\twords"),
+        (.row("Microfone", "Ouve"), "row\tMicrofone\tOuve"),
+        (.row("Microfone", "Ouve", mark: .check, on: .line), "row\tMicrofone\tOuve\tcheck\tline"),
+        (.row("Modo silencioso", on: .bare), "row\tModo silencioso\t\t\tbare"),
+        (.handle("provider.move:jev", up: "Mover para cima", down: "Mover para baixo"), "handle\tprovider.move:jev\tMover para cima\tMover para baixo"),
+        (.toggle("a", true, side: .left), "switch\ta\t1\t\t\tleft"),
+        (.option("v", value: "x", on: true, title: "T", detail: "D"), "option\tv\tx\t1\tT\tD\t\t\t"),
+        (.status(.accent, "recomendado"), "status\taccent\trecomendado"),
+        (.recorder("r", "Clique", recording: "Pressione"), "recorder\tr\tClique\tPressione"),
+        (.recorder("r", "Clique", recording: "Pressione", wide: true, hint: "A mudança é imediata."), "recorder\tr\tClique\tPressione\twide\tA mudança é imediata."),
+        (.column(.left), "column\tleft"),
+        (.ring(1, of: 2, label: "1 de 2 permissões"), "ring\t1\t2\t1 de 2 permissões"),
+    ])
+    func whatTheMacPagesHaveIsWritten(_ line: SettingsLine, _ text: String) { #expect(SettingsLine.encode([line]) == text) }
 }
 
 extension WindowsPillTests {
@@ -280,6 +318,74 @@ extension WindowsPillTests {
         settings.update([.window(title: "Configurações")] + page(text: "mais um"))
         #expect(settings.focused == settings.fields[2])
         #expect(settings.heard().isEmpty)
+    }
+
+    // What the pages of the Mac have: tabs, rows that are put in order, and what the guide has under its words.
+
+    @Test func aScreenReaderKnowsTheTabsAndMovesARow() throws {
+        let settings = HiddenSettings(ordered())
+        defer { settings.host.stop() }
+        let read = try settings.read()
+        for line in ["RadioButton | Decisão | chosen", "RadioButton | Texto", "Button | Subir | Linha A", "Button | Descer | Linha A",
+                     "Button | De outro jeito | Atalho", "CheckBox | Usar só o que é daqui | on"] {
+            #expect(read.contains(line), "\(line) in \(read)")
+        }
+        for half in settings.controls("BUTTON").filter({ settings.text($0) == "Descer" }).prefix(1) { SendMessageW(half, UINT(BM_CLICK), 0, 0) }
+        #expect(settings.heard() == ["move:a=1"])
+    }
+
+    @Test func theKeyboardGoesOverTabsAndMovesRows() throws {
+        let settings = HiddenSettings(ordered())
+        defer { settings.host.stop() }
+        settings.enter(try settings.button("Decisão"))
+        settings.press(VK_RIGHT)
+        #expect(settings.heard() == ["kind=text"])
+        settings.update(ordered(tab: "text"))
+        #expect(try settings.focused == settings.button("Texto"))
+        settings.press(VK_TAB)
+        settings.press(VK_TAB)
+        #expect(settings.focused == settings.grips[0], "one stop for the two halves")
+        settings.press(VK_DOWN)
+        #expect(settings.heard() == ["move:a=1"])
+        // The row went down, and the keyboard with it.
+        settings.update(ordered(tab: "text", ["b", "a", "c"]))
+        #expect(settings.focused == settings.grips[1])
+        settings.press(VK_UP)
+        #expect(settings.heard() == ["move:a=-1"])
+    }
+
+    @Test func aRowIsDraggedToItsPlaceAndEscGivesUp() throws {
+        let settings = HiddenSettings(ordered())
+        defer { settings.host.stop() }
+        let grip = settings.grips[0], page = try #require(GetParent(grip)), high = settings.place(of: settings.grips[1]).top - settings.place(of: grip).top
+        /// The steps of the way back to a place, without the clock.
+        func settleRows() { for _ in 0..<60 { SendMessageW(page, UINT(WM_TIMER), 1, 0) } }
+        func drag(by rows: Int, _ end: () -> Void) {
+            let start = settings.place(of: grip).top
+            SendMessageW(grip, UINT(WM_LBUTTONDOWN), 0, LPARAM(8 << 16 | 8))
+            for part in 1...4 {
+                // The place is told from where the handle is, which is out of sight while its row is in the hand.
+                let by = Int(high) * rows * part / 4 + 8 + Int(start - settings.place(of: grip).top)
+                SendMessageW(grip, UINT(WM_MOUSEMOVE), WPARAM(MK_LBUTTON), LPARAM(Int(UInt32(bitPattern: Int32(by) << 16 | 8))))
+            }
+            end()
+            settleRows()
+        }
+        drag(by: 2) { SendMessageW(grip, UINT(WM_LBUTTONUP), 0, 0) }
+        #expect(settings.heard() == ["move:a=2"])
+        settings.update(ordered(["b", "c", "a"]))
+        #expect(settings.place(of: settings.grips[2]).left > 0, "the controls came back")
+        drag(by: -1) { settings.press(VK_ESCAPE) }
+        #expect(settings.heard().isEmpty && settings.window != nil, "the row went back, and the window stays")
+        #expect(settings.place(of: settings.grips[2]).left > 0)
+        #expect(settings.misplaced(scale: 96) == [])
+    }
+
+    @Test(arguments: [96, 120, 144, 192, 240]) func whatTheMacPagesHaveFits(_ scale: Int) throws {
+        let settings = HiddenSettings(ordered())
+        defer { settings.host.stop() }
+        settings.size(760, 520, scale: scale)
+        #expect(settings.misplaced(scale: scale) == [])
     }
 
     /// For the eye, as in `pictures`.

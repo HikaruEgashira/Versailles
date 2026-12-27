@@ -394,11 +394,11 @@ public actor WindowsSettings {
         showChanges()
     }
 
-    /// The choice the app comes with has a mark.
+    /// The choice the app comes with, `factory`, has a mark.
     func option<Value: RawRepresentable<String>>(
-        _ id: String, _ value: Value, now: Value, factory: Value, _ title: String, _ detail: String, sample: SettingsLine.Sample = .none
+        _ id: String, _ value: Value, now: Value, factory: Value? = nil, _ title: String, _ detail: String, sample: SettingsLine.Sample = .none
     ) -> SettingsLine {
         .option(id, value: value.rawValue, on: value.rawValue == now.rawValue, title: title, detail: detail,
-                badge: value.rawValue == factory.rawValue ? text("Padrão", "Default") : "", sample: sample, word: sample == .none ? "" : text("Ouvindo", "Listening"))
+                badge: value.rawValue == factory?.rawValue ? text("Padrão", "Default") : "", sample: sample, word: sample == .none ? "" : text("Ouvindo", "Listening"))
     }
 }

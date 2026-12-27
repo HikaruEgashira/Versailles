@@ -300,9 +300,10 @@ extension WindowsPillTests {
         asked.cancel()
         _ = await asked.value
         await overlay.hide()
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(for: .milliseconds(900)) // a notice comes only to a free place, and the pill takes 657 ms to leave
 
-        _ = overlay.showNotice(say("Versão nova", "New version"), say("Versailles 0.2.2 está pronto", "Versailles 0.2.2 is ready"))
+        let isShown = overlay.showNotice(say("Versão nova", "New version"), say("Versailles 0.2.2 está pronto", "Versailles 0.2.2 is ready"))
+        #expect(isShown)
         try await shot("09-aviso", pill)
         await overlay.showAnswer(say("A capital da Austrália é Camberra. Sydney é a maior cidade e Melbourne foi a capital provisória até 1927, quando o parlamento se mudou.\nSe quiser, posso abrir um mapa ou procurar mais sobre a história da escolha.",
                                      "The capital of Australia is Canberra. Sydney is the largest city and Melbourne was the temporary capital until 1927, when parliament moved.\nIf you like, I can open a map or look up more about how it was chosen."),
