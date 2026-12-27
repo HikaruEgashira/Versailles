@@ -39,8 +39,8 @@
     font-weight: calc(400 + var(--heavier));
 }
 .versailles.night {
-    /* The Mac draws light letters on dark a little heavier. */
-    --heavier: 45;
+    /* The Mac draws light letters on dark heavier, and the smaller they are the more. */
+    --heavier: 110;
     --paper: #1e1e1e;
     --ink: rgb(255 255 255 / 86.5%);
     --strong: rgb(255 255 255 / 82.5%);
@@ -80,8 +80,11 @@
 .versailles toolbarview > .top-bar headerbar { min-height: 46px; }
 .versailles undershoot, .versailles overshoot { background: none; box-shadow: none; }
 .versailles .dim-label { color: var(--secondary); opacity: 1; }
-.versailles .detail { color: var(--secondary); font-size: var(--callout); }
-.versailles .caption { font-size: var(--caption); line-height: 1.05; color: var(--secondary); }
+.versailles .detail { color: var(--secondary); font-size: var(--callout); font-weight: calc(400 + var(--heavier)); }
+.versailles .caption { font-size: var(--caption); font-weight: calc(400 + var(--heavier)); line-height: 1.05; color: var(--secondary); }
+.versailles.night .detail, .versailles.night .status, .versailles.night .said { --heavier: 180; letter-spacing: -.1px; }
+.versailles.night .caption, .versailles.night .accent { --heavier: 225; letter-spacing: -.15px; }
+.versailles.night .hero, .versailles.night .short-title, .versailles.night .step-title { --heavier: 45; }
 .versailles .heading { font-size: var(--body); font-weight: calc(700 + var(--heavier)); }
 .versailles .row-title { font-size: var(--row); font-weight: calc(650 + var(--heavier)); }
 .versailles :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -179,7 +182,7 @@
 .page-privacy .caption { margin-bottom: 8px; }
 /* A little over the middle, and its first words are cut in two lines at the same place. */
 .page-setup4 > box:last-child { margin-bottom: 11px; }
-.page-setup4 > box:last-child .detail.strong { margin-right: 36px; }
+.page-setup4 > box:last-child .detail.strong { margin-right: 44px; }
 .under-title { margin-bottom: 5px; }
 .ask-before { font-size: var(--body); font-weight: calc(500 + var(--heavier)); }
 .badge {
