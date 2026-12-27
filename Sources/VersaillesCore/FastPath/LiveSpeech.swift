@@ -767,6 +767,10 @@ public struct LiveSpeechCoordinator: Sendable {
             if let opening {
                 segmenter.consumeTail()
                 requests.append(opening)
+            } else if isCut, !hasDeferred, let (whole, length) = requestBeforeAnother(tail) {
+                let words = LiveSpeechTokens(lastPartial).words
+                segmenter.consumed = Array(words.prefix(words.count - tail.words.count + length))
+                requests.append(whole)
             }
         }
         let read = segmenter.consumedWords.count
@@ -1058,8 +1062,8 @@ public struct LiveSpeechCoordinator: Sendable {
         return immediate(tail, clause: clause)
     }
 
-    /// A request whose last word is whole although the voice goes on: a way to scroll, or the whole name of an application that no
-    /// other installed name begins with. The top and the end are not: Parakeet read the "to" of "topo" as "fim" (26/12/2026).
+    /// A request whose last word is whole although the voice goes on: a way to scroll, what is paused, or the whole name of an
+    /// application that no other installed name begins with. The top and the end are not: Parakeet read the "to" of "topo" as "fim" (26/12/2026).
     private mutating func tailOfWholeWords(_ tail: LiveSpeechSegment) -> LiveSpeechRequest? {
         guard case let .openApplication(name)? = classify(tail.text, lastActionLine: lastLocalActionLine).action else {
             return tail.words.last.map(Self.wholeWords.contains) == true ? reversibleTailClause(tail) : nil
@@ -1068,6 +1072,18 @@ public struct LiveSpeechCoordinator: Sendable {
             .first { fastPath.appResolver?.application(wholeNamed: $0)?.displayName == name }
         guard let said, applicationNames?().map(LiveSpeechSegmenter.identity).contains(where: { $0 != said && $0.hasPrefix(said) }) == false else { return nil }
         return stableTailOpening(tail, paused: false)
+    }
+
+    /// "Abre o Notas e cri…": the "e" says that the words before it are whole, before the verb after it can be read. Only for an
+    /// opening by the whole name, or for what the opposite request takes back and ends in a word that closes it: "avança vinte e" and
+    /// "toca a música e" go on.
+    private mutating func requestBeforeAnother(_ tail: LiveSpeechSegment) -> (request: LiveSpeechRequest, length: Int)? {
+        guard let length = tail.words.firstIndex(where: ["e", "and"].contains), length > 1 else { return nil }
+        let before = LiveSpeechSegment(text: LiveSpeechTokens(tail.text).text(of: 0..<length), words: Array(tail.words[..<length]))
+        let clause = classify(before.text, lastActionLine: lastLocalActionLine)
+        if case .openApplication? = clause.action { return tailOfWholeWords(before).map { ($0, length) } }
+        guard clause.isReversible, clause.intent != .media(.play), Self.closingWords.contains(tail.words[length - 1]) else { return nil }
+        return immediate(before, clause: clause).map { ($0, length) }
     }
 
     /// A stop said last, about what was asked before it or with a clause held for the release: it still runs after a pause.
@@ -1106,10 +1122,12 @@ public struct LiveSpeechCoordinator: Sendable {
     }
 
     private static let directionWords: Set<String> = ["baixo", "cima", "abaixo", "acima", "down", "up"]
-    private static let wholeWords = directionWords.union(["pagina", "page"])
+    /// The media ones only end a pause: playing goes on ("toca a música… Go Easy"), and is not whole (`isWhole`).
+    private static let wholeWords = directionWords.union(["pagina", "page", "musica", "music", "video"])
     private static let edgeWords: Set<String> = [
         "topo", "fim", "final", "inicio", "comeco", "top", "bottom", "end", "beginning", "start",
     ]
+    private static let closingWords = wholeWords.union(edgeWords).union(["volume", "som", "sound", "cheia", "screen"])
 
     /// "pausa" alone, which names a player; "para" and "pare" may still become "para… o vídeo" or stop the assistant.
     private static func isPlayerPause(_ words: [String]) -> Bool {
