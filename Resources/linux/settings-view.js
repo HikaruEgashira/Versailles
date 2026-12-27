@@ -1151,8 +1151,7 @@ export class Settings {
         return rows;
     }
 
-    /** The name of a row and what it says of it. */
-    /** `isSaid`: a screen reader hears it each time it changes. */
+    /** The name of a row and what it says of it. `isSaid`: a screen reader hears it each time it changes. */
     words({title, detail, badge}, style = 'detail', spacing = 3, isSaid = false) {
         const words = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing, hexpand: true, valign: Gtk.Align.CENTER});
         const line = (label, name) => new Gtk.Label({label, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR, xalign: 0, css_classes: [name],
