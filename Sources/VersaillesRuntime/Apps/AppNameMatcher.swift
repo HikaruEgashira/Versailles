@@ -1,4 +1,5 @@
 import Foundation
+import VersaillesCore
 
 /// Tolerant, deterministic local matching for installed application names.
 public struct AppNameMatcher: Sendable {
@@ -303,7 +304,11 @@ public struct AppNameMatcher: Sendable {
         }
 
         if query.count >= 2 {
-            let prefixMatches = tier { $0.text.hasPrefix(query) }
+            // Two or three letters are whole words of a name or nothing: "ter" is no "Terminal", "T3" is "T3 Code",
+            // "map" is "Maps".
+            let prefixMatches = tier {
+                query.count > 3 ? $0.text.hasPrefix(query) : $0.text.hasPrefix(query + " ") || $0.text == query + "s"
+            }
             if !prefixMatches.isEmpty { return settled(prefixMatches) }
         }
 
@@ -387,7 +392,9 @@ public struct AppNameMatcher: Sendable {
                 let quality = index == 0 ? 0 : 1
                 for sound in name.sounds {
                     guard let value = Self.soundDistance(heard, sound),
-                          value < best || (value == best && quality < bestQuality) else { continue }
+                          value < best || (value == best && quality < bestQuality),
+                          value == 0 || heard.count > 4
+                              || TextNormalizer.consonants(String(sound)) == TextNormalizer.consonants(String(heard)) else { continue }
                     best = value
                     bestQuality = quality
                 }
@@ -521,7 +528,12 @@ public struct AppNameMatcher: Sendable {
         let maximumDistance = letters.count >= 8 ? 2 : 1
         var bestDistance = Int.max
         var best: [Candidate] = []
-        func distance(to name: IndexedName) -> Int? { Self.editDistance(letters, name.letters, atMost: maximumDistance) }
+        // In four letters another consonant is another word: "main" is no "mail".
+        let consonants = letters.count == 4 ? TextNormalizer.consonants(query) : nil
+        func distance(to name: IndexedName) -> Int? {
+            if let consonants, TextNormalizer.consonants(name.text) != consonants { return nil }
+            return Self.editDistance(letters, name.letters, atMost: maximumDistance)
+        }
 
         for entry in indexedApps {
             let displayDistance = distance(to: entry.names[0]) ?? Int.max

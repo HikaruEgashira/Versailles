@@ -1196,6 +1196,12 @@ public struct LiveSpeechCoordinator: Sendable {
         let transcript = Self.transcript(Self.canonical(text), like: Source(origin: .openMicrophone))
         let decision = decide?(transcript, lastActionLine)
             ?? fastPath.evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: lastActionLine)
+        // Before the sentence is over nothing opens by resemblance ("abre o meil"): that waits for the whole of it.
+        if !finished, decision.actions.contains(where: { if case .openApplication = $0 { true } else { false } }),
+           fastPath.byNameOnly.evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: lastActionLine)
+               .actions != decision.actions {
+            return Reading(kind: .other, isUnread: true)
+        }
         if decision.route == .local, decision.stop { return Reading(kind: .other, isStop: true) }
         if decision.route == .ignore { return Reading(kind: .other, isUnread: true) }
         guard decision.route == .local, !decision.stop, decision.clarification == nil else {
@@ -1297,6 +1303,14 @@ public struct LiveSpeechCoordinator: Sendable {
                 // The final is a new transcription of the whole utterance: it may write a clause that already ran
                 // with other words ("abra" for "abre"). Asking for the same thing, it is that clause; go on.
                 end = rewritten
+            } else if starts.count == acted.count - 1, goesToAPageEnd(clause.action),
+                      goesToAPageEnd(classify(tokens.text(of: cursor..<LiveSpeechSegmenter.clauseEnd(in: tokens, from: cursor)),
+                                              lastActionLine: clause.lineBefore).action) {
+                // "Volta para o fim" read for "volta para o topo": both name a place, so the final one is where to go.
+                var tail = transcript
+                tail.text = tokens.text(from: cursor)
+                return [LiveSpeechRequest(kind: .finalTurn(tail), detail: localizedText("Concluindo o pedido", "Finishing the request"),
+                                          skippedClauses: starts.count)]
             } else {
                 return [LiveSpeechRequest(
                     kind: .corrected(alreadyActed: clause.segment.text, final: transcript.text),
@@ -1464,6 +1478,12 @@ public struct LiveSpeechCoordinator: Sendable {
             $0 == "don" || WithheldRequestData.negations.contains($0) || LiveSpeechSegmenter.actionVerbs.contains($0)
         }
         return differing.count <= 1 && !isAnotherRequest ? sameLength : nil
+    }
+
+    /// The top or the bottom of the page: pressed again, or after the other one, it ends where it says.
+    private func goesToAPageEnd(_ action: Action?) -> Bool {
+        guard case let .press(combo)? = action else { return false }
+        return combo.modifiers.isEmpty && ["home", "end"].contains(combo.key)
     }
 
     /// What already ran, in the person's terms, then why nothing more runs.

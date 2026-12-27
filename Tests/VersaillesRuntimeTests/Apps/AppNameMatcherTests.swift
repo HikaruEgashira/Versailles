@@ -32,11 +32,13 @@ struct AppNameMatcherTests {
         #expect(matcher.match("calc")?.bundleID == "com.apple.calculator")
         #expect(matcher.match("goog")?.bundleID == "com.google.Chrome")
         #expect(matcher.match("arc")?.bundleID == "company.browser.Arc")
-        // Minimum prefix length is 2 characters even when the initial letter is unique.
+        // Two or three letters inside a word name nothing: "se" is not "Senhas" nor "ter" "Terminal".
         #expect(matcher.match("f") == nil)
-        #expect(matcher.match("fi")?.bundleID == "com.figma.Desktop")
+        #expect(matcher.match("fi") == nil)
+        #expect(matcher.match("fig") == nil)
+        #expect(matcher.match("figm")?.bundleID == "com.figma.Desktop")
         #expect(matcher.match("x") == nil)
-        #expect(matcher.match("xc")?.bundleID == "com.apple.dt.Xcode")
+        #expect(matcher.match("xc") == nil)
     }
 
     @Test func acceptsOnlySmallEditErrors() {

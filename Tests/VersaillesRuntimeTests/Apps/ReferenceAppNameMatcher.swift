@@ -1,4 +1,5 @@
 import Foundation
+import VersaillesCore
 @testable import VersaillesRuntime
 
 /// The app-name lookup as it was before the names were indexed: every lookup works everything out again.
@@ -187,7 +188,7 @@ struct ReferenceAppNameMatcher {
         }
 
         if query.count >= 2 {
-            let prefixMatches = tier { $0.hasPrefix(query) }
+            let prefixMatches = tier { query.count > 3 ? $0.hasPrefix(query) : $0.hasPrefix(query + " ") || $0 == query + "s" }
             if !prefixMatches.isEmpty { return settled(prefixMatches) }
         }
 
@@ -288,6 +289,8 @@ struct ReferenceAppNameMatcher {
         let maximum = key.count <= 3 ? 0 : key.count <= 7 ? 1 : 2
         let distance = editDistance(key, candidate)
         guard distance <= maximum else { return nil }
+        // In four sounds another consonant is another word.
+        if distance > 0, key.count <= 4, TextNormalizer.consonants(key) != TextNormalizer.consonants(candidate) { return nil }
         if distance > 0, key.count == 4, key.first != candidate.first { return nil }
         return distance
     }
@@ -303,8 +306,12 @@ struct ReferenceAppNameMatcher {
         var best: [Candidate] = []
 
         for entry in indexedApps {
-            let displayDistance = Self.editDistance(query, entry.normalizedNames[0])
-            let alternateDistance = entry.normalizedNames.dropFirst().map { Self.editDistance(query, $0) }.min() ?? Int.max
+            // In four letters another consonant is another word.
+            func away(_ name: String) -> Int {
+                query.count == 4 && TextNormalizer.consonants(name) != TextNormalizer.consonants(query) ? Int.max : Self.editDistance(query, name)
+            }
+            let displayDistance = away(entry.normalizedNames[0])
+            let alternateDistance = entry.normalizedNames.dropFirst().map(away).min() ?? Int.max
             let distance = min(displayDistance, alternateDistance)
             guard distance <= maximumDistance else { continue }
             let candidate = Candidate(entry: entry, quality: displayDistance <= alternateDistance ? 0 : 1)

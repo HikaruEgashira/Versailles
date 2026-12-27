@@ -88,35 +88,19 @@ struct LiveSpeechApplicationTests {
         #expect(kinds == ["opening", rest.kind])
     }
 
-    @Test func aNameWrittenByEarOpensTheAppWhenItsClauseIsComplete() {
+    /// "Abre o arde A" only resembles "Ardia": it opens with the whole sentence, never in the middle of it.
+    @Test(arguments: ["Abre o arde A, entra no YouTube", "Abre o arde A."])
+    func aNameWrittenByEarWaitsForTheWholeSentence(_ said: String) {
         var (coordinator, advance) = makeCoordinator()
-        _ = coordinator.ingest(transcript("Abre o arde A, entra no YouTube"))
-        advance(.milliseconds(300))
-        let requests = coordinator.poll()
-        guard case let .immediate(first)? = requests.first?.kind else {
-            Issue.record("the opening waited for the release: \(requests)")
+        _ = coordinator.ingest(transcript(said))
+        advance(LiveSpeechSegmenter.pauseDelay)
+        #expect(coordinator.poll().compactMap(\.application).isEmpty)
+        let requests = coordinator.ingest(transcript(said, final: true))
+        guard case let .finalTurn(whole)? = requests.first?.kind else {
+            Issue.record("the sentence was not left whole: \(requests)")
             return
         }
-        #expect(first.text == "Abre o arde A")
-        #expect(requests.first?.clause == .open)
-        #expect(requests.first?.application?.displayName == "Ardia")
-        #expect(requests.first?.detail == localizedText("Abrindo Ardia", "Opening Ardia"))
-    }
-
-    @Test func aNameWrittenByEarSaidAloneOpensTheAppOnceItIsStable() {
-        // The usual case: one clause, and the recognizer writes the name its own way. Nothing follows it, so it
-        // is the tail of the speech: it runs when stable, with no name that goes on, before the keys are released.
-        var (coordinator, advance) = makeCoordinator()
-        _ = coordinator.ingest(transcript("Abre o arde A."))
-        advance(.milliseconds(300))
-        let requests = coordinator.poll()
-        guard case let .immediate(first)? = requests.first?.kind else {
-            Issue.record("the opening waited for the release: \(requests)")
-            return
-        }
-        #expect(first.text == "Abre o arde A")
-        #expect(requests.first?.clause == .open)
-        #expect(requests.first?.application?.displayName == "Ardia")
+        #expect(whole.text.hasPrefix("Abre o arde A"))
     }
 
     @Test func aNameWrittenByEarWaitsWhileAnotherInstalledNameGoesOnFromTheApp() {

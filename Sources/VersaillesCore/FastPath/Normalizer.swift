@@ -176,6 +176,10 @@ public enum TextNormalizer: Sendable {
         return words.dropFirst().joined(separator: " ")
     }
 
+    /// A normalized word without its vowels. Speech is written with the wrong vowel far more often than with the wrong
+    /// consonant, which in a short word makes another word.
+    public static func consonants(_ word: String) -> String { word.filter { !"aeiou".contains($0) } }
+
     /// Splits a normalized string into words.
     public static func words(_ normalized: String) -> [String] {
         normalized.split(separator: " ").map(String.init)

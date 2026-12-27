@@ -13,7 +13,19 @@ public struct FastPathEngine: Sendable {
     public let system: HostSystem
 
     var grammar: CommandGrammar {
-        CommandGrammar(config: config, appResolver: appResolver, system: system)
+        var grammar = CommandGrammar(config: config, appResolver: appResolver, system: system)
+        grammar.isByNameOnly = isByNameOnly
+        return grammar
+    }
+
+    private var isByNameOnly = false
+
+    /// This engine for words still being said: an application is taken only by its name, an alias or a mishearing that
+    /// is listed, never by resemblance.
+    var byNameOnly: FastPathEngine {
+        var engine = self
+        engine.isByNameOnly = true
+        return engine
     }
 
     public init(

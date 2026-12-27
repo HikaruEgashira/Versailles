@@ -62,7 +62,14 @@ extension CommandGrammar {
 
     private static let possessives: Set<String> = [
         "meu", "minha", "meus", "minhas", "seu", "sua", "seus", "suas", "nosso", "nossa", "nossos", "nossas",
+        "teu", "tua", "teus", "tuas", "my", "your", "our", "his", "their",
     ]
+
+    /// "Meu", "my app": whose it is and nothing else, which names no application.
+    static func isOnlyWhose(_ words: [String]) -> Bool {
+        guard let first = words.first, possessives.contains(first), words.count <= 2 else { return false }
+        return words.dropFirst().allSatisfy(leadingApplicationNouns.contains)
+    }
 
     /// "meu banco" after "app do": it says whose application it is, which is no name of one.
     static func isOwned(_ named: [String]) -> Bool { named.first.map(possessives.contains) ?? false }

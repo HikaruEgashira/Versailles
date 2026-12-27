@@ -109,4 +109,34 @@ struct LiveSpeechFinalRewriteTests {
         }
         #expect(result.first?.detail.hasPrefix(localizedText("Abri Notas e criei uma nova nota", "Opened Notas and created a new note")) == true)
     }
+
+    /// The key of a page end read while the person spoke.
+    private func coordinatorThatWentTo(_ partial: String) -> LiveSpeechCoordinator {
+        final class TestClock: @unchecked Sendable { var instant = ContinuousClock.now }
+        let clock = TestClock()
+        var coordinator = LiveSpeechCoordinator(fastPath: engine, now: { clock.instant })
+        _ = coordinator.ingest(transcript(partial))
+        clock.instant += .milliseconds(1200)
+        #expect(coordinator.poll().map(\.clause) == [.navigation], "\(partial)")
+        return coordinator
+    }
+
+    @Test(arguments: [("volta para o fim", "Volta para o topo."), ("go back to the end", "Go back to the top.")])
+    func aPageEndReadWrongGoesWhereTheFinalSays(partial: String, final: String) {
+        var coordinator = coordinatorThatWentTo(partial)
+        let result = coordinator.ingest(transcript(final, final: true))
+        guard case let .finalTurn(request)? = result.first?.kind else {
+            Issue.record("the final did not go there: \(result.map(\.detail))")
+            return
+        }
+        #expect(result.count == 1)
+        #expect(request.text == final)
+        #expect(result.first?.skippedClauses == 0)
+    }
+
+    @Test(arguments: [("volta para o topo", "Volta para o topo."), ("go back to the top", "Go back to the top.")])
+    func aPageEndTheFinalRepeatsIsNotPressedAgain(partial: String, final: String) {
+        var coordinator = coordinatorThatWentTo(partial)
+        #expect(coordinator.ingest(transcript(final, final: true)).map(\.kind) == [.finalHandled])
+    }
 }

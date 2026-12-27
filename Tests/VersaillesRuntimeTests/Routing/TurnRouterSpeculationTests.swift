@@ -27,7 +27,7 @@ struct TurnRouterSpeculationTests {
 
     @Test func speculationHitsLocalRoute() {
         let router = TurnRouterEngine()
-        let partial = RoutingFixtures.transcript("abre o termi", final: false)
+        let partial = RoutingFixtures.transcript("abre o termina", final: false)
         let result = router.speculate(
             partial: partial,
             snapshot: snapshot(),

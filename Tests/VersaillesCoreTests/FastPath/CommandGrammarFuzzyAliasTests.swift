@@ -49,4 +49,19 @@ struct CommandGrammarFuzzyAliasTests {
         )
         #expect(match == .local([.openApplication(name: "Google Chrome")]))
     }
+
+    /// How far off a name may be heard goes with its length: "meu" is three letters from "mail".
+    @Test(arguments: ["abre o meu", "open same", "abre o main", "abre o nail", "abre o wood", "abre o configure"])
+    func aShortWordIsNoAlias(_ said: String) {
+        let match = CommandGrammar().parse(normalized: said, originalRemainder: nil, snapshot: nil, lastActionLine: nil)
+        if case .local = match { Issue.record("\(said): \(match)") }
+    }
+
+    @Test(arguments: [("abre o meil", "Mail"), ("abre o termimal", "Terminal"), ("abre o safary", "Safari"),
+                      ("abre as configuracoe", "System Settings")])
+    func aNameHeardAlmostRightStillResolves(_ said: String, _ app: String) {
+        // The names are the Mac's: Windows calls the mail and the settings otherwise.
+        let match = CommandGrammar(system: .mac).parse(normalized: said, originalRemainder: nil, snapshot: nil, lastActionLine: nil)
+        #expect(match == .local([.openApplication(name: app)]))
+    }
 }
