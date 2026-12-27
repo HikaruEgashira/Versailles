@@ -1,7 +1,7 @@
 name: Proof pill black (#779)
 
-# Proof run only. Windows, four runners in parallel, the border test 60 times in each run.
-# Delete this file when the verdict is in; it is not part of the product CI.
+# Proof run only, never merged. Windows, four runners in parallel, each running the whole block of the tests that
+# open windows, as main does, again and again for 60 minutes. A black reading does not stop the rest.
 on:
   push:
     branches: [proof/pilula-preta]
@@ -14,13 +14,14 @@ jobs:
   pill:
     name: pill shard ${{ matrix.shard }}
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     env:
-      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 4
+      # The width of the Windows job on main: its step of the window tests does not change it.
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 64
     steps:
       - name: Keep the line endings of the repository
         run: git config --global core.autocrlf false
@@ -33,24 +34,77 @@ jobs:
           curl.exe -sSfL --retry 3 -o $installer https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe
           if ((Get-FileHash $installer).Hash -ne 'ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525') { throw 'This is not the Swift installer this job expects.' }
           exit (Start-Process $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru).ExitCode
-      - name: Build the tests
+      - name: Build all targets
         run: scripts\build-windows.cmd build --build-system native --build-tests -j 2
-      - name: Run the border test 60 times
+      - name: Run the window tests for 60 minutes
+        timeout-minutes: 75
         shell: pwsh
         run: |
-          $failed = 0
-          1..60 | ForEach-Object {
-            Write-Host "=== attempt $_ of 60 (shard ${{ matrix.shard }}) ==="
-            & scripts\build-windows.cmd test --build-system native --skip-build --filter WindowsPillTests/lightGlassBorderBlendsSmoothly 2>&1 | Tee-Object -Variable out
-            if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "FAILED attempt $_ rc=$LASTEXITCODE" }
-            $out | Select-String "Pill #779|printwindow-black|screen-copy-black" | ForEach-Object { Write-Host $_ }
+          # The same filter and the same skips as "Test the ones that open windows" on main.
+          $skips = 'reopeningBringsSettingsInFrontOfAnotherApp', 'aFolderThatWindowsKnowsOpensInFront', 'deletingAFileByNameSelectsIt',
+            'endOfPageWithFocusOnTheBrowserButton', 'firstResultLinkAlmostOffScreen', 'goingToADuplicatedTabName',
+            'theGateIsToldWhereALinkThatSendsGoes', 'theTabsOfABrowserAreReadAndSearched', 'oneClickOnAFileChoosesItWithoutOpeningIt'
+          $skipped = ($skips | ForEach-Object { "--skip $_" }) -join ' '
+          New-Item -ItemType Directory -Force proof | Out-Null
+          $deadline = (Get-Date).AddMinutes(60)
+          $runs = 0; $black = 0; $failed = 0; $hung = 0; $longest = 0
+          while ((Get-Date).AddSeconds($longest) -lt $deadline) {
+            $runs++
+            $log = "proof\run-$runs.log"
+            $events = "proof\events-$runs.jsonl"
+            $probe = "$PWD\proof\black-$runs.txt"
+            $env:PILL779_FILE = $probe
+            $started = Get-Date
+            $command = "/c scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path $events --filter WindowsPillTests $skipped > $log 2>&1"
+            $process = Start-Process cmd.exe -ArgumentList $command -NoNewWindow -PassThru
+            $null = $process.Handle
+            if (-not $process.WaitForExit(600000)) {
+              $hung++
+              taskkill /T /F /PID $process.Id | Out-Null
+              $process.WaitForExit()
+            }
+            $code = $process.ExitCode
+            $seconds = [int]((Get-Date) - $started).TotalSeconds
+            if ($seconds -gt $longest) { $longest = $seconds }
+            # Each run starts as on a machine of the CI: nothing of the run before is still there.
+            $left = @(Get-Process | Where-Object Path -like "$env:GITHUB_WORKSPACE*")
+            $left | Stop-Process -Force -ErrorAction SilentlyContinue
+            $summary = (Select-String -Path $log -Pattern 'Test run with' | Select-Object -Last 1).Line
+            Write-Host "run ${runs}: rc=$code ${seconds}s left_processes=$($left.Count) $summary"
+            if ($code -ne 0) {
+              $failed++
+              Select-String -Path $log -Pattern 'recorded an issue' | ForEach-Object { Write-Host $_.Line }
+            }
+            if (-not (Test-Path $probe)) { continue }
+
+            $black++
+            $report = @(Get-Content $probe)
+            $report += @(Select-String -Path $log -Pattern 'Pill samples|Pill #779' | ForEach-Object { $_.Line })
+            # Which tests were running, and which had just run, at the moment of the black reading.
+            $at = [double]::Parse((($report[0] -split 'since1970=')[1] -split ' ')[0], [cultureinfo]::InvariantCulture)
+            $open = [ordered]@{}
+            $done = [System.Collections.Generic.List[string]]::new()
+            foreach ($line in Get-Content $events) {
+              try { $record = $line | ConvertFrom-Json } catch { continue }
+              $what = $record.payload
+              if ($record.kind -ne 'event' -or $what.testID -notlike '*(*') { continue }
+              if ($what.instant.since1970 -gt $at) { break }
+              if ($what.kind -eq 'testStarted') { $open[$what.testID] = $true }
+              elseif ($what.kind -eq 'testEnded') { $open.Remove($what.testID); $done.Add($what.testID) }
+            }
+            $report += "PILL779 running: $($open.Keys -join ' | ')"
+            $report += "PILL779 ran_before: $(@($done | Select-Object -Last 8) -join ' | ')"
+            $report | ForEach-Object { Write-Host $_ }
+            # Also as an annotation, which is read without the log.
+            Write-Host ("::warning title=black reading shard ${{ matrix.shard }} run ${runs}::" + ($report -join '%0A'))
           }
-          Write-Host "shard ${{ matrix.shard }}: $failed failed of 60"
-          exit $failed
-      - name: Upload the log
+          Write-Host "::notice title=shard ${{ matrix.shard }}::runs=$runs black=$black failed=$failed hung=$hung"
+          if ($failed -or $hung) { exit 1 }
+          exit 0
+      - name: Upload the logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pill-proof-shard-${{ matrix.shard }}
-          path: "*.log"
+          path: proof/
           if-no-files-found: ignore

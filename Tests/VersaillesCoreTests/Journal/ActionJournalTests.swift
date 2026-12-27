@@ -221,14 +221,27 @@ struct ActionJournalTests {
             try search("4111-1111-1111-1111"), try search("caf%E9+4111%201111%201111%201111"),
             .typeText(text: number, into: nil), .setValue(ElementID(rawValue: "e1"), value: number),
         ]
+        // Fixed identifiers and date: a drawn UUID or the seconds of the day can themselves contain "1111".
+        // The entry id the journal assigns cannot be chosen, so its exact value is taken out of the checked
+        // text; the card number is still searched whole, in every surface.
+        let stepID = try #require(UUID(uuidString: "12345678-1234-4234-9234-123456789012"))
+        let recordedAt = Date(timeIntervalSinceReferenceDate: 700_000_000)
         for action in actions {
             let entry = await ActionJournal().record(
-                step: makeJournalStep(action), outcome: .failed(reason: "nothing called \(number)"), duration: .zero)
+                step: ActionStep(id: stepID, action: action, origin: .planner),
+                outcome: .failed(reason: "nothing called \(number)"), duration: .zero, recordedAt: recordedAt)
             var dumped = ""
             dump(entry, to: &dumped)
             let json = String(decoding: try JSONEncoder().encode(entry), as: UTF8.self)
+            func checked(_ surface: String) -> String {
+                surface
+                    .replacingOccurrences(of: entry.id.uuidString, with: "")
+                    .replacingOccurrences(of: entry.id.uuidString.lowercased(), with: "")
+                    .replacingOccurrences(of: stepID.uuidString, with: "")
+                    .replacingOccurrences(of: stepID.uuidString.lowercased(), with: "")
+            }
             for surface in [try #require(entry.redactedLine), entry.redactedSummary, dumped, json] {
-                #expect(!surface.contains("1111"), "\(surface)")
+                #expect(!checked(surface).contains("1111"), "\(surface)")
             }
             #expect(entry.outcome == .failed(reason: "nothing called <redacted:credit-card>"))
         }

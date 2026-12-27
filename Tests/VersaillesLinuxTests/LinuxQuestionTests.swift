@@ -118,7 +118,9 @@ struct LinuxQuestionTests {
         await overlay.giveMoreTime(to: UUID(), until: Date().addingTimeInterval(60))
         await overlay.giveMoreTime(to: question.id, until: Date().addingTimeInterval(20))
         await gnome.wasAsked("MoreTime")
-        #expect(gnome.everythingAsked.filter { $0.method == "MoreTime" }.map(\.arguments) == [#"{"seconds":20}"#])
+        // The seconds are what is left when it is asked, which on a busy computer is a little later.
+        let asked = gnome.everythingAsked.filter { $0.method == "MoreTime" }.map { try? JSONDecoder().decode([String: Int].self, from: Data($0.arguments.utf8)) }
+        #expect(asked.count == 1 && asked.first??.keys.elementsEqual(["seconds"]) == true && (18...20).contains(asked.first??["seconds"] ?? 0), "\(asked)")
         gnome.tell("stop")
         _ = await approved.value
         host.stop()

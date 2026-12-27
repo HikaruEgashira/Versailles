@@ -208,7 +208,7 @@ struct TextModelWaitTests {
         }
     }
 
-    @Test func aSilentModelEndsAtTheFirstTextLimitAndItsRequestIsCancelled() async {
+    @Test func aSilentModelEndsAtTheFirstTextLimitAndItsRequestIsCancelled() async throws {
         // What QuebraGalho did with mistral-5-flash: keep-alive only, nothing written for 29 s.
         let log = PlannerCallLog()
         let result = await drain(
@@ -222,8 +222,9 @@ struct TextModelWaitTests {
         #expect(timedOut?.providerName == "QuebraGalho")
         #expect(result.elapsed == .milliseconds(200))
         #expect(await waitUntil { log.reports.count == 1 })
-        #expect(log.reports.first?.outcome == .timedOut(.firstText))
-        #expect(log.reports.first?.timeToFirstText == nil)
+        let report = try #require(log.reports.first)
+        #expect(report.outcome == .timedOut(.firstText))
+        #expect(report.timeToFirstText == nil)
     }
 
     @Test func anAnswerThatStopsHalfwayEndsAtTheBetweenTextLimit() async {
@@ -268,7 +269,7 @@ struct TextModelWaitTests {
         return result
     }
 
-    @Test func aSlowButSteadyAnswerIsNeverCut() async {
+    @Test func aSlowButSteadyAnswerIsNeverCut() async throws {
         // Six pieces 120 ms apart: 720 ms in all, past the 300 ms first-text limit only as a whole.
         let pieces = (0..<6).flatMap { index -> [ScriptedTextModel.Step] in [.wait(.milliseconds(120)), .text("\(index)")] }
         let log = PlannerCallLog()
@@ -276,12 +277,15 @@ struct TextModelWaitTests {
 
         #expect(result.error == nil)
         #expect(result.text == "012345")
-        let report = log.reports.first
-        #expect(report?.outcome == .finished)
-        #expect(report?.model == "muse-ember-1.1")
-        #expect(report?.timeToFirstText == .milliseconds(120))
-        #expect(report?.total == .milliseconds(720))
-        #expect(report?.textCharacters == 6)
+        // The caller is handed the answer before the report is written, in that order on purpose: wait for
+        // the report itself, never for a time, before reading it.
+        #expect(await waitUntil { log.reports.count == 1 })
+        let report = try #require(log.reports.first)
+        #expect(report.outcome == .finished)
+        #expect(report.model == "muse-ember-1.1")
+        #expect(report.timeToFirstText == .milliseconds(120))
+        #expect(report.total == .milliseconds(720))
+        #expect(report.textCharacters == 6)
     }
 
     /// The limit is exact: a piece that arrives at the limit is too late, one just before it is in time.
@@ -300,7 +304,7 @@ struct TextModelWaitTests {
         #expect(late.text == "a")
     }
 
-    @Test func aFailureKeepsItsErrorAndIsReportedByKind() async {
+    @Test func aFailureKeepsItsErrorAndIsReportedByKind() async throws {
         let model = ScriptedTextModel(rounds: [[.wait(.milliseconds(30)), .fail(.http(status: 503, bodyPreview: "all combo targets unavailable"))]])
         let log = PlannerCallLog()
         let result = await drain(model, limits: Self.patient, log: log)
@@ -310,13 +314,17 @@ struct TextModelWaitTests {
             return
         }
         #expect(status == 503)
-        #expect(log.reports.first?.outcome == .failed("http-503"))
+        // The caller is handed the error before the report is written, in that order on purpose: wait for
+        // the report itself, never for a time, before reading it.
+        #expect(await waitUntil { log.reports.count == 1 })
+        let report = try #require(log.reports.first)
+        #expect(report.outcome == .failed("http-503"))
         // The log line carries tags and numbers, never what the server said.
-        #expect(log.reports.first?.logLine.contains("combo") == false)
-        #expect(log.reports.first?.logLine.contains("outcome=failed-http-503") == true)
+        #expect(report.logLine.contains("combo") == false)
+        #expect(report.logLine.contains("outcome=failed-http-503") == true)
     }
 
-    @Test func anAnswerClosedRightAfterItsEndIsReportedFinished() async {
+    @Test func anAnswerClosedRightAfterItsEndIsReportedFinished() async throws {
         // The plan parser closes the request as soon as the end arrives (seen live on 20/12/2026).
         let model = ScriptedTextModel(rounds: [[.text("click @e1\n"), .end, .hang]])
         let log = PlannerCallLog()
@@ -333,8 +341,9 @@ struct TextModelWaitTests {
         }
         #expect((try? await consumer.value) != nil)
         #expect(await waitUntil { log.reports.count == 1 })
-        #expect(log.reports.first?.outcome == .finished)
-        #expect(log.reports.first?.model == "muse-ember-1.1")
+        let report = try #require(log.reports.first)
+        #expect(report.outcome == .finished)
+        #expect(report.model == "muse-ember-1.1")
     }
 
     @Test func theLogLineHasIdsTimesAndATagOnly() {
@@ -377,9 +386,10 @@ struct TextModelWaitTests {
                                             report: { log.append($0) })
         for try await _ in stream {}
         #expect(await waitUntil { log.reports.count == 1 })
-        #expect(log.reports.first?.cachedInputTokens == 1_065)
-        #expect(log.reports.first?.outputTokens == 12)
-        #expect(log.reports.first?.logLine.hasSuffix("cached=1065 out=12") == true)
+        let report = try #require(log.reports.first)
+        #expect(report.cachedInputTokens == 1_065)
+        #expect(report.outputTokens == 12)
+        #expect(report.logLine.hasSuffix("cached=1065 out=12") == true)
     }
 
     @Test func theRouterPutsTheLimitOnEveryPlannerCall() async throws {
@@ -408,7 +418,8 @@ struct TextModelWaitTests {
             #expect(timedOut.phase == .firstText)
         }
         #expect(await waitUntil { log.reports.count == 1 })
-        #expect(log.reports.first?.round == 2)
-        #expect(log.reports.first?.providerID == "quebragalho")
+        let report = try #require(log.reports.first)
+        #expect(report.round == 2)
+        #expect(report.providerID == "quebragalho")
     }
 }
