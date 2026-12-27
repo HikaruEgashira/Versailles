@@ -594,7 +594,7 @@ extension WindowsSettings {
     /// The processor, the memory and the system.
     var aboutComputer: String? {
         general.computer.map {
-            "\($0.chip) · \(Int((Double($0.physicalMemoryBytes) / 1_073_741_824).rounded())) GB · \(Self.systemName(of: $0))"
+            "\($0.chip) · \($0.architecture) · \(Int((Double($0.physicalMemoryBytes) / 1_073_741_824).rounded())) GB · \(Self.systemName(of: $0))"
         }
     }
 

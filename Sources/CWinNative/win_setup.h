@@ -281,10 +281,14 @@ inline void drawCalculatorScene(Graphics& g, const RECT& r, bool success, bool l
 
     const double alpha = success ? 1.0 : 0.53;
     const RectF body(-120.0f, -156.5f, 240.0f, 313.0f);
-    dobra::shadow(g, body, 32.0f, 10.0f, 10.0f, 0x000000, 0.24 * alpha); // the scene ends a little below
     GraphicsPath shape;
     dobra::roundRect(shape, body, 32.0f);
-    LinearGradientBrush fill(body, dobra::rgb(0x36404a, alpha), dobra::rgb(0x202a34, alpha), LinearGradientModeVertical);
+    const GraphicsState around = g.Save();
+    g.SetClip(&shape, Gdiplus::CombineModeExclude); // it does not show through the body while that is pale
+    dobra::shadow(g, body, 32.0f, 10.0f, 10.0f, 0x000000, 0.24 * alpha); // the scene ends a little below
+    g.Restore(around);
+    LinearGradientBrush fill(body, Color(), Color(), LinearGradientModeVertical);
+    dobra::setStops(fill, dobra::evenly({dobra::rgb(0x5d6871, alpha), dobra::rgb(0x4d5863, alpha), dobra::rgb(0x3a4650, alpha), dobra::rgb(0x2a3944, alpha), dobra::rgb(0x293844, alpha)}));
     g.FillPath(&fill, &shape);
     Pen edge(dobra::rgb(0xffffff, 0.22 * alpha), 1.0f);
     g.DrawPath(&edge, &shape);
