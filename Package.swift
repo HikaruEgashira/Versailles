@@ -216,6 +216,8 @@ targets += [
             .linkedLibrary("winsqlite3"),
             .linkedLibrary("winhttp"),
             .linkedLibrary("wtsapi32"),
+            .linkedLibrary("wbemuuid"),
+            .linkedLibrary("dxva2"),
             .linkedLibrary("elscore"),
             .linkedLibrary("d3d11"),
             .linkedLibrary("dxgi"),

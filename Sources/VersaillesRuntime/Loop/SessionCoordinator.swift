@@ -11136,6 +11136,7 @@ public actor SessionCoordinator {
            canContinueGeneration(generation) {
             switch setting {
             case let .volume(percent): result = await dependencies.controls.setVolume(percent)
+            case let .brightness(change): result = await dependencies.controls.setBrightness(change)
             case let .darkMode(on): result = await dependencies.controls.setDarkMode(on)
             }
         } else {
@@ -11159,6 +11160,7 @@ public actor SessionCoordinator {
     private static func noControl(of setting: SystemSetting) -> String {
         switch setting {
         case .volume: appText("Essa saída não tem controle de volume.", "This output has no volume control.")
+        case .brightness: appText("Essa tela não tem controle de brilho.", "This screen has no brightness control.")
         case .darkMode: appText("Não dá para mudar a aparência neste computador.", "The appearance can't be changed on this computer.")
         }
     }
@@ -11166,6 +11168,7 @@ public actor SessionCoordinator {
     private static func couldNotChange(_ setting: SystemSetting) -> String {
         switch setting {
         case .volume: appText("Não consegui ajustar o volume.", "I couldn't set the volume.")
+        case .brightness: appText("Não consegui ajustar o brilho.", "I couldn't set the brightness.")
         case .darkMode: appText("Não consegui mudar a aparência.", "I couldn't change the appearance.")
         }
     }

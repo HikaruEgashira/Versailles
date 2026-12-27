@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import VersaillesCore
 
-@Suite("Light and dark: closed without a model")
+@Suite("Brightness, light and dark: closed without a model")
 struct SystemSettingTests {
     private static func decide(_ text: String) -> FastPathDecision {
         FastPathEngine().evaluate(
@@ -25,6 +25,16 @@ struct SystemSettingTests {
         ("tira o modo escuro", "dark-mode-off"), ("tira do modo claro", "dark-mode-on"), ("desativa o modo claro", "dark-mode-on"),
         ("switch to light mode", "dark-mode-off"), ("turn dark mode on", "dark-mode-on"),
         ("ativa o modo escuro do computador, por favor", "dark-mode-on"), ("turn on dark mode please", "dark-mode-on"),
+        ("aumenta o brilho", "brightness-up"), ("diminui o brilho", "brightness-down"), ("aumenta o brilho da tela", "brightness-up"),
+        ("increase the brightness", "brightness-up"), ("decrease the brightness", "brightness-down"),
+        ("increase screen brightness", "brightness-up"), ("abaixa o brilho", "brightness-down"), ("sobe o brilho", "brightness-up"),
+        ("turn the brightness up", "brightness-up"), ("turn down the screen brightness", "brightness-down"),
+        // A number is taken exactly.
+        ("brilho em 30 por cento", "brightness-30"), ("coloca o brilho da tela no máximo", "brightness-100"),
+        ("set the brightness to 45 percent", "brightness-45"), ("brilho na metade", "brightness-50"),
+        ("abaixa o brilho para 20", "brightness-20"), ("turn the brightness up to 80", "brightness-80"),
+        ("bota o brilho em 40", "brightness-40"), ("sobe o brilho pra 60", "brightness-60"), ("brilho 50", "brightness-50"),
+        ("turn up the brightness to 80", "brightness-80"), ("put the brightness at 40", "brightness-40"),
         // Whose it is, the same in both languages.
         ("ativa o modo escuro do Windows", "dark-mode-on"), ("turn on dark mode on Windows", "dark-mode-on"),
         ("turn on dark mode on the Mac", "dark-mode-on"), ("turn on dark mode on Mac", "dark-mode-on"),
@@ -37,6 +47,11 @@ struct SystemSettingTests {
     }
 
     @Test(arguments: [
+        "aumenta o brilho dessa foto", "diminui o brilho da imagem", "aumenta o brilho do vídeo", "brilho dos olhos",
+        "aumenta o brilho em 10", "aumenta o brilho em 10 por cento", "aumenta o brilho 10 por cento", "abaixa o brilho pra um valor menor",
+        "brilho 20 da coleção", "brilho 2 da série", "brilho em 150", "pesquisa como aumentar o brilho",
+        "increase the brightness of this photo", "brighten the image", "the brightness is too high", "brightness 20 of the collection",
+        "increase the brightness by 10", "set brightness to 5.5", "increase the brightness?",
         "deixa o site escuro", "deixa o texto mais escuro", "modo escuro", "o que é modo escuro", "ativa o modo escuro do YouTube",
         "liga o modo escuro no site", "desativa o modo escuro dessa página", "tira o modo escuro do YouTube",
         "ativa o modo noturno da câmera", "ativa o modo de foco", "liga o modo avião", "não ativa o modo escuro",
@@ -54,10 +69,11 @@ struct SystemSettingTests {
     }
 
     @Test func aKeyIsReadBackAsWritten() {
-        for setting: SystemSetting in [.volume(0), .volume(100), .darkMode(true), .darkMode(false)] {
+        for setting: SystemSetting in [.volume(0), .volume(100), .brightness(.up), .brightness(.down), .brightness(.percent(100)),
+                                       .darkMode(true), .darkMode(false)] {
             #expect(SystemSetting(key: setting.key) == setting)
         }
-        for key in ["volume-101", "volume-05", "volume-", "dark-mode"] {
+        for key in ["volume-101", "volume-05", "volume-", "brightness-", "dark-mode"] {
             #expect(SystemSetting(key: key) == nil)
         }
     }

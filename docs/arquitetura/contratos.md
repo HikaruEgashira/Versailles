@@ -411,6 +411,11 @@ acima de zero tira o mudo (`unmute`), e tirar o mudo conta como `changed`.
 O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso (o Linux de
 hoje), o pedido segue para o modelo como qualquer outro.
 
+O brilho usa `press brightness-up`, `brightness-down` (um passo de 1/16) e `brightness-N`. O Mac usa o
+DisplayServices (privado) e o Windows, DDC/CI no monitor principal ou WMI na tela do notebook. Há telas com dez
+degraus: mais e menos valem quando a tela andou para o lado pedido (se não andou, tenta um passo de 1/8), e um
+número vale o degrau mais perto, o da lista da própria tela quando ela a diz.
+
 Claro e escuro usam o mesmo caminho, com `press dark-mode-on` e `press dark-mode-off`. O Mac usa o SkyLight
 (privado, procurado pelo nome) e o Windows, o registro. Escolher um encerra o "Automático" do Mac.
 
