@@ -53,9 +53,12 @@ extension HoldToTalkTests {
         try await Task.sleep(for: .milliseconds(late))
         gnome.tell("gesture", #"{"phase":"released"}"#, about: tapped, at: down + 60_000)
         gnome.tell("field", #"{"state":"blank"}"#)
+        try await eventually("the tap is over") { app.assembly.tail.releasedAt != nil }
         try await Task.sleep(for: .milliseconds(gap))
         let began = WindowsAudioInput.hostTimeNanos(), held = gnome.tell("gesture", #"{"phase":"pressed"}"#, lasts: .seconds(60))
-        try await eventually("the second press listens") { await app.assembly.currentSession()?.state == .listening && app.microphone.isOpen && !app.assembly.voiceSession.isOpening }
+        // Not the microphone of the tap, which may still be closing: what is said to that one is nobody's.
+        try await eventually("the second press takes the microphone") { app.assembly.tail.releasedAt == nil && !app.assembly.voiceSession.isOpening }
+        try await app.listens()
         try await Task.sleep(for: .milliseconds(600))
         app.microphone.hear([Int16](repeating: Self.second, count: 60), from: began)
         gnome.tell("gesture", #"{"phase":"released"}"#, about: held)
@@ -88,7 +91,8 @@ extension HoldToTalkTests {
     /// Whoever holds it speaks and is heard, with the hands still busy with what is stopped for longer than a microphone may take to open.
     @Test("the shortcut over a request that goes on", arguments: [100, 1_000] as [UInt64]) func overARequest(held: UInt64) async throws {
         let app = try await App(hears: "abra a calculadora")
-        app.assembly.voiceSession.opensWithin(.milliseconds(300))
+        // A busy computer opens one in less, and what is stopped takes longer.
+        app.assembly.voiceSession.opensWithin(.seconds(4))
         app.hands.gate.shut()
         defer { app.hands.gate.open() }
         let before = Task { await app.assembly.submitText("abra a calculadora") }
@@ -98,7 +102,7 @@ extension HoldToTalkTests {
         try await eventually("the microphone opens at the press") { app.microphone.isOpen }
         if held > 300 { app.say([Int16](repeating: Self.second, count: Int(held) / 10)) }
         app.keys(.released, at: held)
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleep(for: .milliseconds(4_500))
         app.hands.gate.open()
         await before.value
         if held > 300 { try await eventually("what was said is done") { await app.hands.actions.count == 2 } }
