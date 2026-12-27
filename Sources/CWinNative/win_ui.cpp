@@ -418,6 +418,8 @@ void presentLayered(HWND hwnd, LayeredSurface& surface, int x, int y) {
         std::vector<uint32_t> pixels(static_cast<size_t>(surface.width) * static_cast<size_t>(surface.height));
         std::memcpy(pixels.data(), surface.bits, pixels.size() * sizeof(uint32_t));
         BOOL ok = UpdateLayeredWindow(hwnd, surface.screenDC, &dst, &size, surface.memDC, &src, 0, &blend, ULW_ALPHA);
+        // Read the error before anything else can overwrite it.
+        const uint32_t lastError = ok ? 0 : static_cast<uint32_t>(GetLastError());
         std::lock_guard<std::mutex> lock(g_engine->pillRectMutex);
         g_engine->pillLastPixels = std::move(pixels);
         g_engine->pillLastWidth = surface.width;
@@ -425,7 +427,7 @@ void presentLayered(HWND hwnd, LayeredSurface& surface, int x, int y) {
         g_engine->pillLastX = x;
         g_engine->pillLastY = y;
         g_engine->pillLastOk = ok ? 1 : 0;
-        g_engine->pillLastError = ok ? 0 : static_cast<uint32_t>(GetLastError());
+        g_engine->pillLastError = lastError;
         return;
     }
     UpdateLayeredWindow(hwnd, surface.screenDC, &dst, &size, surface.memDC, &src, 0, &blend, ULW_ALPHA);

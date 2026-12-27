@@ -123,9 +123,9 @@ private func pillLastPresentedColours(_ window: HWND, _ points: (_ width: Int, _
 }
 
 private func pillFailureLine(_ window: HWND, presented: (pixels: [UInt32], ok: Bool, error: UInt32, width: Int, height: Int)?) -> String {
-    var composition: BOOL = false
+    var composition: BOOL = 0
     let compositionResult = DwmIsCompositionEnabled(&composition)
-    let compositionText = compositionResult == 0 ? "\(composition != 0)" : "unknown(\(compositionResult))"
+    let compositionText = compositionResult == S_OK ? "\(composition != 0)" : "unknown(\(compositionResult))"
     var session: DWORD = 0
     let sessionText = ProcessIdToSessionId(GetCurrentProcessId(), &session) ? "\(session)" : "unknown"
     let monitor = MonitorFromWindow(window, DWORD(MONITOR_DEFAULTTONEAREST))
@@ -135,7 +135,7 @@ private func pillFailureLine(_ window: HWND, presented: (pixels: [UInt32], ok: B
     var affinity: DWORD = 0
     let affinityText = GetWindowDisplayAffinity(window, &affinity) ? "\(affinity)" : "unknown"
     let presentedText = presented.map { "presented=\($0.pixels.contains { $0 != 0 }) ok=\($0.ok) error=\($0.error) \($0.width)x\($0.height)" } ?? "presented=none"
-    return "\(presentedText), composition=\(compositionText), session=\(sessionText), remote=\(GetSystemMetrics(SM_REMOTESESSION) != 0), monitors=\(GetSystemMetrics(SM_CMONITORS)), primary=\(monitorText), affinity=\(affinityText) (excluded=\(DWORD(WDA_EXCLUDEFROMCAPTURE)))"
+    return "\(presentedText), composition=\(compositionText), session=\(sessionText), remote=\(GetSystemMetrics(Int32(SM_REMOTESESSION)) != 0), monitors=\(GetSystemMetrics(SM_CMONITORS)), primary=\(monitorText), affinity=\(affinityText) (excluded=\(DWORD(WDA_EXCLUDEFROMCAPTURE)))"
 }
 
 private func colours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x: Int, y: Int)]) -> [UInt32] {
@@ -552,7 +552,7 @@ extension WindowsPillTests {
             let delivered = presented?.pixels.contains { $0 != 0 } ?? false
             let accepted = presented?.ok ?? false
             if delivered && accepted {
-                Issue.record("printwindow-black-but-delivered-coloured: \(evidence)", severity: .warning)
+                Issue.record("printwindow-black-but-delivered-coloured (warning): \(evidence)")
                 return
             }
             Issue.record("printwindow-black-and-delivered-black-or-refused: \(evidence)")
@@ -577,7 +577,7 @@ extension WindowsPillTests {
         let border = await stillColours(window, borderPoints)
         if border.isEmpty || border.allSatisfy({ $0 == 0 }) {
             let presented = pillLastPresentedColours(window, borderPoints)
-            Issue.record("screen-copy-black: \(pillFailureLine(window, presented: presented))", severity: .warning)
+            Issue.record("screen-copy-black (warning): \(pillFailureLine(window, presented: presented))")
         }
     }
 
