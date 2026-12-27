@@ -114,7 +114,7 @@ private extension Bench {
         await bench.settings.show(isNew: true)
         #expect(await isEditing(bench))
         await bench.settings.show(welcome: true)
-        for _ in 1..<4 { await bench.take("welcome.next\t") }
+        await bench.take("welcome.next\t", "welcome.next\t", "welcome.skip\t")
         #expect(await bench.settings.lines.contains { if case .setup(4, _, _, _, _, _, _) = $0 { true } else { false } })
         #expect(await !isEditing(bench))
     }
@@ -123,8 +123,8 @@ private extension Bench {
     @Test(arguments: ["pt-BR", "en-US"]) func theEditorIsWithinTheList(_ language: String) async throws {
         let bench = try Bench(languages: [language], saved: [.jev()])
         defer { bench.end() }
-        try LocalOnlyChoice.set(true, in: bench.welcome)
-        await bench.settings.show()
+        await bench.settings.show(welcome: false)
+        await bench.take("provider.localOnly\t1")
         let list = await bench.settings.providersPage
         await bench.take("provider.edit:jev\t")
         let editor = await bench.settings.providersPage

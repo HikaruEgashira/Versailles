@@ -5,6 +5,8 @@ import VersaillesRuntime
 
 /// What the pages shared with Windows and the Mac say, and how it is said here.
 let wordsOfLinux: [(theirs: String, here: String)] = [
+    ("Fica guardada no Gerenciador de Credenciais do Windows. Deixe em branco", "A chave fica no chaveiro do sistema. Deixe em branco"),
+    ("Kept in the Windows Credential Manager. Leave blank", "The key is kept in the system keyring. Leave this blank"),
     ("no Gerenciador de Credenciais do Windows", "no chaveiro do sistema"), ("in the Windows Credential Manager", "in the system keyring"),
     ("O Windows não confirmou a chave no Gerenciador de Credenciais.", "O chaveiro do sistema não confirmou a chave."),
     ("Windows could not confirm the key in Credential Manager.", "The system keyring could not confirm the key."),
@@ -37,8 +39,6 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     // The words of the Mac, where the pages of Windows have others.
     ("Voltar à lista", "Lista"), ("Back to list", "List"),
     ("Chave salva. Deixe em branco para manter.", "Nova chave de API"), ("Key saved. Leave blank to keep it.", "New API key"),
-    ("Fica guardada no chaveiro do sistema. Deixe em branco", "A chave fica no chaveiro do sistema. Deixe em branco"),
-    ("Kept in the system keyring. Leave blank", "The key is kept in the system keyring. Leave this blank"),
     ("e programas que bloqueiam", "e apps que bloqueiam"), ("and programs that block", "and apps that block"),
     ("de uma vez, sem digitar", "de uma vez sem digitar"),
     ("Traz o programa para a frente", "Traz o app para a frente"), ("Brings the program to the front", "Brings the app to the front"),
