@@ -483,6 +483,15 @@ struct ActionExecutorTests {
         #expect(result.effectApplied && result.stoppedHalfway)
     }
 
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func aPressRefusedForTheScreenKeepsTheReason(_ reason: ScreenOutOfReach) async {
+        let harness = ExecutorHarness(snapshot: makeSampleSnapshot())
+        harness.accessibility.refuseChanges(with: reason)
+        let result = await harness.run(makeStep(.click(target: .element(ElementID(rawValue: "e1")), button: .left, count: 1)))
+        #expect(result.outOfReach == reason && !result.effectApplied)
+        #expect(harness.input.recordedPrimitives().isEmpty)
+    }
+
     @Test func clickFocusedUsesFocusedElementFrame() async {
         let harness = ExecutorHarness(snapshot: makeSampleSnapshot())
         let step = makeStep(.click(target: .focused, button: .left, count: 1))

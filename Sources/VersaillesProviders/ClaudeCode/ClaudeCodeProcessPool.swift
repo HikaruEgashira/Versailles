@@ -63,7 +63,11 @@ public actor ClaudeCodeProcessPool {
     }
 
     /// A process for one request: the warm one when it matches and is alive, otherwise a new one.
-    public func checkout(_ launch: ClaudeCodeLaunch) throws -> (handle: any ClaudeCodeProcessHandle, warm: Bool) {
+    /// `mayLaunch` throws when nothing may be sent now: no process is used or opened then.
+    public func checkout(
+        _ launch: ClaudeCodeLaunch, mayLaunch: @Sendable () throws -> Void = {}
+    ) throws -> (handle: any ClaudeCodeProcessHandle, warm: Bool) {
+        try mayLaunch()
         touch()
         lastLaunch = launch
         busy += 1

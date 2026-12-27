@@ -158,6 +158,38 @@ struct TextModelRetryLoopTests {
         #expect(run.errors == [TextModelRetry.lateAgainMessage()])
     }
 
+    // MARK: - The screen went out of reach while the app waited
+
+    @Test("The new try held for the screen ends the request for that reason, not as a late model",
+          arguments: ScreenOutOfReach.allCases)
+    func aNewTryHeldForTheScreen(_ reason: ScreenOutOfReach) async {
+        let model = LateScriptedTextModel(id: "quebragalho", name: "QuebraGalho",
+                                          planner: [.transportTimeout, .held(reason)])
+        let harness = LoopTestHarness(router: Self.router([model], calls: RetestLogLines()))
+
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("cria um documento novo no TextEdit"))
+        // The pill keeps the reason for a while, as for any refusal for the screen.
+        #expect(await waitUntil { await harness.coordinator.state == .interrupted })
+
+        #expect(model.requestCount == 2)
+        #expect(await harness.executor.executedSteps.isEmpty)
+        #expect(await harness.overlay.states.filter { $0.0 == .error }.isEmpty)
+        #expect(await harness.overlay.states.filter { $0.0 == .interrupted }.compactMap(\.1) == [reason.message()])
+        await harness.coordinator.stop()
+    }
+
+    @Test("Direct writing: a new try held for the screen types nothing and ends for that reason",
+          arguments: ScreenOutOfReach.allCases)
+    func aNewDirectWriteTryHeldForTheScreen(_ reason: ScreenOutOfReach) async {
+        let model = LateScriptedTextModel(id: "quebragalho", name: "QuebraGalho", writing: [.transportTimeout, .held(reason)])
+        let run = await DirectWriteRun.run([model], hanging: 0)
+
+        #expect(model.writingCount == 2)
+        #expect(run.typed.isEmpty)
+        #expect(run.errors.isEmpty)
+        #expect(run.details.last == reason.message())
+    }
+
     // MARK: - Rule
 
     @Test("Which generator the new try asks, and on which connection")
@@ -236,6 +268,8 @@ final class LateScriptedTextModel: GeneratorProvider, @unchecked Sendable {
         case lines([String])
         /// Some lines, then the transport's timeout.
         case linesThenTransportTimeout([String])
+        /// The request was held before it left: the screen went out of reach.
+        case held(ScreenOutOfReach)
     }
 
     let id: ProviderID
@@ -291,6 +325,8 @@ final class LateScriptedTextModel: GeneratorProvider, @unchecked Sendable {
                         // Let the loop run the step before the failure arrives, as on the network.
                         try await Task.sleep(for: .milliseconds(50))
                         throw VersaillesError.timeout
+                    case let .held(reason):
+                        throw reason
                     }
                     continuation.finish()
                 } catch {
@@ -342,7 +378,7 @@ private enum DirectWriteRun {
         )
         _ = await waitUntil(timeout: .seconds(10)) {
             let state = await coordinator.state
-            return state == .idle || state == .error
+            return state == .idle || state == .error || state == .interrupted
         }
         let typed = await executor.executedSteps.compactMap { step -> String? in
             if case let .typeText(text, _) = step.action { return text }

@@ -3829,11 +3829,17 @@ public actor SessionCoordinator {
         routingContext.plannerHint = await newItemHint(for: transcript, generation: generation)
         try Task.checkCancellation()
 
-        let route = try await dependencies.router.route(
-            transcript: transcript,
-            context: routingContext,
-            preparedRoute: preparedRoute
-        )
+        let route: TurnRoute
+        do {
+            route = try await dependencies.router.route(
+                transcript: transcript,
+                context: routingContext,
+                preparedRoute: preparedRoute
+            )
+        } catch let reason as ScreenOutOfReach where !(transcript.goesOn == .perhaps && state == .idle) {
+            await endHeld(by: reason, generation: generation)
+            return nil
+        }
         try Task.checkCancellation()
 
         switch route {
@@ -5118,7 +5124,13 @@ public actor SessionCoordinator {
         var rest = transcript
         rest.text = left
         // What is left may have a local way of its own ("rola pra baixo", "em tela cheia").
-        if let steps = await localSteps(for: rest) {
+        let steps: [ActionStep]?
+        do throws(ScreenOutOfReach) {
+            steps = try await localSteps(for: rest)
+        } catch {
+            return await endHeld(by: error, generation: generation)
+        }
+        if let steps {
             _ = await executeBatchRoute(
                 transcript: rest, steps: steps, spokenReply: nil, turnDeadline: turnDeadline,
                 executedSteps: &executedSteps, mayRedecide: false, generation: generation)
@@ -5129,15 +5141,22 @@ public actor SessionCoordinator {
     }
 
     /// The router's own steps for words that need no model, on the screen in hand; nil when they do.
-    private func localSteps(for transcript: Transcript) async -> [ActionStep]? {
+    private func localSteps(for transcript: Transcript) async throws(ScreenOutOfReach) -> [ActionStep]? {
         guard let local = dependencies.router as? any LeftoverRouting, local.hasLocalPath(transcript) else { return nil }
         let observation = currentObservation
         let context = RoutingContext(
             snapshot: typedIntoHiddenFields.annotating(observation?.snapshot), screenImage: observation?.image,
             history: await currentTurnHistory(), sessionOpen: true, snapshotGeneration: observation?.generation,
             screenImageFrameInPoints: observation?.imageFrameInPoints, observationMetadata: observation?.metadata)
-        guard case let .local(steps, _)? = try? await dependencies.router.route(
-            transcript: transcript, context: context), !steps.isEmpty else { return nil }
+        let route: TurnRoute
+        do {
+            route = try await dependencies.router.route(transcript: transcript, context: context)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {
+            return nil
+        }
+        guard case let .local(steps, _) = route, !steps.isEmpty else { return nil }
         return steps
     }
 
@@ -6098,6 +6117,7 @@ public actor SessionCoordinator {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return }
                 // With no model to tell, they are for nobody here, as they were.
                 if isUnaddressed { return await endUnaddressed(refused: false, generation: generation) }
+                if let reason = error as? ScreenOutOfReach { return await endHeld(by: reason, generation: generation) }
                 var message = SpokenMessages.textModelFailure(error, on: system)
                 if TextModelRetry.isLate(error) {
                     if lateRetryRound == replyRound {
@@ -6616,6 +6636,7 @@ public actor SessionCoordinator {
             } catch {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return }
                 if isUnaddressed { return await endUnaddressed(refused: false, generation: generation) }
+                if let reason = error as? ScreenOutOfReach { return await endHeld(by: reason, generation: generation) }
                 launchDetachedTeardownIfActive(generation: generation)
                 if replanReason != nil {
                     await presentFailure(appText("Não consegui recuperar o plano depois dessa falha.", "I couldn't recover the plan after that failure."), generation: generation)
@@ -8523,6 +8544,13 @@ public actor SessionCoordinator {
         return .stopTurnInterrupted
     }
 
+    /// A request to a model was held because nobody can see the screen now: the turn ends as one interrupted by that.
+    private func endHeld(by reason: ScreenOutOfReach, generation: UInt64) async {
+        guard canContinueGeneration(generation) else { return }
+        _ = await stopOutOfReach(reason, generation: generation)
+        launchDetachedTeardownIfActive(generation: generation)
+    }
+
     // MARK: - Suspicious page
 
     private func readForSuspiciousPage(_ observation: ObservationUpdate?) {
@@ -9729,6 +9757,10 @@ public actor SessionCoordinator {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopped }
                 if let untyped = error as? UntypedText {
                     await tell(untyped, asked: asked, generation: generation)
+                    return .stopped
+                }
+                if let reason = error as? ScreenOutOfReach {
+                    await endHeld(by: reason, generation: generation)
                     return .stopped
                 }
                 // All that came is typed, and it stays.

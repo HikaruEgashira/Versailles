@@ -93,12 +93,21 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
             : [ProcessInfo.processInfo.processIdentifier])
     }
 
+    convenience init(checkReach: @escaping @Sendable () throws -> Void) {
+        self.init(includeConsoleHostsAsOwn: true, ownProcessIDs: Self.computeOwnProcessIDs(), checkReach: checkReach)
+    }
+
+    /// Asked right before each change made through accessibility, which needs no key and no click to reach a program.
+    let checkReach: @Sendable () throws -> Void
+
     /// The longest a look around a control may take. A page in Edge takes 0.1 s, and up to 0.7 s on a computer that is busy with
     /// something else; with no answer the person is asked, which takes longer.
     let longestLookAround: Duration
 
     /// `ownProcessIDs` none: a test reads windows of its own. It gives a longer `longestLookAround` too, not to depend on the computer.
-    init(includeConsoleHostsAsOwn: Bool, ownProcessIDs: Set<Int32>, longestLookAround: Duration = .seconds(1)) {
+    init(includeConsoleHostsAsOwn: Bool, ownProcessIDs: Set<Int32>, longestLookAround: Duration = .seconds(1),
+         checkReach: @escaping @Sendable () throws -> Void = { if let reason = ScreenOutOfReach.now() { throw reason } }) {
+        self.checkReach = checkReach
         self.includeConsoleHostsAsOwn = includeConsoleHostsAsOwn
         self.ownProcessIDs = ownProcessIDs
         self.longestLookAround = longestLookAround
@@ -385,6 +394,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
     }
 
     public func perform(_ actionName: String, on element: ElementID) async throws {
+        try checkReach()
         switch versailles_uia_perform(element.rawValue, actionName) {
         case 0:
             return
@@ -399,6 +409,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
         // The control of Windows itself ends its lines with two letters, and shows one alone as nothing.
         let isPlain = value.utf8.contains(0x0A) && Self.decode(versailles_uia_element_by_runtime_id(element.rawValue))?.className == "Edit"
         let value = isPlain ? ProgramLines.plain(value).replacingOccurrences(of: "\n", with: "\r\n") : value
+        try checkReach()
         switch versailles_uia_set_value(element.rawValue, value) {
         case 0:
             return
@@ -410,6 +421,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
     }
 
     public func select(_ element: ElementID) async throws {
+        try checkReach()
         switch versailles_uia_perform(element.rawValue, "AXSelect") {
         case 0: return
         case 3: throw AccessibilityActionError.unconfirmed(element, action: "AXSelect")
@@ -485,6 +497,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
     public func observationInstallMilliseconds(of app: AppRef) -> Int? { watches.milliseconds(of: app.pid) }
 
     public func focus(_ element: ElementID) async throws {
+        try checkReach()
         switch versailles_uia_set_focus(element.rawValue) {
         case 0:
             return

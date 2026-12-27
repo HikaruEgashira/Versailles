@@ -267,7 +267,7 @@ extension WindowPlace {
     /// window, and moving it does not. False when both failed.
     /// With a question of the system in front no menu is pressed (`mayPlaceWindow`), and whether the window may still be moved is for `moveWindow` to say.
     /// A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
-    func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
+    func place(_ app: AppRef, by menu: any MenuCommandPressing) async throws -> Bool {
         let mayPress = await menu.mayPlaceWindow(of: app), movesFirst = await menu.movesWindowsFirst(of: app)
         if movesFirst {
             // Nil: the person has it, and it is left to them.
@@ -278,7 +278,7 @@ extension WindowPlace {
             }
         }
         guard !Task.isCancelled, mayPress || movesFirst else { return false }
-        if mayPress, await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
+        if mayPress, try await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }

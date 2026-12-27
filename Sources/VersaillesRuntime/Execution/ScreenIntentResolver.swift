@@ -36,13 +36,14 @@ public enum MenuCommandOutcome: String, Hashable, Sendable {
 public protocol MenuCommandPressing: Sendable {
     /// Presses the first enabled direct item of the app's top menus (never the Apple menu) whose title is one of
     /// `titles`, compared without case, accents or a trailing ellipsis. Returns within `timeout`.
-    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome
+    /// Throws `ScreenOutOfReach`, with nothing pressed, when the screen cannot be reached now.
+    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome
 
     /// The same, for an item of a submenu: the first of the top menus' items, from the last menu to the first, whose title is
     /// one of `submenus`.
     func pressMenuItem(
         titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration
-    ) async -> MenuCommandOutcome
+    ) async throws -> MenuCommandOutcome
 
     /// Whether an enabled direct item of the app's top menus has a title that begins with one of `beginnings` ("Desfazer Apagar Lembrete").
     /// Presses nothing.

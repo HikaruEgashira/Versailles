@@ -508,22 +508,22 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
         if let reason = ScreenOutOfReach.now() { throw reason }
         guard let front = foregroundWindow() else { return }
         let program = executableStem(ofPath: processExecutablePath(pid: front.pid) ?? "")
-        if let message = reachRefusal(program: program, frontElevated: Self.isElevated(front.pid),
-                                       selfElevated: Self.isElevated(Int32(bitPattern: GetCurrentProcessId()))) {
+        try refuseFront(program: program, frontElevated: Self.isElevated(front.pid),
+                        selfElevated: Self.isElevated(Int32(bitPattern: GetCurrentProcessId())))
+    }
+
+    /// A window of the system may have come to the front since it was last asked: it is the same refusal as then.
+    static func refuseFront(program: String, frontElevated: Bool, selfElevated: Bool) throws {
+        if ScreenOutOfReach.securePrograms.contains(program.lowercased()) { throw ScreenOutOfReach.systemWindow }
+        if let message = reachRefusal(frontElevated: frontElevated, selfElevated: selfElevated) {
             throw VersaillesError.invalidInput(message)
         }
     }
 
     /// Why the window in front cannot be reached, or nil when it can. A window of our own elevation can be reached.
-    static func reachRefusal(program: String, frontElevated: Bool, selfElevated: Bool,
+    static func reachRefusal(frontElevated: Bool, selfElevated: Bool,
                              preferredLanguages: [String] = Locale.preferredLanguages) -> String? {
-        if ScreenOutOfReach.securePrograms.contains(program.lowercased()) {
-            return InputFailureText.windowsAsksForPassword(preferredLanguages: preferredLanguages)
-        }
-        if frontElevated, !selfElevated {
-            return InputFailureText.administratorWindow(preferredLanguages: preferredLanguages)
-        }
-        return nil
+        frontElevated && !selfElevated ? InputFailureText.administratorWindow(preferredLanguages: preferredLanguages) : nil
     }
 
     /// One opened with the password of another account may not even answer: Windows throws the keys away all the same.

@@ -21,7 +21,7 @@ enum WindowsWindowPlacement {
     }
 
     /// In its place on the screen it is in, without the taskbar. A window of one size goes to the same edges as it is.
-    static func place(_ window: HWND, at place: WindowPlace) async -> Bool {
+    static func place(_ window: HWND, at place: WindowPlace) async throws -> Bool {
         let isResizable = GetWindowLongPtrW(window, GWL_STYLE) & LONG_PTR(WS_THICKFRAME) != 0
         var frame = frames(of: window)
         if IsIconic(window) || IsZoomed(window) {
@@ -37,18 +37,21 @@ enum WindowsWindowPlacement {
             return abs(now.left - target.left) <= 2 && abs(now.top - target.top) <= 2
         }
         let target = Self.target(place, in: monitor.rcWork, frame: frame.whole, seen: frame.seen, isResizable: isResizable)
-        guard move(window, to: target, resizing: isResizable), await settles({ isAt(target) }) else { return false }
+        guard try move(window, to: target, resizing: isResizable), await settles({ isAt(target) }) else { return false }
         let now = frames(of: window)
         guard place.isPossible(for: Rect(now.seen).size, in: Rect(monitor.rcWork)) else { return false }
         guard isResizable else { return true }
         // One that does not get as narrow as that, or as low, stays larger, and leans on the edges it was asked for.
         let own = Self.target(place, in: monitor.rcWork, frame: now.whole, seen: now.seen, isResizable: false)
         guard now.whole.right - now.whole.left > target.right - target.left + 2 || now.whole.bottom - now.whole.top > target.bottom - target.top + 2 else { return true }
-        return move(window, to: own, resizing: false) ? await settles { isAt(own) } : false
+        guard try move(window, to: own, resizing: false) else { return false }
+        return await settles { isAt(own) }
     }
 
-    private static func move(_ window: HWND, to target: RECT, resizing: Bool) -> Bool {
-        SetWindowPos(window, nil, target.left, target.top, target.right - target.left, target.bottom - target.top,
+    /// Every call comes after a wait, for the window to be restored or to get to its place: the screen is looked at here.
+    private static func move(_ window: HWND, to target: RECT, resizing: Bool) throws -> Bool {
+        try WindowsInputDriver.refuseIfOutOfReach()
+        return SetWindowPos(window, nil, target.left, target.top, target.right - target.left, target.bottom - target.top,
                      UINT(SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | (resizing ? 0 : SWP_NOSIZE)))
     }
 

@@ -83,6 +83,8 @@ public struct JevDecisionProvider: DecisionProvider, Sendable {
         let response: HTTPResponse
         do {
             response = try await transport.send(httpRequest)
+        } catch let refusal as any RefusalToSend {
+            throw refusal
         } catch let error as VersaillesError {
             throw error
         } catch let error as URLError where error.code == .timedOut {

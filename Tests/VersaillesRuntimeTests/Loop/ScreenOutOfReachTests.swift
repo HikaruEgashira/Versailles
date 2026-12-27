@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesPlatform
+import VersaillesProviders
 import VersaillesTestSupport
 @testable import VersaillesRuntime
 
@@ -22,6 +23,17 @@ private final class CoveredScreen: ScreenSource, @unchecked Sendable {
     func setActivity(_ level: CaptureActivity) async {}
 }
 
+/// A screen covered between the check that began the reading and the picture: only the picture is refused.
+private final class RefusedPicture: ScreenSource, @unchecked Sendable {
+    private let failure: any Error
+    init(_ failure: any Error) { self.failure = failure }
+
+    func displays() async throws -> [DisplayInfo] { [] }
+    func capture(_ config: CaptureConfiguration) async throws -> ScreenFrame { throw failure }
+    func frames(_ config: CaptureConfiguration) -> AsyncThrowingStream<ScreenFrame, Error> { AsyncThrowingStream { $0.finish() } }
+    func setActivity(_ level: CaptureActivity) async {}
+}
+
 /// Hands that Windows takes away: it either says so beforehand, or refuses the click as it goes out.
 private final class TakenHands: InputDriver, @unchecked Sendable {
     let outOfReach: ScreenOutOfReach?
@@ -36,6 +48,19 @@ private final class TakenHands: InputDriver, @unchecked Sendable {
         lock.withLock { tried += 1 }
         if let refusal { throw refusal }
     }
+}
+
+/// A decision model whose request is held before it leaves.
+private struct HeldDecision: DecisionProvider {
+    let id = ProviderID(rawValue: "decisao-inventada")
+    let kind = ProviderKind.decision
+    let displayName = "Decisão"
+    let capabilities: Set<Capability> = [.textInput, .decisionChoice, .decisionNoul]
+    let limits = DecisionLimits(maxQuestions: 20, contextTokens: 9_000)
+    let reason: ScreenOutOfReach
+
+    func decide(_ request: DecisionRequest) async throws -> DecisionResponse { throw reason }
+    func warmUp() async {}
 }
 
 @Suite("A screen that nobody can see", .timeLimit(.minutes(5)))
@@ -85,6 +110,44 @@ struct ScreenOutOfReachTests {
         #expect(await bench.shown().contains(reason.message()))
         #expect(await bench.voice.spokenTexts == [reason.message()])
         await bench.coordinator.stop()
+    }
+
+    /// It locked while a model was being asked what the words meant: whoever locked it knows.
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func aRequestHeldBeforeAModelEndsForThatReason(_ reason: ScreenOutOfReach) async {
+        let overlay = LoopFakeOverlay(), voice = FakeVoiceIO()
+        let coordinator = SessionCoordinator(dependencies: .init(
+            router: FakeTurnRouter { _, _ in throw reason }, gate: FakeStepGate { _, _ in .allow },
+            executor: FakeStepExecutor { ActionExecutionResult(step: $0, outcome: .success, duration: .zero) },
+            observer: FakeObserver(), voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
+        await coordinator.runTurn(transcript: LoopTestFixtures.transcript("aperta a tecla"))
+        #expect(await overlay.states.last { $0.1 != nil }?.1 == reason.message())
+        #expect(await voice.spokenTexts == (reason == .locked ? [] : [reason.message()]))
+        await coordinator.stop()
+    }
+
+    /// A refused decision is not a model that failed: nothing else is asked in its place.
+    @Test(arguments: [true, false])
+    func aHeldDecisionIsNotAFailedModel(hasTextModel: Bool) async {
+        let decision = HeldDecision(reason: .systemWindow)
+        let generator = FakeGeneratorProvider()
+        let engine = hasTextModel
+            ? TurnRouterEngine(decisionProvider: decision, generator: generator, plannerSpeculationEnabled: false)
+            : TurnRouterEngine(jevOnly: JevOnlyPlanner(decision: decision, fastPath: FastPathEngine()))
+        let send = ScreenElement(
+            id: ElementID(rawValue: "e2"), role: .button, rawRole: "AXButton", title: "Enviar contrato",
+            frame: Rect(origin: Point(x: 100, y: 120), size: Size(width: 240, height: 28)),
+            isEnabled: true, isFocused: false, isSelected: false, actions: ["AXPress"], depth: 1, app: editor)
+        let context = RoutingContext(
+            snapshot: AccessibilitySnapshot(app: editor, windowTitle: "Contrato", elements: [send], capturedAt: Date()),
+            sessionOpen: true, snapshotGeneration: 1)
+
+        // With a text model, only words that ask for something on the screen go to the decision model first.
+        let words = hasTextModel ? "acha o botão de enviar" : "manda isso para a contabilidade"
+        await #expect(throws: ScreenOutOfReach.systemWindow) {
+            let route = try await engine.route(transcript: LoopTestFixtures.transcript(words), context: context)
+            if case let .planner(stream) = route { for try await _ in stream {} }
+        }
     }
 
     /// The installer was opened, and Windows asks whether it may change the computer: the next step would go nowhere.
@@ -158,6 +221,28 @@ struct ScreenOutOfReachTests {
                     await overlay.states.compactMap(\.1).last, await voice.spokenTexts)
         await coordinator.stop()
         return done
+    }
+
+    /// With and without the application in front known: the picture is asked for in two places.
+    @Test(arguments: ScreenOutOfReach.allCases, [true, false])
+    func aPictureRefusedForTheScreenEndsTheReading(_ reason: ScreenOutOfReach, frontIsKnown: Bool) async {
+        let observer = observer(RefusedPicture(reason), frontIsKnown: frontIsKnown)
+        await #expect(throws: reason) { try await observer.currentDetailedObservation() }
+    }
+
+    @Test(arguments: [true, false])
+    func aPictureThatOnlyFailsIsDoneWithout(frontIsKnown: Bool) async throws {
+        let observer = observer(RefusedPicture(VersaillesError.unsupported("no picture")), frontIsKnown: frontIsKnown)
+        let read = try await observer.currentDetailedObservation()
+        #expect(read.update.image == nil && read.update.snapshot.windowTitle == "Contrato")
+    }
+
+    private func observer(_ screen: any ScreenSource, frontIsKnown: Bool) -> ScreenObserver {
+        let page = AccessibilitySnapshot(app: editor, windowTitle: "Contrato", elements: [], capturedAt: Date())
+        var configuration = ScreenObserverConfiguration(settleTimeout: .milliseconds(1), ownProcessID: -1)
+        configuration.pageScanQuery = nil
+        return ScreenObserver(accessibilityReader: FakeAccessibilityReader(snapshots: [page], frontmost: frontIsKnown ? editor : nil),
+                              screenSource: screen, configuration: configuration)
     }
 
     @Test func theWordsAreInTheLanguageOfThePerson() {

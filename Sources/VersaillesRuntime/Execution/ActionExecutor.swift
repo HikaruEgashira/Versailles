@@ -963,7 +963,11 @@ public struct ActionExecutor: Sendable {
               live.actions.contains("AXIncrement"), live.actions.contains("AXDecrement") else { return step }
         try Task.checkCancellation()
         await tracker.use(.accessibility)
-        try? await accessibility.perform("AXIncrement", on: live.id)
+        do {
+            try await accessibility.perform("AXIncrement", on: live.id)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {}
         let there: Int?
         do {
             there = try await position(of: bar, reads: Self.valueReads) { $0 != old }
@@ -1173,7 +1177,7 @@ public struct ActionExecutor: Sendable {
             try await bringToFront(app)
             try Task.checkCancellation()
             await tracker.use(.accessibility)
-            guard await place.place(app, by: menuCommand) else {
+            guard try await place.place(app, by: menuCommand) else {
                 // The person is told what is in the way, and not that it cannot be done.
                 if await !menuCommand.mayPlaceWindow(of: app) { throw ScreenOutOfReach.systemWindow }
                 throw TargetResolutionError.noWindowCommand(place)
@@ -1189,7 +1193,7 @@ public struct ActionExecutor: Sendable {
             await tracker.use(.accessibility)
             do {
                 try await applications.perform(command, in: app)
-            } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
+            } catch let error where !(error is CancellationError) && !(error is ScreenOutOfReach) {
                 guard let place = WindowPlace(combo) else { throw error }
                 throw TargetResolutionError.noWindowCommand(place)
             }
@@ -1272,7 +1276,7 @@ public struct ActionExecutor: Sendable {
                 guard let menuCommand, let app = element.app ?? approvedApplication else {
                     throw VersaillesError.unsupported("There is no menu to press")
                 }
-                switch await menuCommand.pressMenuItem(titledAnyOf: titles, in: app, timeout: ItemDeletion.menuTimeout) {
+                switch try await menuCommand.pressMenuItem(titledAnyOf: titles, in: app, timeout: ItemDeletion.menuTimeout) {
                 case .pressed: await tracker.markEffectApplied()
                 case .unconfirmed:
                     await tracker.markEffectApplied()
@@ -1565,6 +1569,8 @@ public struct ActionExecutor: Sendable {
             var moved = false
             do {
                 moved = try await moveMedia(by: bar, to: goal, leaps: Self.isUnconfirmedSeek(refusal), context: context)
+            } catch let reason as ScreenOutOfReach {
+                throw reason
             } catch let error where Self.isUnconfirmedSeek(refusal) && !(error is CancellationError) && !Task.isCancelled {}
             if !moved { throw refusal }
             return
@@ -1617,8 +1623,12 @@ public struct ActionExecutor: Sendable {
     private func write(_ goal: BarGoal, on live: ScreenElement, of bar: ScreenElement, from start: Int, context: StepContext) async throws -> Int? {
         guard let total = goal.total, let value = ProgressBarKeys.value(for: goal.second, of: total, on: live) else { return nil }
         await context.tracker.use(.accessibility)
-        // Whatever it answers, the bar says whether it took it.
-        try? await accessibility.setValue(value, on: live.id)
+        // Whatever it answers, the bar says whether it took it; a refusal for the screen is no answer of the bar.
+        do {
+            try await accessibility.setValue(value, on: live.id)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {}
         if let read = try await position(of: bar, reads: Self.valueReads, when: goal.isReached) {
             await context.tracker.markEffectApplied()
             logBar("reached by=value")
@@ -1635,6 +1645,8 @@ public struct ActionExecutor: Sendable {
         guard let total = goal.total else { return nil }
         do {
             try await takeFocus(bar, context: context)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
         } catch let error where !(error is CancellationError) && !Task.isCancelled {
             logBar("keys sent=no")
             return nil
@@ -1741,6 +1753,8 @@ public struct ActionExecutor: Sendable {
         let before = now
         do {
             try await step(live, of: bar, forward: forward, context: context)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
         } catch let error where !(error is CancellationError) && !Task.isCancelled {
             // Not sent: the bar took neither.
             logSink?.log(.info, category: "ActionExecutor", "bar steps sent=no")
@@ -1960,6 +1974,8 @@ public struct ActionExecutor: Sendable {
                 try await accessibility.perform(preferred, on: element.id)
                 logClick(.ax, element: approvedID)
                 return preferred
+            } catch let reason as ScreenOutOfReach {
+                throw reason
             } catch let error as ApprovedElementError {
                 throw error
             } catch let error as TargetResolutionError {
@@ -2062,6 +2078,8 @@ public struct ActionExecutor: Sendable {
         do {
             await context.tracker.use(.accessibility)
             try await accessibility.select(element.id)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
         } catch let error as ApprovedElementError {
             throw error
         } catch is CancellationError {
@@ -2144,6 +2162,8 @@ public struct ActionExecutor: Sendable {
             do {
                 await context.tracker.use(.accessibility)
                 try await accessibility.focus(element.id)
+            } catch let reason as ScreenOutOfReach {
+                throw reason
             } catch is CancellationError {
                 throw CancellationError()
             } catch VersaillesError.cancelled {

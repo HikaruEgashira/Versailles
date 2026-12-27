@@ -113,6 +113,7 @@ enum GeneratorSupport {
         if cancelled || error is CancellationError {
             return VersaillesError.cancelled
         }
+        if error is any RefusalToSend { return error }
         if let geminiError = error as? GeminiGeneratorError {
             // Typed generator errors pass through, with the model name scrubbed like any
             // other string-bearing error (it must never carry a secret or a URL).
