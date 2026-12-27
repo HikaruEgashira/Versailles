@@ -4064,6 +4064,7 @@ public actor SessionCoordinator {
         // Looked at once the key is out, which may go to something else.
         let playerToStop = steps.count == 1 && steps[0].action == ScreenIntentResolver.mediaKey && PlayerControls.playOrPauseOfTheVideo(transcript) == .pause
             ? currentObservation.flatMap { PlayerControls.playerThatSaysNothing(in: $0.snapshot) } : nil
+        let playerGoal = steps.count == 1 ? PlayerGoal(transcript, pressed: steps[0].action, on: currentObservation?.snapshot, at: timeSource.now()) : nil
         // A sum typed on the calculator is done when its result comes up on the display.
         let sum = steps.last?.rationale == CalculatorRequest.rationale ? CalculatorRequest.read(transcript.text, locale: transcript.locale) : nil
         let results = sum?.results
@@ -4132,7 +4133,7 @@ public actor SessionCoordinator {
                 index == steps.count - 2 && currentObservation.map { SeenDone.displays(of: results, on: $0.snapshot) == 0 } == true
             } == true
             let afterwards = playsFromThere || isTheSum ? .reobserve
-                : goesRightToTheSum || playerToStop != nil || several != nil && index == steps.count - 1 ? .goOn
+                : goesRightToTheSum || playerToStop != nil || playerGoal != nil || several != nil && index == steps.count - 1 ? .goOn
                 : AfterStep(after: step, next: index + 1 < steps.count ? steps[index + 1] : nil)
             if isTheSum, await !staysOnTheCalculator(generation: generation) { return nil }
             var result = await runSingleStep(
@@ -4194,6 +4195,7 @@ public actor SessionCoordinator {
         }
         if let playerToStop, await !stops(
             playerToStop, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
+        if let playerGoal, await !sees(playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
         if takesTheSelection, let clipboardBeforeStep, await !wasCopied(since: clipboardBeforeStep) {
             guard canContinueGeneration(generation) else { return nil }
@@ -4582,6 +4584,55 @@ public actor SessionCoordinator {
     }
 
     private static let looksAtAPausedPlayer = 3
+
+    /// Reads the player until it is as `goal` says. One that stays as it was gets its own control pressed, once; when not even that does it, the person is
+    /// told, unless not `tells`. False when the turn ended here. A player that says nothing is taken as it is.
+    private func sees(
+        _ goal: PlayerGoal, tells: Bool = true, turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
+    ) async -> Bool {
+        var reading = await look(for: goal, generation: generation)
+        if reading == .untold, goal.mayHideItsButtons, canContinueGeneration(generation), let screen = currentObservation?.snapshot,
+           let player = PlayerControls.playerThatSaysNothing(in: screen), await !goal.isHeard(dependencies.mediaPlayback?.isAudioPlaying()) {
+            do {
+                guard try await bringUpControls(of: player, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
+                else { return false }
+            } catch { return canContinueGeneration(generation) }
+            reading = await look(for: goal, generation: generation)
+        }
+        guard reading == .notSo else { return canContinueGeneration(generation) }
+        // Where its own control is what was pressed, one more press could undo what is only late.
+        if goal.place == nil, let screen = currentObservation?.snapshot, let action = goal.action(on: screen, at: timeSource.now()) {
+            diagnose("player not as asked; its own control")
+            var own = step(on: action, origin: .fastPath)
+            own.movesThePlayer = ScreenIntentResolver.movesThePlayer(action, for: goal.intent, on: screen)
+            own.rationale = ScreenIntentResolver.seekRationale(for: goal.intent, on: screen)
+            let done = await runSingleStep(
+                own, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation, reobserveAfter: false, picture: false)
+            guard await goesOn(after: done, generation: generation) else { return false }
+            guard await look(for: goal, generation: generation) == .notSo else { return canContinueGeneration(generation) }
+        }
+        guard canContinueGeneration(generation), tells else { return canContinueGeneration(generation) }
+        diagnose("player still not as asked; told the person")
+        launchDetachedTeardownIfActive(generation: generation)
+        await presentFailure(goal.message(), generation: generation)
+        guard canContinueGeneration(generation) else { return false }
+        await emitTiming(stage: .turnFinished, detail: "failed")
+        await transition(to: .idle, detail: nil, expectedGeneration: generation)
+        return false
+    }
+
+    private func look(for goal: PlayerGoal, generation: UInt64) async -> PlayerGoal.Reading {
+        for look in 0..<PlayerGoal.looks {
+            // The first time as it is; then as it is once it settled.
+            guard let now = try? await look == 0 ? dependencies.observer.readNow() : reobserveForLoop(after: .wait(milliseconds: 0), picture: false),
+                  canContinueGeneration(generation) else { return .untold }
+            currentObservation = now
+            observationLacksPicture = true
+            let reading = goal.reading(on: now.snapshot, at: timeSource.now())
+            if reading != .notSo { return reading }
+        }
+        return .notSo
+    }
 
     /// The turn ends asking which item: a short answer goes on with it (`ItemQuestion`). An answer is not asked about again.
     /// Returns whether a question waits.
@@ -5355,6 +5406,9 @@ public actor SessionCoordinator {
         let here = onlyAnswer == nil ? askedHere(transcript, executedSteps) : nil
         // What the words ask, part by part, when the grammar reads all of it: seen done, no round is asked only to hear so.
         let parts = onlyAnswer == nil && soundBefore == nil ? (dependencies.router as? any RequestReading)?.seenDone(transcript) : nil
+        // What the player in front is left at, held against it whoever pressed what.
+        let heardBefore = PlayerGoal.order(in: transcript) == nil ? nil : await dependencies.mediaPlayback?.isAudioPlaying()
+        let playerGoal = onlyAnswer == nil ? PlayerGoal(transcript, on: currentObservation?.snapshot, heard: heardBefore, at: timeSource.now()) : nil
         var pressesForNothing = 0
         // What was asked for was pressed, and the screen changed with it.
         var isOpen = turnPressOpened
@@ -5947,6 +6001,9 @@ public actor SessionCoordinator {
                                    executedSteps: &executedSteps, generation: generation) { return .turnOver }
                             if let turnSkip, step.origin != .fastPath,
                                turnSkip.isDone(on: currentObservation?.snapshot, at: timeSource.now()) {
+                                // It may have gone further than asked.
+                                if let playerGoal, currentObservation.map({ playerGoal.reading(on: $0.snapshot, at: timeSource.now()) }) == .notSo, await !sees(
+                                    playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return .turnOver }
                                 diagnose("planner round=\(iteration) the media went as far as asked; turn finished")
                                 launchDetachedTeardownIfActive(generation: generation)
                                 await emitTiming(stage: .turnFinished, detail: "done")
@@ -6384,6 +6441,10 @@ public actor SessionCoordinator {
                 }
                 return .goesOn
             }
+            // The player that was there still waits to be played: its own button, before the model is asked again.
+            if sawTerminal, playbackRounds == 0, let playerGoal, playerGoal.end == .playing, untoldRefusal == nil, unrecoveredFailure == nil,
+               let screenBefore, let now = currentObservation?.snapshot, !PlaybackRequest.isAnotherScreen(now, than: screenBefore),
+               await !sees(playerGoal, tells: false, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return }
             if sawTerminal, let soundBefore, untoldRefusal == nil, unrecoveredFailure == nil,
                PlaybackRequest.asks(transcript.text, opened: opened) {
                 switch await seeThatItPlays(soundBefore, executedSteps) {
@@ -6396,6 +6457,16 @@ public actor SessionCoordinator {
                 case .goesOn: break
                 case .turnOver: return
                 }
+            }
+
+            if sawTerminal, let playerGoal, untoldRefusal == nil, unrecoveredFailure == nil {
+                if let before = screenBefore, let now = currentObservation?.snapshot, PlaybackRequest.isAnotherScreen(now, than: before),
+                   !PlayerGoal.wasStoppedOnTheWay(on: now) {
+                    // The video of a page that opened starts by itself, a moment later: stopped before that, it would play after all.
+                    _ = await playbackStarted(soundBefore: heardBefore == true, screenBefore: before, acted: true, turnDeadline: turnDeadline,
+                                              generation: generation, wait: PlayerGoal.startWait)
+                }
+                guard await sees(playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) else { return }
             }
 
             let endWithTheAnswer: (Int) async -> Void = { [self] executedSteps in

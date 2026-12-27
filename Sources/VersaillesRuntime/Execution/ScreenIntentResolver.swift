@@ -462,7 +462,7 @@ public struct ScreenIntentResolver: Sendable {
     ) -> String? {
         let elements = snapshot?.elements ?? []
         guard case let .chosen(slider) = progressSlider(in: elements),
-              let time = timeShown(by: slider, in: elements),
+              let time = clock(of: slider, in: elements), time.isToTheSecond,
               let read = position(of: slider), abs(read - time.current) <= 2,
               let goal = goal(of: intent, from: mediaPosition ?? time.current, total: time.total) else { return nil }
         if case .seek = intent { return placeMark + String(goal) }
@@ -500,10 +500,13 @@ public struct ScreenIntentResolver: Sendable {
     }
 
     /// Where the one progress bar on screen says the media is.
-    static func mediaPosition(in snapshot: AccessibilitySnapshot?) -> Int? {
+    static func mediaPosition(in snapshot: AccessibilitySnapshot?) -> Int? { mediaTime(in: snapshot)?.current }
+
+    /// The same, how long the media is, and whether the seconds are told or only worked out from how far along the bar is.
+    static func mediaTime(in snapshot: AccessibilitySnapshot?) -> (current: Int, total: Int, isToTheSecond: Bool)? {
         let elements = snapshot?.elements ?? []
         guard case let .chosen(slider) = progressSlider(in: elements) else { return nil }
-        return timeShown(by: slider, in: elements)?.current
+        return clock(of: slider, in: elements)
     }
 
     static func seekTarget(of rationale: String?) -> Int? {
@@ -520,10 +523,25 @@ public struct ScreenIntentResolver: Sendable {
         for text in [slider.valueDescription, slider.value].compactMap({ $0 }) {
             if let pair = timePair(text) { return pair.current }
         }
+        // A share of the whole is no time, and the words beside it are: "0.016" and "10 seconds".
+        guard slider.maxValue != 1 else {
+            return [slider.valueDescription, slider.value].compactMap { $0.flatMap(timeAlone) }.first.flatMap { $0.isToTheSecond ? $0.seconds : nil }
+        }
         guard let value = slider.value.flatMap(Double.init), value.isFinite, value >= 0, value <= 86_400 else {
             return nil
         }
         return Int(value - (slider.minValue ?? 0))
+    }
+
+    /// One time and nothing else: "0:10", "-9:20", or in words, with or without what it is of ("Elapsed: 10 seconds"). Past an hour the words
+    /// may leave the seconds out ("1 hour, 2 minutes").
+    static func timeAlone(_ text: String) -> (seconds: Int, isToTheSecond: Bool)? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let clock = seconds(text) { return (clock, true) }
+        let said = text.range(of: ": ").map { String(text[$0.upperBound...]) } ?? text
+        if let clock = seconds(said) { return (clock, true) }
+        let words = TextNormalizer.words(TextNormalizer.normalize(said))
+        return spokenSeconds(words).map { ($0, $0 < 3600 || words.last?.hasPrefix("se") == true) }
     }
 
     /// "1:12 / 4:03", "1 minuto e 12 segundos de 4 minutos e 3 segundos": where the media is, and how long it is.
@@ -579,13 +597,18 @@ public struct ScreenIntentResolver: Sendable {
     /// button beside it that says both ("1:05 / 10:25", "3 segundos de 4 minutos"), or two times side by side (the
     /// second may be the time left, "-9:20").
     static func timeShown(by slider: ScreenElement, in elements: [ScreenElement]) -> (current: Int, total: Int)? {
+        clock(of: slider, in: elements).map { ($0.current, $0.total) }
+    }
+
+    /// The same, and whether it says the seconds.
+    private static func clock(of slider: ScreenElement, in elements: [ScreenElement]) -> (current: Int, total: Int, isToTheSecond: Bool)? {
         for text in [slider.valueDescription, slider.value, slider.label, slider.title].compactMap({ $0 }) {
-            if let pair = timePair(text) { return pair }
+            if let pair = timePair(text) { return (pair.current, pair.total, true) }
         }
         // Ends of 0 to 1 or to 100 are a share of the whole, which says no time.
         if let value = slider.value.flatMap(Double.init), let low = slider.minValue, let high = slider.maxValue,
            high > low, high != 1, high != 100, high <= 86_400, (low...high).contains(value) {
-            return (Int(value - low), Int(high - low))
+            return (Int(value - low), Int(high - low), true)
         }
         guard let bar = slider.frame else { return nil }
         let beside = elements.filter { element in
@@ -595,7 +618,7 @@ public struct ScreenIntentResolver: Sendable {
         }
         for element in beside {
             for text in [element.value, element.label, element.title].compactMap({ $0 }) {
-                if let pair = timePair(text) { return pair }
+                if let pair = timePair(text) { return (pair.current, pair.total, true) }
             }
         }
         let near = beside.compactMap { element -> (x: Double, text: String)? in
@@ -603,10 +626,17 @@ public struct ScreenIntentResolver: Sendable {
                   let text = element.value ?? element.label ?? element.title else { return nil }
             return (frame.center.x, text.trimmingCharacters(in: .whitespacesAndNewlines))
         }.sorted { $0.x < $1.x }
-        let times = near.compactMap { Self.seconds($0.text) }
-        guard times.count == 2, times[0] >= 0 else { return nil }
-        let total = times[1] < 0 ? times[0] - times[1] : times[1]
-        return total > 0 && times[0] <= total ? (times[0], total) : nil
+        let times = near.compactMap { timeAlone($0.text) }
+        guard times.count == 2, times[0].seconds >= 0 else { return nil }
+        let (first, last) = (times[0].seconds, times[1].seconds), isToTheSecond = times.allSatisfy(\.isToTheSecond)
+        var (current, total) = (first, last < 0 ? first - last : last)
+        // In words, what is left has no sign ("Remaining: 9 minutes"): how far along the bar is tells it from the whole.
+        if let share = slider.value.flatMap(Double.init), slider.minValue ?? 0 == 0, slider.maxValue == 1, (0...1).contains(share), first + abs(last) > 0 {
+            func away(_ total: Int) -> Double { total > 0 ? abs(Double(first) / Double(total) - share) : .infinity }
+            if last > 0, away(first + last) < away(last) { total = first + last }
+            if !isToTheSecond { current = Int((share * Double(total)).rounded()) }
+        }
+        return total > 0 && current <= total ? (current, total, isToTheSecond) : nil
     }
 
     /// "1:05", "1:02:03", "-9:20" in seconds.
