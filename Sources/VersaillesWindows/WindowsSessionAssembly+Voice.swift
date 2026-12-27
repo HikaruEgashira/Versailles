@@ -120,6 +120,7 @@ extension WindowsSessionAssembly {
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         let test = stateLock.withLock { self.test }
         dependencies.mediaPlayback = test.playback ?? CoreAudioPlaybackProbe()
+        dependencies.sound = voice.volume
         dependencies.voiceFailureMessage = { [weak self] error in
             guard let self else { return nil }
             guard let trouble = self.voiceTrouble(for: error) else {

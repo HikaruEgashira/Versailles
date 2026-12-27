@@ -614,6 +614,8 @@ public struct LiveSpeechCoordinator: Sendable {
     private let fastPath: FastPathEngine
     private let applicationNames: (@Sendable () -> [String])?
     private let createsAfterPause: Bool
+    /// Whether the System Settings and the like open early too: the safety gate asks nothing about one the person named.
+    var opensSystemTools = false
     private let now: @Sendable () -> ContinuousClock.Instant
     /// The date at one moment of that clock: a clause is dated by it.
     private let start: (date: Date, instant: ContinuousClock.Instant)
@@ -1168,7 +1170,7 @@ public struct LiveSpeechCoordinator: Sendable {
         let classified = RiskClassifier.classify(step: step, context: SafetyContext(target: TargetContext(), now: Date()),
                                                  bundleIdentifier: app.bundleID)
         guard classified.risk == .low else { return nil }
-        if classified.reasons.isEmpty { return app }
+        if classified.reasons.isEmpty || opensSystemTools && classified.reasons == [.systemSettings] { return app }
         // An explicit placement names the window itself. The session still judges both steps on the real screen.
         guard placing, classified.reasons == [.remoteCodeExecution],
               !RiskClassifier.openApplicationNeedsConfirmation(step: step, bundleIdentifier: app.bundleID, applicationNameFromUserRequest: true) else { return nil }

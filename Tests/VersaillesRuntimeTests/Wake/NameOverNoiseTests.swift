@@ -134,7 +134,7 @@ final class Room {
 
     /// `window`: whether the listening goes on after a request without the name.
     init(voice: Float, window: Bool = true, soundPlaying: (@Sendable () async -> Bool?)? = nil,
-         mayRunAtAPause: (@Sendable (String) -> Bool)? = nil, sound: @escaping (Duration) -> Float) {
+         mayRunAtAPause: (@Sendable (String, Bool) -> Bool)? = nil, sound: @escaping (Duration) -> Float) {
         self.voice = voice
         self.sound = sound
         listener = WakeListener(

@@ -298,6 +298,10 @@ public final class RecentConversation: Sendable {
             kept.forgotten += 1
         }
     }
+    /// It was taken back: nothing goes on from it.
+    func forgetLast(said: String) {
+        box.with { if $0.exchanges.last?.said == said { $0.exchanges.removeLast() } }
+    }
     /// Only what was said up to now: a request that still runs is kept when it ends.
     func forgetExchanges() {
         box.with { kept in

@@ -34,6 +34,49 @@ struct RestOfTheSentenceTests {
             }, clock: SteppedClock(), tail: tail), presence: session.presence)
     }
 
+    /// Called with "aumenta o volume", which ran at the pause.
+    private func wentOn(with rest: String, isBack: Bool, answers: Set<String> = []) async -> (calls: [WakeActivation], takenBack: Int) {
+        let session = ScriptedPresence(), controller = controller(for: session)
+        var calls: [WakeActivation] = [], takenBack = 0
+        controller.open = { calls.append($0); return true }
+        controller.isAnswerToTheLastRequest = { answers.contains($0) }
+        controller.takeBackTheLastRequest = {
+            #expect(calls.isEmpty, "before anything of the whole sentence")
+            takenBack += 1
+            return isBack
+        }
+        controller.apply(WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
+        await controller.settleForTesting()
+        var call = WakeActivation(source: .wakePhrase, phrase: "Versailles", request: "aumenta o volume " + rest, soundWhileSaid: false)
+        call.goesOnWith = "aumenta o volume"
+        await controller.called(call)
+        controller.shutdown()
+        await controller.settleForTesting()
+        withExtendedLifetime(session) {}
+        return (calls, takenBack)
+    }
+
+    @Test("what is no other request takes back what ran, and is asked whole", arguments: ["em 5", "da televisão", "não"], [true, false])
+    func takesItBack(rest: String, isBack: Bool) async {
+        let (calls, takenBack) = await wentOn(with: rest, isBack: isBack)
+        #expect(takenBack == 1 && calls.map(\.request) == ["aumenta o volume " + rest])
+        // Only what stayed done is told.
+        #expect(calls.first?.continuesLastAction == !isBack && (calls.first?.goesOnWith == nil) == isBack)
+    }
+
+    /// The last request asked something, and this is for its question: nothing is undone, and nothing asked again.
+    @Test("an answer is not the rest of the sentence", arguments: ["sim", "não"])
+    func anAnswer(words: String) async {
+        let (calls, takenBack) = await wentOn(with: words, isBack: true, answers: ["sim", "não"])
+        #expect(takenBack == 0 && calls.isEmpty)
+        #expect(await wentOn(with: "da televisão", isBack: true, answers: ["sim", "não"]).takenBack == 1)
+    }
+
+    @Test func anotherRequestTakesNothingBack() async {
+        let (calls, takenBack) = await wentOn(with: "e abre o Mail", isBack: true)
+        #expect(takenBack == 0 && calls.map(\.request) == ["e abre o Mail"])
+    }
+
     private func opened(by rest: String, after done: String = "abre o Notas", source: WakeActivationSource = .wakePhrase,
                         soundWhileSaid: Bool? = false, hasOpened: Bool = true) async -> (calls: [WakeActivation], isFree: Bool) {
         let session = ScriptedPresence(), controller = controller(for: session, soundPlaying: soundWhileSaid)

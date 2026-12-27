@@ -190,7 +190,7 @@ public actor WakeListener {
         knownVoiceLevel: (@Sendable () -> Float?)? = nil,
         nameSound: (any NameSoundScoring)? = nil,
         actsAtOnce: (@Sendable (String) -> Bool)? = nil,
-        mayRunAtAPause: (@Sendable (String) -> Bool)? = nil,
+        mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)? = nil,
         mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil,
         onReport: @escaping @Sendable (WakeListenerReport) -> Void = { _ in }
     ) {
@@ -214,7 +214,9 @@ public actor WakeListener {
         )
         self.runsWhileSaid = mayRunAlready != nil
         self.gate = WakeVoiceGate(configuration: configuration.gate)
-        self.preRoll = WakePreRollBuffer(capacity: max(configuration.preRoll, configuration.timings.lookBack + .milliseconds(500)))
+        // After a pause the sentence is read again from its first word: until its silence ends it, and the recognizer has stopped.
+        self.preRoll = WakePreRollBuffer(capacity: max(configuration.preRoll, configuration.timings.lookBack + .milliseconds(500),
+                                                       configuration.timings.pauseReach + .milliseconds(1_500)))
     }
 
     // MARK: Public API
