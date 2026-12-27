@@ -34,6 +34,9 @@ struct CalculatorRequestTests {
         ("abre a Calculadora e faz 12 vezes 8", "12*8="), ("abre a calculadora, faz 12 mais 8", "12+8="),
         ("abre a calculadora e faça 100 menos 8", "100-8="), ("faz 12 dividido por 8 na calculadora", "12/8="),
         ("abre a calculadora e faz doze vezes oito", "12*8="),
+        // The result is to be told as well.
+        ("abre a Calculadora e faz 12 vezes 8 e me diz quanto é", "12*8="), ("abre a calculadora e faz 12 vezes 8, quanto dá?", "12*8="),
+        ("Abre a calculadora e calcula 90 vezes 52 e me fala o resultado.", "90*52="), ("calcula 90 vezes 52 na calculadora e me diz quanto deu", "90*52="),
     ])
     func read(_ said: String, _ keys: String) {
         let expected = keys == "56" ? "7*8=" : keys
@@ -46,8 +49,8 @@ struct CalculatorRequestTests {
         "abre a calculadora e calcula 2 mais 3 vezes 4", "abre a calculadora e manda 90 vezes 52 para a Ana",
         "calcula 90 vezes 52 na calculadora e manda para a Ana", "fecha a calculadora",
         // Something is left, or is to be told.
-        "abre a calculadora e faz 12 vezes 8 e copia o resultado", "abre a calculadora e faz 12 vezes 8 e me diz quanto é",
-        "abre a calculadora e faz 12 vezes 8, quanto dá?", "abre a calculadora e faz a conta de luz", "abre a calculadora e faz 3 vezes",
+        "abre a calculadora e faz 12 vezes 8 e copia o resultado", "abre a calculadora e faz 12 vezes 8 e me diz quanto é e manda para a Ana",
+        "abre a calculadora e calcula 10 dividido por 3 e me diz quanto é", "abre a calculadora e faz a conta de luz", "abre a calculadora e faz 3 vezes",
         "abre a calculadora e faz a mesma conta", "abre as Notas e faz 12 vezes 8", "faz 12 vezes 8", "não abre a calculadora e faz 12 vezes 8",
         // The display cuts the result: nobody could tell that it is the one.
         "abre a calculadora e faz 10 dividido por 3",
@@ -58,17 +61,27 @@ struct CalculatorRequestTests {
 
     @Test(arguments: [
         ("open Calculator and do 12 times 8", "12*8="), ("open the calculator and calculate 1,550 times 2", "1550*2="), ("do 12 plus 8 on the calculator", "12+8="),
+        ("open Calculator and do 12 times 8 and tell me the result", "12*8="), ("open Calculator and do 12 times 8, how much is that?", "12*8="),
     ])
     func readInEnglish(_ said: String, _ keys: String) {
         #expect(CalculatorRequest.read(said, locale: "en-US")?.keys == keys)
     }
 
     @Test(arguments: [
-        "open Calculator and do 12 times 8 and then add 3", "open Calculator and do 12 times 8, how much is that?", "open Calculator and do it 5 times",
+        "open Calculator and do 12 times 8 and then add 3", "open Calculator and do 12 times 8 and send me the result", "open Calculator and do it 5 times",
         "open Calculator and do my taxes", "open Notes and do 12 times 8", "do 12 times 8",
     ])
     func leftToTheModelInEnglish(_ said: String) {
         #expect(CalculatorRequest.read(said, locale: "en-US") == nil)
+    }
+
+    @Test(arguments: [
+        ("abre a Calculadora e faz 12 vezes 8 e me diz quanto é", "pt-BR", "12 × 8 = 96"),
+        ("open Calculator and do 1550 times 2 and tell me the result", "en-US", "1,550 × 2 = 3,100"),
+        ("abre a Calculadora e faz 12 vezes 8", "pt-BR", nil),
+    ])
+    func toldWhenAsked(_ said: String, _ locale: String, _ told: String?) {
+        #expect(CalculatorRequest.read(said, locale: locale)?.told == told)
     }
 
     // MARK: The whole turn, with the real router and the real loop
@@ -95,6 +108,23 @@ struct CalculatorRequestTests {
         #expect(run.typed == [keys])
         #expect(run.calls == 0, "\(run.log)")
         #expect(run.errors.isEmpty)
+    }
+
+    @Test("Asked to be told, it is said once the display shows it", arguments: [
+        ("abre a Calculadora e faz 12 vezes 8 e me diz quanto é", "96", "72", "12 × 8 = 96"),
+        ("open Calculator and do 12 times 8 and tell me the result", "96", "0", "12 × 8 = 96"),
+    ])
+    func toldWithNoModel(_ request: String, _ result: String, _ old: String, _ told: String) async {
+        let run = await MacInFront(answers: ["done"], show: Self.screens(result, old)).run(request)
+        #expect(run.typed == ["12*8="])
+        #expect(run.calls == 0, "\(run.log)")
+        #expect(run.said.contains(told), "\(run.said)")
+    }
+
+    @Test func nothingIsToldOfAnotherNumberOnTheDisplay() async {
+        let run = await MacInFront(answers: ["done"], show: Self.screens("160", "0")).run("abre a Calculadora e faz 12 vezes 8 e me diz quanto é")
+        #expect(run.calls >= 1, "\(run.log)")
+        #expect(!run.said.contains("12 × 8 = 96"), "\(run.said)")
     }
 
     /// The display already shows "0" after the Esc: a wait for a change would go to its ceiling.

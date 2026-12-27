@@ -176,11 +176,13 @@ int versailles_linux_programs(versailles_linux_program_callback on_program, void
 int versailles_linux_has_sound_server(void);
 // Whether an output is in somebody's ears. port: a pa_device_port_type.
 int versailles_linux_is_worn(int port, const char* name, const char* shape);
-// The default output and its port; NULL for headphones, muted or none.
-char* versailles_win_output_to_lower(void);
+// The default output and its port. for_listening: NULL for headphones and muted too, not only for none.
+char* versailles_win_default_output(int for_listening);
 // 0...1, or -1 when the device is not connected.
 float versailles_win_output_volume(const char* device_id_utf8);
 int versailles_win_set_output_volume(const char* device_id_utf8, float level);
+int versailles_win_output_muted(const char* device_id_utf8);
+int versailles_win_unmute_output(const char* device_id_utf8);
 
 #ifdef __cplusplus
 }

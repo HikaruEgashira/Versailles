@@ -6,6 +6,10 @@ $listener = [Net.HttpListener]::new()
 $listener.Prefixes.Add('http://+:18742/')
 $listener.Start()
 $job = $null
+$next = $null
+# The run that asked reads every 10 s. Cancelled, or cut off from here, it never says so: it only stops reading.
+$patience = 120
+$read = [Diagnostics.Stopwatch]::StartNew()
 function Reply($text) {
     $data = [Text.Encoding]::ASCII.GetBytes($text)
     $response.ContentLength64 = $data.Length
@@ -14,7 +18,14 @@ function Reply($text) {
 }
 try {
     while ($listener.IsListening) {
-        $context = $listener.GetContext()
+        if ($job -and !$job.HasExited -and $read.Elapsed.TotalSeconds -gt $patience) {
+            # With everything it opened: a test left spinning takes the processors from the next run.
+            cmd.exe /d /c "taskkill.exe /PID $($job.Id) /T /F >nul 2>&1"
+        }
+        if (!$next) { $next = $listener.GetContextAsync() }
+        if (!$next.Wait(5000)) { continue }
+        $context = $next.Result
+        $next = $null
         $request = $context.Request
         $response = $context.Response
         try {
@@ -34,8 +45,10 @@ try {
                 $current = $id
                 $job = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File C:\ci\worker.ps1 $id $sha $ref" -WindowStyle Hidden -PassThru
                 [void]$job.Handle
+                $read.Restart()
                 Reply 'accepted'
             } elseif ($request.HttpMethod -eq 'GET' -and $id -eq $current -and $job) {
+                $read.Restart()
                 $state = 'running'
                 if ($job.HasExited) {
                     $state = switch ($job.ExitCode) { 0 { 'passed' } 10 { 'failed' } default { 'unavailable' } }

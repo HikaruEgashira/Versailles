@@ -14,6 +14,15 @@ public enum InputFailureText: Sendable {
                 preferredLanguages: preferredLanguages)
     }
 
+    public static func fieldRefusedText(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        appText("O campo não aceitou o texto.", "The field did not accept the text.", preferredLanguages: preferredLanguages)
+    }
+
+    public static func fieldTookPartOfText(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        appText("Coube só uma parte do texto no campo.", "Only part of the text fit in the field.",
+                preferredLanguages: preferredLanguages)
+    }
+
     public static func textDidNotAppear(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         appText("O texto foi enviado, mas o campo não mostrou ele.",
                 "The text was sent but the field did not show it.",

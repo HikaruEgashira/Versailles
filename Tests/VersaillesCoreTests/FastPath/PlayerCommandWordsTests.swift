@@ -21,6 +21,32 @@ private func decide(_ text: String) -> FastPathDecision {
 @Suite("Player commands: closed without a model")
 struct PlayerCommandWordsTests {
     @Test(arguments: [
+        ("coloca o volume em 20 por cento", 20), ("volume em 50", 50), ("põe o som na metade", 50),
+        ("set the volume to 30 percent", 30), ("volume no máximo", 100), ("volume no zero", 0),
+        ("põe o volume em trinta e cinco", 35), ("set volume to half", 50), ("volume em 1%", 1),
+        ("aumenta o volume para 80", 80), ("abaixa o volume pra 20", 20), ("diminui o som para 30", 30), ("bota o volume em 30", 30),
+        ("sobe o volume pra 60", 60), ("volume 50", 50), ("turn the volume up to 80", 80), ("turn the volume down to 20", 20),
+        ("turn up the volume to 80", 80), ("raise the volume to 20", 20), ("lower the volume to 20", 20), ("put the volume at 40", 40),
+    ])
+    func exactVolumeStaysLocal(_ text: String, _ value: Int) {
+        let decision = decide(text)
+        #expect(decision.route == .local)
+        #expect(decision.actions == [.press(KeyCombo(.volume(value)))])
+        #expect(decision.actionLines == ["press volume-\(value)"])
+    }
+
+    @Test(arguments: [
+        "volume 20 da coleção", "põe 20 por cento de desconto", "volume em 101", "volume em -5",
+        "volume em 20?", "“volume em 50”", "set volume to 5.5", "type set volume to 30 percent",
+        "set the volume to 40 on the video", "volume em 20 e fecha a janela", "aumenta uns dez por cento",
+        "aumenta o volume uns dez por cento", "aumenta 10 por cento", "aumenta o volume 10 por cento", "aumenta o volume em 10",
+        "abaixa o volume pra um valor menor", "turn the volume up by 10", "volume 2 da série", "aumenta o volume do vídeo para 80",
+    ])
+    func otherNumbersDoNotSetVolume(_ text: String) {
+        #expect(!decide(text).actions.contains { if case let .press(keys) = $0 { keys.systemSetting != nil } else { false } })
+    }
+
+    @Test(arguments: [
         ("dá play na música", ScreenIntent.media(.play)), ("dá um play no vídeo", .media(.play)),
         ("aperta o play no vídeo", .media(.play)), ("dá pause no vídeo", .media(.pause)),
         ("próximo vídeo", .media(.next)), ("próxima música", .media(.next)), ("próximo", .media(.next)),

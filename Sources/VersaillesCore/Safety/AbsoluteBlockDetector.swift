@@ -6,6 +6,9 @@ public enum AbsoluteBlockDetector {
     public static func evaluate(step: ActionStep, context: SafetyContext) -> [SafetyReason] {
         var reasons: [SafetyReason] = []
         let action = step.action
+        if case let .press(combo) = action, combo.systemSetting != nil, step.origin != .fastPath {
+            reasons.append(.untrustedOrigin)
+        }
         let target = context.target
         let elementText = SafetyTextAnalysis.elementText(target.element)
         let targetIsSecureTextField = SafetyTextAnalysis.isSecureTextField(target)

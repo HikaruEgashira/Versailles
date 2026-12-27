@@ -74,7 +74,7 @@ public struct RoutingServices: Sendable {
             + "planner=[\(generators.map(\.id.rawValue).joined(separator: ", "))] jevonly=\(jevOnly != nil)", category: "router")
         var engine = TurnRouterEngine(fastPath: fastPath,
             decisionProvider: decision, generator: generator, plannerPromptBuilder: prompt, planParser: parser,
-            jevOnly: jevOnly)
+            jevOnly: jevOnly, settings: [.volume])
         // One line per text-model call: who answered, how fast, how it ended. Ids, times and tags only.
         engine.onPlannerCall = { report in ShortcutTrace.log(report.logLine, category: "router") }
         // One line per decision call: provider, model, ms, image metadata and outcome. No utterance or screen text.
@@ -159,6 +159,7 @@ public struct SessionAssembly: Sendable {
     /// in-memory store in tests (so no test reads the machine's settings).
     let confirmationPreferences: any ConfirmationPreferencesStore
     /// Whether the Mac is playing sound: Core Audio in the app, a fixed answer in tests.
+    private let controls: SystemControls
     private let mediaPlayback: any MediaPlaybackProbing
     private let soundSilencer: (any SoundSilencing)?
 
@@ -169,6 +170,7 @@ public struct SessionAssembly: Sendable {
     public init(screen: any ScreenSource, accessibility: any AccessibilityReader,
                 input: any InputDriver, applications: any ApplicationController,
                 microphone: any AudioInput, speakers: any AudioOutput, overlay: any Overlay,
+                controls: SystemControls = .init(),
                 observer: (any Observer)? = nil,
                 gateEnrichment: (any StepGateContextEnrichmentProvider)? = nil,
                 installedApplications: (any FastPathApplicationResolving)? = nil,
@@ -176,6 +178,7 @@ public struct SessionAssembly: Sendable {
                 confirmationPreferences: any ConfirmationPreferencesStore = UserDefaultsConfirmationPreferencesStore(),
                 mayOpenStopMicrophone: (@Sendable () -> Bool)? = nil,
                 mediaPlayback: any MediaPlaybackProbing = CoreAudioPlaybackProbe(), soundSilencer: (any SoundSilencing)? = nil) {
+        self.controls = controls
         self.mediaPlayback = mediaPlayback
         self.soundSilencer = soundSilencer
         self.mayOpenStopMicrophone = mayOpenStopMicrophone
@@ -254,7 +257,7 @@ public struct SessionAssembly: Sendable {
             mayOpenMicrophone: mayOpenStopMicrophone ?? Self.microphoneIsAllowed,
             names: { WakePhraseDetector(settings: .load()) }, diagnostics: { ShortcutTrace.log($0) },
             hostTime: { EngineAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
-        return SessionCoordinator(dependencies: .init(router: router, gate: makeGate(), executor: executor,
+        return SessionCoordinator(dependencies: .init(router: router, controls: controls, gate: makeGate(), executor: executor,
             observer: observer, voice: voice, overlay: overlay, journal: journal, eventBus: events,
             userActivity: filtered, gateContextEnrichmentProvider: gateEnrichment,
             diagnostics: { ShortcutTrace.log($0) }, frontWaiter: WorkspaceFrontApplicationWaiter(),

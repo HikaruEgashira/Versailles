@@ -99,7 +99,7 @@ struct WindowsWakeRecognizerTests {
         }
         try await finishTask.value
         releaser.cancel()
-        shortGate.stopReleaser()
+        shortGate.open()
         await shortSession.cancel()
         let shortResults = try await shortTranscripts.value
         #expect(shortGate.readCount == 1, "expected a single final inference without a discarded pause partial")
@@ -120,6 +120,8 @@ struct WindowsWakeRecognizerTests {
         longGate.releaseNext()
         let partial = try await partialSeen.value
         #expect(partial?.text == "Versailles, abre o bloco de notas")
+        // The speech went on: another partial may already be in the gate, and ending the session waits for it.
+        longGate.open()
         await longSession.cancel()
     }
 
@@ -200,6 +202,7 @@ private final class GatedTranscriber: ParakeetTranscribing, @unchecked Sendable 
     private var waiters: [Int: [CheckedContinuation<Void, Never>]] = [:]
     private var gates: [CheckedContinuation<Void, Never>] = []
     private var releases = 0
+    private var isOpen = false
 
     init(text: String) { self.text = text }
 
@@ -229,7 +232,7 @@ private final class GatedTranscriber: ParakeetTranscribing, @unchecked Sendable 
         await withCheckedContinuation { continuation in
             let ready = lock.withLock { () -> (CheckedContinuation<Void, Never>?, Bool) in
                 if !gates.isEmpty { return (gates.removeFirst(), false) }
-                if releases < 0 { return (nil, true) }
+                if isOpen { return (nil, true) }
                 waiters[-1, default: []].append(continuation)
                 return (nil, false)
             }
@@ -242,10 +245,12 @@ private final class GatedTranscriber: ParakeetTranscribing, @unchecked Sendable 
         }
     }
 
-    func stopReleaser() {
+    /// From here on nobody is held, neither who reads nor who releases.
+    func open() {
         let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            releases = -1
-            return waiters.removeValue(forKey: -1) ?? []
+            isOpen = true
+            defer { gates = [] }
+            return gates + (waiters.removeValue(forKey: -1) ?? [])
         }
         for waiter in pending { waiter.resume() }
     }
@@ -261,19 +266,18 @@ private final class GatedTranscriber: ParakeetTranscribing, @unchecked Sendable 
             return (waiters.removeValue(forKey: started) ?? [])
         }
         for waiter in toWake { waiter.resume() }
-        let nextReleaser = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            waiters.removeValue(forKey: -1) ?? []
-        }
-        if !nextReleaser.isEmpty {
-            for waiter in nextReleaser { waiter.resume() }
-            return ParakeetReading(text: text, confidence: 0.9)
-        }
+        // Looked for and left waiting under one lock: with two, the releaser came between them, each then waited
+        // for the other, and the test run never ended.
         await withCheckedContinuation { continuation in
-            let go = lock.withLock { () -> Bool in
-                if releases > 0 { releases -= 1; return true }
+            let (go, releasers) = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
+                let releasers = waiters.removeValue(forKey: -1) ?? []
+                if !releasers.isEmpty { return (true, releasers) }
+                if isOpen { return (true, []) }
+                if releases > 0 { releases -= 1; return (true, []) }
                 gates.append(continuation)
-                return false
+                return (false, [])
             }
+            for releaser in releasers { releaser.resume() }
             if go { continuation.resume() }
         }
         return ParakeetReading(text: text, confidence: 0.9)

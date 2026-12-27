@@ -39,13 +39,12 @@ extension FastPathEngine {
         return start.map { $0..<words.count }
     }
 
-    /// "Abre o Notas e escreve comprar pão", "open TextEdit and type draft": as in "escreve nas notas: comprar pão", the words go to a new item of that
+    /// "Abre o Notas e escreve comprar pão", "open TextEdit and type draft", "muda para o Notas e escreve comprar pão": as in "escreve nas notas: comprar pão", the words go to a new item of that
     /// application, and never into the one it opens on.
     func openedToWrite(_ said: LiveSpeechTokens) -> TextPlace? {
         let words = said.words
-        guard var verb = words.indices.first(where: { !NoteRequest.isLeadIn(words[$0]) }), ["abre", "abra", "abrir", "open"].contains(words[verb]) else { return nil }
-        if words[verb] == "open", verb + 1 < words.count, words[verb + 1] == "up" { verb += 1 }
-        guard let place = named(in: said, at: verb), place.found.application != nil else { return nil }
+        guard let lead = words.indices.first(where: { !NoteRequest.isLeadIn(words[$0]) }), let verb = Self.endOfTheOpening(words, at: lead),
+              let place = named(in: said, at: verb), place.found.application != nil else { return nil }
         var next = place.end
         for aside in [["pra", "mim"], ["para", "mim"], ["for", "me"]] where NewItemRequest.words(words, at: next, are: aside) { next += aside.count }
         guard next < words.count, said.tokens[next - 1].punctuationAfter || CompoundRequest.connectors.contains(words[next]) else { return nil }
@@ -54,6 +53,19 @@ extension FastPathEngine {
         var found = place.found
         (found.content, found.isOnlyInApplication) = (.words(content), true)
         return found
+    }
+
+    /// The last word of "abre", "open up", "muda para", "vai pro" or "go back to" at `verb`: what it opens or brings to the front comes next.
+    private static func endOfTheOpening(_ words: [String], at verb: Int) -> Int? {
+        if ["abre", "abra", "abrir"].contains(words[verb]) { return verb }
+        if words[verb] == "open" { return NewItemRequest.words(words, at: verb + 1, are: ["up"]) ? verb + 1 : verb }
+        var to = verb + 1
+        if ["muda", "mude", "mudar", "troca", "troque", "trocar", "vai", "va", "ir", "volta", "volte", "voltar"].contains(words[verb]) {
+            return to < words.count && ["para", "pra", "pro", "ao"].contains(words[to]) ? to : nil
+        }
+        guard ["switch", "go"].contains(words[verb]) else { return nil }
+        if NewItemRequest.words(words, at: to, are: ["back"]) { to += 1 }
+        return NewItemRequest.words(words, at: to, are: ["to"]) ? to : nil
     }
 
     /// The same of what comes after "abre o Notas", which opened `application` while the rest was still being said: "escreve comprar pão". Only when it
@@ -92,6 +104,8 @@ extension DictatedItem {
         let counts = first.allSatisfy(\.isNumber) || numbers.contains(first)
         return words.count > 1 && (counts || ["de", "do", "da", "dos", "das", "of", "about", "sobre"].contains(words[1]) && !SearchSites.isInfinitive(first))
             || made.contains(first) || asking.contains(first)
+            // "Escreve sobre o mar", "write to John": what about, or to whom.
+            || ["sobre", "about", "para", "pra", "pro", "to"].contains(first)
             || WrittenComposition.nouns.contains { $0 == [first] || WrittenComposition.articles.contains(first) && $0.count == 1 && words.contains($0[0]) }
             // "Outro poema", "cover letter", "some nice tips". "Comprar papel de carta" is something to do.
             || (inEnglish || !SearchSites.isInfinitive(first)) && words.prefix(4).contains { word in kinds.contains(word) || WrittenComposition.nouns.contains([word]) }

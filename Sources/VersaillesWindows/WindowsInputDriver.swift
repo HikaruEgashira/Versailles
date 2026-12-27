@@ -541,19 +541,51 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
     }
 
     /// Editors of Windows take the text itself, at the caret, even when the field already has some. False for any other
-    /// window: it gets keys.
+    /// window: it gets keys. Throws when the editor kept none or only part of it.
     static func insert(_ text: String, into window: HWND?,
                        checkReach: () throws -> Void = WindowsInputDriver.refuseIfOutOfReach) throws -> Bool {
         guard let window else { return false }
         // Each library writes the name of its class in its own case ("RICHEDIT50W"), which counts for nothing in Windows.
         guard ["richeditd2dpt", "richedit20w", "richedit50w", "edit"].contains(windowClass(window).lowercased()) else { return false }
+        let before = ask(window, WM_GETTEXTLENGTH), selected = selectedLength(in: window)
         let answered = try text.withCString(encodedAs: UTF16.self) {
             try checkReach()
             return SendMessageTimeoutW(window, UINT(EM_REPLACESEL), 1, LPARAM(Int(bitPattern: $0)), UINT(SMTO_ABORTIFHUNG), 2_000, nil)
         }
         // It may still arrive: sending it again as keys could write it twice.
         guard answered != 0 else { throw VersaillesError.system(operation: "input.insertText", code: lastWin32Error()) }
+        // An editor answers yes even when the field takes nothing of it: only what stayed tells. Line breaks are left
+        // out of the count, as each editor keeps them its own way, and what cannot be measured counts as written.
+        let letters = text.utf16.prefix { $0 != 0 }.reduce(0) { $1 == 10 || $1 == 13 ? $0 : $0 + 1 }
+        guard letters > 0, let before, let selected, let after = ask(window, WM_GETTEXTLENGTH) else { return true }
+        let entered = after - before + selected
+        if entered <= 0 { throw VersaillesError.invalidInput(InputFailureText.fieldRefusedText()) }
+        if entered < letters { throw VersaillesError.invalidInput(InputFailureText.fieldTookPartOfText()) }
         return true
+    }
+
+    /// The most that the selection can count in the length of the text. A rich editor gives a line break one place in the
+    /// selection and two in the length, so each line that the selection crosses may count one more.
+    private static func selectedLength(in window: HWND) -> Int? {
+        var start = DWORD(0), end = DWORD(0)
+        let answered = withUnsafeMutablePointer(to: &start) { first in
+            withUnsafeMutablePointer(to: &end) { last in
+                ask(window, EM_GETSEL, WPARAM(UInt(bitPattern: first)), LPARAM(Int(bitPattern: last)))
+            }
+        }
+        guard answered != nil else { return nil }
+        guard end > start else { return 0 }
+        guard let firstLine = ask(window, EM_LINEFROMCHAR, WPARAM(start)),
+              let lastLine = ask(window, EM_LINEFROMCHAR, WPARAM(end)) else { return nil }
+        return Int(end - start) + max(0, lastLine - firstLine)
+    }
+
+    /// What an editor answers to a short question, or nil when it does not answer in time.
+    private static func ask(_ window: HWND, _ message: Int32, _ wide: WPARAM = 0, _ long: LPARAM = 0) -> Int? {
+        var answer = DWORD_PTR(0)
+        let sent = SendMessageTimeoutW(window, UINT(message), wide, long, UINT(SMTO_ABORTIFHUNG), 2_000, &answer)
+        // Past 65,535 letters `EM_GETSEL` answers -1: a number, not a failure.
+        return sent != 0 ? Int(bitPattern: UInt(truncatingIfNeeded: answer)) : nil
     }
 
     /// Where Enter begins a line. In a field of one line it confirms: the Run box, a name to save with, a new name of a file.

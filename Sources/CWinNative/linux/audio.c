@@ -192,7 +192,7 @@ static int find_output(Server *server, const char *id, char name[256], Output *o
     return output->found && (!port || !strcmp(port, output->port));
 }
 
-char *versailles_win_output_to_lower(void) {
+char *versailles_win_default_output(int for_listening) {
     Server server = {0};
     if (!enter(&server)) return NULL;
     Defaults defaults = {0};
@@ -200,9 +200,21 @@ char *versailles_win_output_to_lower(void) {
     finish(&server, pa_context_get_server_info(server.context, on_server, &defaults));
     if (defaults.sink[0]) finish(&server, pa_context_get_sink_info_by_name(server.context, defaults.sink, on_sink, &output));
     leave(&server);
+    // With no output at all the sound server puts one of its own that nobody hears: a named level is not for it.
+    const int serves = for_listening ? !output.muted && !output.headphones : strcmp(defaults.sink, "auto_null") != 0;
     char *id = NULL;
-    if (!output.found || output.muted || output.headphones) return NULL;
+    if (!output.found || !serves) return NULL;
     return asprintf(&id, output.port[0] ? "%s|%s" : "%s", defaults.sink, output.port) < 0 ? NULL : id;
+}
+
+int versailles_win_output_muted(const char *id) {
+    Server server = {0};
+    if (!id || !enter(&server)) return 0;
+    Output output = {0};
+    char name[256];
+    const int found = find_output(&server, id, name, &output);
+    leave(&server);
+    return found && output.muted;
 }
 
 float versailles_win_output_volume(const char *id) {
@@ -231,6 +243,17 @@ int versailles_win_set_output_volume(const char *id, float level) {
     // All its channels together: the balance between left and right stays.
     if (find_output(&server, id, name, &output) && pa_cvolume_scale(&output.volume, volume > NOTHING ? volume : NOTHING))
         finish(&server, pa_context_set_sink_volume_by_name(server.context, name, &output.volume, on_done, &done));
+    leave(&server);
+    return done;
+}
+
+int versailles_win_unmute_output(const char *id) {
+    Server server = {0};
+    if (!id || !enter(&server)) return 0;
+    Output output = {0};
+    char name[256];
+    int done = 0;
+    if (find_output(&server, id, name, &output)) finish(&server, pa_context_set_sink_mute_by_name(server.context, name, 0, on_done, &done));
     leave(&server);
     return done;
 }

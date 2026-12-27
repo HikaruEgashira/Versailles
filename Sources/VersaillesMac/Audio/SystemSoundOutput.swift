@@ -5,10 +5,14 @@ import CoreAudio
 public struct SystemSoundOutput: SoundOutput {
     public init() {}
 
-    public func outputToLower() -> String? {
+    public func currentOutput() -> String? { defaultOutput(forListening: false) }
+    public func outputToLower() -> String? { defaultOutput(forListening: true) }
+
+    private func defaultOutput(forListening: Bool) -> String? {
         guard let device: AudioObjectID = Self.read(kAudioHardwarePropertyDefaultOutputDevice, of: Self.system),
-              device != kAudioObjectUnknown, !Self.isWorn(device),
-              Self.read(kAudioDevicePropertyMute, of: device, scope: kAudioObjectPropertyScopeOutput) != UInt32(1) else { return nil }
+              device != kAudioObjectUnknown else { return nil }
+        if forListening, Self.isWorn(device)
+            || Self.read(kAudioDevicePropertyMute, of: device, scope: kAudioObjectPropertyScopeOutput) == UInt32(1) { return nil }
         var volume = Self.volume, settable = DarwinBoolean(false)
         guard AudioObjectIsPropertySettable(device, &volume, &settable) == noErr, settable.boolValue else { return nil }
         return Self.name(of: device)
@@ -23,6 +27,19 @@ public struct SystemSoundOutput: SoundOutput {
         guard let device = Self.device(named: output) else { return false }
         var address = Self.volume, value = volume
         return AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Float>.size), &value) == noErr
+    }
+
+    public func isMuted(_ output: String) -> Bool {
+        guard let device = Self.device(named: output) else { return false }
+        return Self.read(kAudioDevicePropertyMute, of: device, scope: kAudioObjectPropertyScopeOutput) == UInt32(1)
+    }
+
+    public func unmute(_ output: String) -> Bool {
+        guard let device = Self.device(named: output) else { return false }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioObjectPropertyScopeOutput,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var muted: UInt32 = 0
+        return AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &muted) == noErr
     }
 
     /// Whether an output plays into the ears, where the microphone does not hear it. A Bluetooth one counts as worn
