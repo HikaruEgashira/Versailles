@@ -52,9 +52,10 @@ struct ParakeetPartialTests {
         for _ in 0..<5 { try await session.append(AudioChunk(format: format, data: data, hostTimeNanos: 0)) }
     }
 
-    private func session(_ transcriber: CountingTranscriber, clock: RecordingClock = RecordingClock()) -> ParakeetSpeechSession {
+    private func session(_ transcriber: CountingTranscriber, partials: ParakeetPartialPolicy = .standard,
+                         clock: RecordingClock = RecordingClock()) -> ParakeetSpeechSession {
         ParakeetSpeechSession(locale: "pt-BR", format: format, providerID: "parakeet-local",
-                              inference: transcriber, partials: .standard, clock: clock)
+                              inference: transcriber, partials: partials, clock: clock)
     }
 
     private func append(_ count: Int, loud: Bool = true, to session: ParakeetSpeechSession) async throws {
@@ -121,6 +122,53 @@ struct ParakeetPartialTests {
         try await append(10, to: session)  // the 15th chunk of new audio makes 1.5 s: the next partial is due
         _ = try #require(try await published.next())
         #expect(await transcriber.calls == [16_000, 40_000], "the second starts at 1.5 s of new audio, not before")
+        await session.cancel()
+    }
+
+    /// The Mac reads every 600 ms, and a reading that takes 900 ms never has another on its heels: the next one starts after
+    /// 2.7 s of new audio, 1.8 s after that one ended.
+    @Test(.timeLimit(.minutes(5))) func aReadingLongerThanTheMacsIntervalIsNotFollowedAtOnce() async throws {
+        let clock = RecordingClock()
+        let transcriber = CountingTranscriber(delays: [.milliseconds(900)], clock: clock)
+        let session = session(transcriber, partials: .mac, clock: clock)
+        var published = session.transcripts.makeAsyncIterator()
+        try await room(to: session)
+        try await append(1, to: session)  // 600 ms, the room included
+        _ = try #require(try await published.next())
+        #expect(clock.sleeps == [.milliseconds(900)])
+        try await append(26, to: session)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(await transcriber.calls == [9_600], "2.6 s of new audio: short of 2.7 s")
+        try await append(1, to: session)
+        _ = try #require(try await published.next())
+        #expect(await transcriber.calls == [9_600, 9_600 + 43_200])
+        await session.cancel()
+    }
+
+    /// While one reading runs, however long, no other starts.
+    @Test(.timeLimit(.minutes(5))) func theMacNeverReadsTwiceAtOnce() async throws {
+        let transcriber = CountingTranscriber(delays: [.seconds(3_600)])
+        let session = session(transcriber, partials: .mac)
+        try await append(60, to: session)
+        await waitForCalls(1, transcriber)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(await transcriber.calls.count == 1)
+        await session.cancel()
+    }
+
+    @Test(.timeLimit(.minutes(5)), arguments: [true, false])
+    func aReadingThatEndsInTheVoiceSaysSoWhereItIsAskedFor(onTheMac: Bool) async throws {
+        let session = session(CountingTranscriber(), partials: onTheMac ? .mac : .standard)
+        var published = session.transcripts.makeAsyncIterator()
+        try await room(to: session)
+        try await append(5, to: session)
+        let speaking = try #require(try await published.next())
+        #expect(!speaking.endsSegment && speaking.lastWordMayGoOn == onTheMac)
+        for _ in 0..<3 { try await session.append(chunk(loud: false)) }
+        let paused = try #require(try await published.next())
+        #expect(paused.endsSegment && !paused.lastWordMayGoOn)
+        try await session.finishInput()
+        #expect(try #require(try await published.next()).lastWordMayGoOn == false)
         await session.cancel()
     }
 

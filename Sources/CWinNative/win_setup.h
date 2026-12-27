@@ -38,7 +38,6 @@ constexpr int kSetupWideCutoff = 805;
 constexpr int kSetupHeader = 74;
 constexpr int kSetupSideWide = 48, kSetupSideNarrow = 24;
 constexpr int kSetupColumnGap = 28;
-constexpr int kSetupMinStageHeight = 368;
 constexpr int kSetupFooterMarginWide = 42, kSetupFooterMarginNarrow = 24;
 
 inline REAL px(double pt, UINT dpi) { return static_cast<REAL>(pt * dpi / 96.0); }

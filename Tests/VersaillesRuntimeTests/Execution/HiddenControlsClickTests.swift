@@ -12,11 +12,14 @@ private final class HiddenControlsReader: AccessibilityReader, @unchecked Sendab
     let input: FakeInputDriver
     /// Never revealed: the hover does not help (another window really covers it).
     let staysHidden: Bool
+    /// What the whole screen answers with at any point: the cursor drawn there.
+    let drawnCursor: ScreenElement?
     private let lock = NSLock()
     private var hitTests = 0
 
-    init(base: FakeAccessibilityReader, input: FakeInputDriver, staysHidden: Bool = false) {
+    init(base: FakeAccessibilityReader, input: FakeInputDriver, staysHidden: Bool = false, drawnCursor: ScreenElement? = nil) {
         self.base = base
+        self.drawnCursor = drawnCursor
         self.input = input
         self.staysHidden = staysHidden
     }
@@ -25,7 +28,11 @@ private final class HiddenControlsReader: AccessibilityReader, @unchecked Sendab
 
     func frontmostApplication() async throws -> AppRef? { try await base.frontmostApplication() }
     func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot { try await base.snapshot(query) }
-    func element(at point: Point) async throws -> ScreenElement? { try await base.element(at: point) }
+    func element(at point: Point) async throws -> ScreenElement? {
+        if let drawnCursor { return drawnCursor }
+        return try await base.element(at: point)
+    }
+    func element(at point: Point, in app: AppRef) async throws -> ScreenElement? { try await base.element(at: point, in: app) }
     func pin(_ approved: ScreenElement) async throws -> ScreenElement { try await base.pin(approved) }
     func perform(_ actionName: String, on element: ElementID) async throws { try await base.perform(actionName, on: element) }
     func setValue(_ value: String, on element: ElementID) async throws { try await base.setValue(value, on: element) }
@@ -67,19 +74,20 @@ struct HiddenControlsClickTests {
         return button
     }
 
-    private func setUp(staysHidden: Bool = false, coveredBy cover: ScreenElement? = nil)
+    private func setUp(staysHidden: Bool = false, coveredBy cover: ScreenElement? = nil, drawnCursor: ScreenElement? = nil,
+                       log: (any LogSink)? = nil)
         -> (ActionExecutor, FakeInputDriver, HiddenControlsReader, RecordingClock) {
         let snapshot = AccessibilitySnapshot(app: app, windowTitle: "YouTube",
                                              elements: [slider, cover ?? video],
                                              capturedAt: Date(timeIntervalSince1970: 1_000))
         let input = FakeInputDriver()
         let reader = HiddenControlsReader(base: FakeAccessibilityReader(snapshots: [snapshot], frontmost: app),
-                                          input: input, staysHidden: staysHidden)
+                                          input: input, staysHidden: staysHidden, drawnCursor: drawnCursor)
         let clock = RecordingClock()
         let executor = ActionExecutor(
             input: input, applications: FakeApplicationController(runningApplications: [app]), accessibility: reader,
             eventBus: EventBus(), configuration: ActionExecutorConfiguration(), clock: clock,
-            style: { ActionStyle(typingMode: .fastTyping, visibility: .background) }
+            style: { ActionStyle(typingMode: .fastTyping, visibility: .background) }, logSink: log
         )
         return (executor, input, reader, clock)
     }
@@ -99,6 +107,24 @@ struct HiddenControlsClickTests {
         #expect(input.recordedPrimitives() == [.moveMouse(to: point), .click(button: .left, at: point, count: 1)])
         #expect(reader.hitTestCount == 2)
         #expect(clock.sleeps.contains(ActionExecutor.hoverRevealDelay))
+    }
+
+    /// The cursor the app draws is taken to the point before the check, and lets the mouse through.
+    private var drawnCursor: ScreenElement {
+        ScreenElement(id: ElementID(rawValue: "hit-1"), role: .window, rawRole: "AXWindow", frame: Rect(x: 460, y: 595, width: 60, height: 60),
+                      isEnabled: false, app: AppRef(bundleID: "dev.versailles.app", name: "Versailles", pid: 77))
+    }
+
+    @Test("the cursor drawn at the point is not what covers it: the video is found under it, and the control revealed")
+    func theDrawnCursorCoversNothing() async {
+        let log = FakeLogSink()
+        let (executor, input, _, _) = setUp(drawnCursor: drawnCursor, log: log)
+        let result = await executor.executeStep(seek, approvedTarget: slider, approvedDropTarget: nil,
+                                                approvedApplication: app)
+        #expect(result.outcome == .success, "\(result.outcome)")
+        let point = Point(x: 470, y: 603)
+        #expect(input.recordedPrimitives() == [.moveMouse(to: point), .click(button: .left, at: point, count: 1)])
+        #expect(log.records().map(\.message).contains("covered by=element role=AXGroup app=dev.test.ardia"))
     }
 
     @Test("still covered after the hover: nothing is clicked and the step fails as covered")

@@ -335,8 +335,8 @@ import WinSDK
         let lines = await bench.settings.lines
         #expect(setupHeader(in: lines)?.step == 6)
         // Browser history on by default; failure log off by default (Decision 5)
-        #expect(lines.contains(.toggle("welcome.history", true)))
-        #expect(lines.contains(.toggle("welcome.failureLog", false)))
+        #expect(lines.contains(.toggle("welcome.history", true, side: .left)))
+        #expect(lines.contains(.toggle("welcome.failureLog", false, side: .left)))
         #expect(await logStore.isEnabled == false)
 
         await bench.take("welcome.history\t0", "welcome.failureLog\t1")
@@ -738,6 +738,9 @@ extension WindowsPillTests {
             while let here = stop, reached.insert(here).inserted { stop = GetNextDlgTabItem(settings.window, here, false) }
             var expected: [HWND] = ["BUTTON", "COMBOBOX", "EDIT", "LISTBOX"].flatMap(settings.controls).filter {
                 IsWindowEnabled($0) && (GetWindowLongW($0, GWL_STYLE) & WS_VISIBLE != 0)
+                    // Of the two halves of a handle, Tab goes to the first; of a group, to the chosen one.
+                    && !["Mover para baixo", "Move Down"].contains(settings.text($0))
+                    && (GetWindowLongW($0, GWL_STYLE) & BS_TYPEMASK != BS_AUTORADIOBUTTON || SendMessageW($0, UINT(BM_GETCHECK), 0, 0) == LRESULT(BST_CHECKED))
             }
             // Add visible enabled footer buttons on main window
             if let main = settings.window {
@@ -753,6 +756,39 @@ extension WindowsPillTests {
             #expect(!expected.isEmpty, "\(language) \(name)")
             #expect(Set(expected).isSubset(of: reached), "\(language) \(name): Tab missed controls")
         }
+    }
+
+    /// The keyboard goes to the first control of a step, which can be below what the window shows.
+    @Test func everyStepOpensAtItsTitleAndTheFirstHasNothingToScroll() async throws {
+        let snapshots = try await welcomeSnapshots("pt-BR")
+        let settings = HiddenSettings(snapshots[0].lines)
+        defer { settings.host.stop() }
+        func page() throws -> HWND { try #require(GetParent(try #require(settings.controls("STATIC").first))) }
+        for (width, height) in [(864, 520), (760, 520)] {
+            settings.size(width, height, scale: 96)
+            for (name, lines) in snapshots {
+                settings.open(lines, nil)
+                #expect(settings.place(of: try #require(settings.controls("STATIC").first)).top >= 0, "\(name) at \(width)")
+                guard width == 864, name == snapshots[0].name else { continue }
+                var bar = SCROLLINFO()
+                bar.cbSize = UINT(MemoryLayout<SCROLLINFO>.size)
+                bar.fMask = UINT(SIF_RANGE | SIF_PAGE)
+                GetScrollInfo(try page(), SB_VERT, &bar)
+                #expect(Int(bar.nMax) < Int(bar.nPage))
+            }
+        }
+    }
+
+    /// The model in use has a recommendation, a state and two buttons: beside them, the column of the guide left its words no room.
+    @Test(arguments: [96, 144, 240]) func theWordsOfAModelKeepTheirRoomBesideItsControls(_ scale: Int) async throws {
+        let snapshots = try await welcomeSnapshots("pt-BR")
+        let settings = HiddenSettings(try #require(snapshots.first { $0.name == "3-voice" }).lines)
+        defer { settings.host.stop() }
+        settings.size(864, 554, scale: scale)
+        let words = settings.controls("STATIC").filter { !settings.text($0).isEmpty }.map { (text: settings.text($0), at: settings.place(of: $0)) }
+        let name = try #require(words.first { $0.text == "Parakeet v3" })
+        #expect(Int(name.at.right - name.at.left) >= 170 * scale / 96)
+        for one in words { #expect(Int(one.at.bottom - one.at.top) < 150 * scale / 96, "\(one.text)") }
     }
 
     @Test func stepSevenReportsPointerAndKeyboardHoldOnRealWindow() async throws {

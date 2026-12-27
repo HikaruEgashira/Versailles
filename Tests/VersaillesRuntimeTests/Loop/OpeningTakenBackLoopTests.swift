@@ -59,6 +59,9 @@ struct OpeningTakenBackLoopTests {
         if let placing {
             var between = LoopTestFixtures.transcript(placing)
             between.providerID = beginning.providerID
+            // Said a second after it, whatever this machine took to do it: a long silence would make it another sentence.
+            between.startedAt = beginning.updatedAt.addingTimeInterval(1)
+            between.updatedAt = between.startedAt
             if !inPieces { last = session() }
             if !inPieces { await last.goesOn(with: first.lastTurnDid) }
             await last.runTurn(transcript: between)

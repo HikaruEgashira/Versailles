@@ -97,9 +97,9 @@ import VersaillesProviders
             for try await _ in provider.synthesize("Wait. Second.", voice: nil, locale: "en-US") { count += 1 }
             return count
         }
-        #expect(entered.wait(timeout: .now() + .seconds(10)) == .success)
+        #expect(await onItsOwnThread { entered.wait(timeout: .now() + .seconds(10)) == .success })
         provider.stopAll()
-        #expect(cancelled.wait(timeout: .now() + .seconds(10)) == .success)
+        #expect(await onItsOwnThread { cancelled.wait(timeout: .now() + .seconds(10)) == .success })
         #expect(try await task.value == 0)
     }
 
@@ -242,7 +242,7 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
         let other = CancelBox(raw: try #require(versailles_win_tts_cancel_create()))
         versailles_win_tts_cancel_signal(other.raw)
         versailles_win_tts_cancel_destroy(other.raw)
-        let task = Task.detached { Self.synthesize(text, voice: voice.displayName, cancel: cancel.raw) }
+        let task = Task.detached { await onItsOwnThread { Self.synthesize(text, voice: voice.displayName, cancel: cancel.raw) } }
         // Waited for on a thread of its own: here it would keep one of the few that also have to run the synthesis.
         let held = await withCheckedContinuation { reached in
             Thread.detachNewThread { reached.resume(returning: versailles_win_tts_test_held(10_000)) }
@@ -264,7 +264,7 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
         // Let the late completion/read finish after the waiter has gone away.
         versailles_win_tts_test_release()
         _ = try await noAsyncEventIsLeft()
-        let next = Task.detached { Self.synthesize("The next reply finishes.", voice: voice.displayName) }
+        let next = Task.detached { await onItsOwnThread { Self.synthesize("The next reply finishes.", voice: voice.displayName) } }
         #expect(await next.value == VERSAILLES_WIN_TTS_OK)
 
         #expect(try await noAsyncEventIsLeft(), "cancellation leaked a completion event")
@@ -279,7 +279,7 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
             versailles_win_tts_cancel_destroy(cut.raw)
         }
         try #require(versailles_win_tts_test_arm(3, cut.raw) == 1)
-        let first = Task.detached { Self.synthesize("An invented reply that is cut.", voice: voice, cancel: cut.raw) }
+        let first = Task.detached { await onItsOwnThread { Self.synthesize("An invented reply that is cut.", voice: voice, cancel: cut.raw) } }
         let held = await withCheckedContinuation { reached in
             Thread.detachNewThread { reached.resume(returning: versailles_win_tts_test_held(10_000)) }
         }
@@ -293,7 +293,7 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
     /// Concurrent generation can crash the Windows speech engine.
     @Test func theNextReplyOnlyEntersTheEngineWhenTheOneThatWasCutLeaves() async throws {
         try await whileOneThatWasCutStays { voice in
-            let next = Task.detached { Self.synthesize("The next reply finishes.", voice: voice) }
+            let next = Task.detached { await onItsOwnThread { Self.synthesize("The next reply finishes.", voice: voice) } }
             for _ in 0..<500 where versailles_win_tts_test_waiting() == 0 && versailles_win_tts_test_most_at_once() < 2 {
                 try await Task.sleep(for: .milliseconds(10))
             }
@@ -305,10 +305,10 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
 
     @Test func aReplyGivesUpOnOneThatNeverLeavesTheEngineAndTheNextIsSpoken() async throws {
         try await whileOneThatWasCutStays { voice in
-            let givesUp = Task.detached { Self.synthesize("This one stays written.", voice: voice, patience: 0) }
+            let givesUp = Task.detached { await onItsOwnThread { Self.synthesize("This one stays written.", voice: voice, patience: 0) } }
             #expect(await givesUp.value == VERSAILLES_WIN_TTS_BUSY)
             versailles_win_tts_test_release()
-            let next = Task.detached { Self.synthesize("The next reply finishes.", voice: voice) }
+            let next = Task.detached { await onItsOwnThread { Self.synthesize("The next reply finishes.", voice: voice) } }
             #expect(await next.value == VERSAILLES_WIN_TTS_OK)
         }
         #expect(versailles_win_tts_test_most_at_once() == 1)
@@ -337,7 +337,7 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
                          "provider.add\t", "provider.addKind:openAI\t",
                          "provider.new.title\tMeu Servidor", "provider.new.address\thttps://meu.exemplo/v1",
                          "provider.new.model\tmodelo-x", "provider.new.key\tchave-inventada-1234",
-                         "provider.new.save\t", "provider.back\t", "provider.up:meu-servidor\t")
+                         "provider.new.save\t", "provider.back\t", "provider.move:meu-servidor\t-1")
         let second = try #require(bench.speechReply)
         #expect(second.enabled && second.model == "tts-1-hd" && second.options["voice"] == "nova")
         #expect(second.baseURL?.absoluteString == "https://meu.exemplo/v1")

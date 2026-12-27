@@ -46,6 +46,9 @@ public struct Transcript: Hashable, Codable, Sendable {
     /// The person is still saying the sentence these words are of, and is heard elsewhere: no other microphone opens for them. Never
     /// written down.
     public var isStillBeingSaid = false
+    /// Set only by the recognizer, and never written down: the sound it read ends in a voice still going, so the last word may be
+    /// a piece of another.
+    public var lastWordMayGoOn = false
     /// When each word started, and then when the last one ended, on the clock of `AudioChunk.hostTimeNanos`; nil when the
     /// recognizer does not say. A word's time may have the pause before it. Only good while the audio is fresh: never
     /// written down.

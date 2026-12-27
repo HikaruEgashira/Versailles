@@ -142,7 +142,7 @@ extension WindowsSettings {
         if report.snapshot?.logAttachment != nil && report.loadedRevision == privacy.revision {
             lines += [
                 .row(text("Incluir registro", "Include log")),
-                .toggle("report.includeLog", report.includeLog, enabled: !report.sending),
+                .toggle("report.includeLog", report.includeLog, enabled: !report.sending, side: .left),
             ]
         } else if report.logFailed {
             lines.append(.note(text("Não foi possível ler o registro.", "Could not read the log.")))

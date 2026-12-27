@@ -27,7 +27,7 @@ extension WindowsSettings {
         typealias Shared = ConfirmationPreferencesStrings
         let locale = OnboardingLocale.system(preferredLanguages: languages), model = confirmations
         return [
-            .page(.confirmations, title: Shared.tabTitle(locale: locale), detail: Shared.sectionFooter(locale: locale)),
+            .page(.confirmations, title: Shared.tabTitle(locale: locale)),
             .group(Shared.sectionTitle(locale: locale)),
             .button("confirm.restore", Shared.restore(locale: locale), .plain, enabled: model.preferences != .default),
         ] + ConfirmationSettingsModel.lines.flatMap { line -> [SettingsLine] in
