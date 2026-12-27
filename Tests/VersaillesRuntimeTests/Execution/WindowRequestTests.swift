@@ -272,7 +272,7 @@ struct WindowRequestTests {
             gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: Self.screen()), voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus(),
             applications: applications))
         #expect(isBack == isStarted)
-        #expect(await executor.timesForgotten == 1, "no window is moved behind it any more")
+        #expect(await executor.forgottenWindows == 1, "no window is moved behind it any more")
     }
 
     /// (the menu's answer, whether the window goes by itself, whether that comes first) and what is tried, in order, each once.
