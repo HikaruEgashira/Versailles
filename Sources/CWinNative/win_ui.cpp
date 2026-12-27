@@ -143,6 +143,11 @@ struct UiEngine {
     std::atomic<float> audioLevel{0.0f};
     std::mutex pillRectMutex;
     RECT pillScreenRect{};
+    // The last frame handed to UpdateLayeredWindow for the pill, and what that call answered (#779: telling
+    // a black drawing apart from a black copy starts here). With pillRectMutex.
+    std::vector<uint32_t> pillLastPixels;
+    int32_t pillLastWidth = 0, pillLastHeight = 0, pillLastX = 0, pillLastY = 0, pillLastOk = 0;
+    uint32_t pillLastError = 0;
     /// Pill button hit rects in layered-window client coords, set by renderPill.
     RECT pillApproveRectLocal{};
     RECT pillDenyRectLocal{};
@@ -408,6 +413,21 @@ void presentLayered(HWND hwnd, LayeredSurface& surface, int x, int y) {
     POINT dst{x, y};
     POINT src{0, 0};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    if (g_engine && hwnd == g_engine->pillHwnd && surface.bits && surface.width > 0 && surface.height > 0) {
+        // Keep exactly what is about to be handed over, before Windows answers.
+        std::vector<uint32_t> pixels(static_cast<size_t>(surface.width) * static_cast<size_t>(surface.height));
+        std::memcpy(pixels.data(), surface.bits, pixels.size() * sizeof(uint32_t));
+        BOOL ok = UpdateLayeredWindow(hwnd, surface.screenDC, &dst, &size, surface.memDC, &src, 0, &blend, ULW_ALPHA);
+        std::lock_guard<std::mutex> lock(g_engine->pillRectMutex);
+        g_engine->pillLastPixels = std::move(pixels);
+        g_engine->pillLastWidth = surface.width;
+        g_engine->pillLastHeight = surface.height;
+        g_engine->pillLastX = x;
+        g_engine->pillLastY = y;
+        g_engine->pillLastOk = ok ? 1 : 0;
+        g_engine->pillLastError = ok ? 0 : static_cast<uint32_t>(GetLastError());
+        return;
+    }
     UpdateLayeredWindow(hwnd, surface.screenDC, &dst, &size, surface.memDC, &src, 0, &blend, ULW_ALPHA);
 }
 
@@ -3349,6 +3369,27 @@ int versailles_win_ui_stop(void* handle, uint32_t wait_ms) {
     CloseHandle(e->thread);
     // Never freed: a call from another thread may have taken it just before, and the app ends right after this.
     g_taken.store(false);
+    return 1;
+}
+
+int versailles_win_ui_pill_last_present(uint32_t** out_pixels, int32_t* out_width, int32_t* out_height,
+                                        int32_t* out_x, int32_t* out_y, int32_t* out_ok, uint32_t* out_error) {
+    if (!out_pixels || !out_width || !out_height || !out_x || !out_y || !out_ok || !out_error) return 0;
+    *out_pixels = nullptr;
+    UiEngine* e = g_engine;
+    if (!e) return 0;
+    std::lock_guard<std::mutex> lock(e->pillRectMutex);
+    if (e->pillLastPixels.empty()) return 0;
+    uint32_t* copy = static_cast<uint32_t*>(std::malloc(e->pillLastPixels.size() * sizeof(uint32_t)));
+    if (!copy) return 0;
+    std::memcpy(copy, e->pillLastPixels.data(), e->pillLastPixels.size() * sizeof(uint32_t));
+    *out_pixels = copy;
+    *out_width = e->pillLastWidth;
+    *out_height = e->pillLastHeight;
+    *out_x = e->pillLastX;
+    *out_y = e->pillLastY;
+    *out_ok = e->pillLastOk;
+    *out_error = e->pillLastError;
     return 1;
 }
 

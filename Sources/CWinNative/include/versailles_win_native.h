@@ -326,6 +326,11 @@ void versailles_win_ui_overlay_hide(void* handle);
 // For tests: the width in points of these words in the line under the title of a pill that stopped, which does not wrap,
 // and in room the widest that line gets. -1 when nothing could be measured.
 int versailles_win_ui_pill_line_width(const char* detail_utf8, int* room);
+// For tests (#779): the last frame the pill handed to UpdateLayeredWindow. The drawing is returned through
+// out_pixels (malloc'd; free with versailles_win_free) together with the call's own answer and the place it
+// was put. 1 when a frame is kept, 0 when none is.
+int versailles_win_ui_pill_last_present(uint32_t** out_pixels, int32_t* out_width, int32_t* out_height,
+                                        int32_t* out_x, int32_t* out_y, int32_t* out_ok, uint32_t* out_error);
 // The agent's own mouse and lookups by point must reach the app under the pill, never the pill's buttons: call it
 // right before each. The pill takes the mouse again 400 ms after the last call. Without a UI it does nothing.
 void versailles_win_ui_let_input_through(void);
