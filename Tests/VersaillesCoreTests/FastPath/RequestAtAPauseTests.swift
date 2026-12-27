@@ -412,6 +412,7 @@ struct RequestAtAPauseTests {
         case .nothing: break
         // The opening is what is taken back, by who reads it.
         case let .request(rest, _): #expect(["não, para", "não para.", "deixa"].contains { sentence.hasSuffix($0) } && rest == sentence, "\(rest)")
+        case let .instead(whole): Issue.record("asked again: \(whole)")
         }
         #expect(pause.mayRunAlready(in: sentence, after: done.components(separatedBy: ", ")) == nil)
         var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
