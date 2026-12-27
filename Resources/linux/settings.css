@@ -324,7 +324,8 @@
 .story .it-was-you { font-size: 1.705rem; font-weight: calc(650 + var(--heavier)); letter-spacing: -.6px; }
 .story .it-opened { font-size: 1.023rem; line-height: 1.15; color: var(--strong); }
 .aside .command.link { font-size: var(--callout); font-weight: calc(400 + var(--heavier)); color: var(--strong); }
-.heard-card > box { min-height: 60px; }
+.story .asked + .aside { margin-top: -8px; }
+.heard-card > box { min-height: 85px; }
 .heard-card .row-title { font-size: 1.023rem; }
 .versailles-key { border-radius: 5px; padding: 3px 6px; font-size: var(--callout); color: var(--strong); background: rgb(from var(--ink) r g b / 5%); }
 .footer { padding: 8px 42px 28px; }

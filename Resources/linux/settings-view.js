@@ -792,7 +792,7 @@ export class Settings {
         const isDone = step === 6 && groups[0]?.rows[0]?.fields?.[2] === '1';
         if (request) {
             // What to say, large.
-            const say = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2});
+            const say = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2, css_classes: ['asked']});
             say.append(line(body, 'hold'));
             say.append(line(request, 'to-say'));
             story.append(say);
