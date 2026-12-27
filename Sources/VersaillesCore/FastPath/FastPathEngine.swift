@@ -718,6 +718,19 @@ public struct FastPathEngine: Sendable {
             return FastPathDecision(addressed: true, stop: false, route: .local, actions: [mentionedOpen], reason: reason)
         }
         let bodyOriginal = originalRemainderAfterWake(original: original, stripped: stripped, bodyNormalized: bodyNormalized)
+        // "volume em 50 e abre o Safari": the setting and the app, in the order said, no model.
+        if !grammar.isAskedBack, let both = CompoundRequest.openingAndSetting(
+            words: TextNormalizer.words(bodyNormalized),
+            original: bodyOriginal,
+            setting: { words, said in
+                SystemSetting.request(words, original: said).flatMap { config.settings.contains($0.kind) ? .press(KeyCombo($0)) : nil }
+            },
+            parse: { part, originalPart in
+                grammar.parse(normalized: part, originalRemainder: originalPart, snapshot: snapshot, lastActionLine: lastActionLine)
+            }
+        ) {
+            return FastPathDecision(addressed: true, stop: false, route: .local, actions: both, reason: .compositeCommand)
+        }
         // "volta para o Notas e pausa a música": the app comes forward and a system key does the rest, no model.
         if let both = CompoundRequest.openingAndSystemKey(
             words: TextNormalizer.words(bodyNormalized),

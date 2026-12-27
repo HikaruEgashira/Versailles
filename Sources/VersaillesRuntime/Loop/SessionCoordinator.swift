@@ -11130,7 +11130,9 @@ public actor SessionCoordinator {
         await dependencies.eventBus.publish(.stepProposed(step))
         let result: SettingResult
         if step.origin == .fastPath, let transcript = turnRequest?.transcript,
-           FastPathEngine().evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions == [step.action],
+           // Read as the router read it, with the same list of apps: the sentence may open one too.
+           FastPathEngine(appResolver: applicationResolver).evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil)
+               .actions.contains(step.action),
            canContinueGeneration(generation) {
             switch setting {
             case let .volume(percent): result = await dependencies.controls.setVolume(percent)

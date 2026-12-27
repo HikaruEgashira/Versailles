@@ -108,18 +108,7 @@ enum CompoundRequest {
     ) -> (opening: Action, intent: ScreenIntent)? {
         guard words.count >= 3 else { return nil }
         let alignment = OriginalAlignment(words: words, original: original)
-        func opening(_ range: Range<Int>) -> Action? {
-            let openingVerbs = ["abre", "abra", "abrir", "open", "volta", "volte", "vai", "va", "muda", "troca",
-                                "switch", "go"]
-            guard !range.isEmpty, openingVerbs.contains(words[range.lowerBound]),
-                  case let .local(actions) = parse(words[range].joined(separator: " "),
-                                                   alignment.originalText(wordRange: range)),
-                  actions.count == 1 else { return nil }
-            switch actions[0] {
-            case .openApplication, .activate: return actions[0]
-            default: return nil
-            }
-        }
+        func opening(_ range: Range<Int>) -> Action? { appOpening(range, words: words, alignment: alignment, parse: parse) }
         func command(_ range: Range<Int>) -> ScreenIntent? {
             guard let intent = MediaCommands.intent(words: Array(words[range])), intent.needsNoScreen else { return nil }
             return intent
@@ -132,6 +121,44 @@ enum CompoundRequest {
             if let intent = command(0..<index), let open = opening(after..<words.count) { return (open, intent) }
         }
         return nil
+    }
+
+    /// An application and a setting of this computer ("volume em 50 e abre o Safari"), in either order: both close
+    /// locally, in the order said. Nothing else may be said.
+    static func openingAndSetting(
+        words: [String],
+        original: String?,
+        setting: (_ words: [String], _ original: String) -> Action?,
+        parse: (_ normalized: String, _ original: String?) -> CommandMatch
+    ) -> [Action]? {
+        guard words.count >= 4 else { return nil }
+        let alignment = OriginalAlignment(words: words, original: original)
+        func opening(_ range: Range<Int>) -> Action? { appOpening(range, words: words, alignment: alignment, parse: parse) }
+        func change(_ range: Range<Int>) -> Action? {
+            alignment.originalText(wordRange: range).flatMap { setting(Array(words[range]), $0) }
+        }
+        for end in 1..<(words.count - 1) where isBoundary(at: end, words: words, alignment: alignment) {
+            let after = skippingConnectors(from: end, in: words)
+            guard after < words.count else { break }
+            if let first = change(0..<end), let second = opening(after..<words.count) { return [first, second] }
+            if let first = opening(0..<end), let second = change(after..<words.count) { return [first, second] }
+        }
+        return nil
+    }
+
+    /// The one application `range` opens or goes back to.
+    private static func appOpening(
+        _ range: Range<Int>, words: [String], alignment: OriginalAlignment,
+        parse: (_ normalized: String, _ original: String?) -> CommandMatch
+    ) -> Action? {
+        let openingVerbs = ["abre", "abra", "abrir", "open", "volta", "volte", "vai", "va", "muda", "troca", "switch", "go"]
+        guard !range.isEmpty, openingVerbs.contains(words[range.lowerBound]),
+              case let .local(actions) = parse(words[range].joined(separator: " "), alignment.originalText(wordRange: range)),
+              actions.count == 1 else { return nil }
+        switch actions[0] {
+        case .openApplication, .activate: return actions[0]
+        default: return nil
+        }
     }
 
     /// A request that starts with a new item with a title, for the app in front: "cria uma nota chamada Tarefas

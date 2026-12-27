@@ -402,6 +402,7 @@ Com som saindo do Mac, uma ordem sem o nome cuja voz ficou em dúvida (`Measured
 ### 6.4 Volume por número
 
 O pedido local inteiro gera `press volume-N`, com N inteiro de 0 a 100, sem modificadores.
+Na mesma frase, abrir um app e o volume ("abre o Safari e põe o volume em 50") saem os dois, na ordem dita.
 A sessão confere a origem e o pedido depois do portão de segurança. A porta `SystemControls`
 devolve `changed` só depois de reler a saída padrão. Os demais resultados são `already`
 (já estava assim), `unavailable` (sem controle) e `failed` (não foi possível confirmar).

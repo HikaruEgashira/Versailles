@@ -102,6 +102,31 @@ struct PlayerCommandWordsTests {
     }
 
     @Test(arguments: [
+        ("volume em 50 e abre o Notas", ["volume-50", "Notas"]), ("volume em 50, e abre o Notas", ["volume-50", "Notas"]),
+        ("abre o Notas e põe o volume em 50", ["Notas", "volume-50"]), ("set the volume to 50, and open Notas", ["volume-50", "Notas"]),
+        ("open Notas and set the volume to 50", ["Notas", "volume-50"]),
+    ])
+    func theVolumeAndAnAppCloseTogether(_ text: String, _ asked: [String]) {
+        let decision = decide(text)
+        #expect(decision.route == .local && decision.remainder == nil)
+        #expect(decision.actions.map { action in
+            switch action {
+            case let .press(keys): keys.key
+            case let .openApplication(name): name
+            default: ""
+            }
+        } == asked)
+    }
+
+    @Test(arguments: [
+        "volume em 50 e abre o Notas e escreve oi", "não põe o volume em 50 e abre o Notas", "volume 20 da coleção e abre o Notas",
+        "abre o Notas e aumenta o volume em 10", "abre o Notas e põe o volume em 50?", "escreve volume em 50 e abre o Notas",
+    ])
+    func whatOnlyLooksLikeThemIsNotDoneTogether(_ text: String) {
+        #expect(!decide(text).actions.contains { if case let .press(keys) = $0 { keys.systemSetting != nil } else { false } })
+    }
+
+    @Test(arguments: [
         "volta para o Notas e coloca em tela cheia", "abre o Notas e dá play na música",
         "volta para o Notas e pula 10 segundos", "abre o Notas e escreve uma lista",
     ])
