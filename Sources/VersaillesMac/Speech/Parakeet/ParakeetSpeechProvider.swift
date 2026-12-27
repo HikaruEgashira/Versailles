@@ -62,7 +62,7 @@ public final class ParakeetSpeechToTextProvider: SpeechToTextProvider, SpeechPre
         self.modelManager = modelManager
         inference = ParakeetCoreMLInference(directory: modelManager.modelDirectory, idleTimeout: idleTimeout,
                                             keepLoaded: keepLoaded)
-        partials = livePartials ? .standard : nil
+        partials = livePartials ? .mac : nil
     }
 
     /// The languages the model was trained on; it tells them apart by itself.
@@ -163,8 +163,20 @@ struct ParakeetPartialPolicy: Sendable {
     /// A partial that took `t` delays the next one by at least `t × loadFactor`: a slow Mac spends at most about
     /// a third of the time on partials.
     var loadFactor: Double = 3
+    /// Says when the last word of a partial may go on (`Transcript.lastWordMayGoOn`).
+    var marksCutWords = false
 
     static let standard = ParakeetPartialPolicy()
+    /// The Mac reads more often while somebody speaks. On an M1, in the 12 moments of the second at which a sentence may start, the
+    /// second of two windows asked for in one breath was placed 0.4 s sooner, in Portuguese and in English (26/12/2026). A request
+    /// cost 26 to 29% of a core instead of 21 to 22%; every 400 ms, 40 to 46%. Readings this close cut more words, and in 162
+    /// recordings opened more wrong applications: hence the mark.
+    static let mac: ParakeetPartialPolicy = {
+        var policy = standard
+        policy.interval = .milliseconds(600)
+        policy.marksCutWords = true
+        return policy
+    }()
 
     static func samples(_ duration: Duration) -> Int {
         Int(Double(duration.components.seconds) * 16_000 + Double(duration.components.attoseconds) * 16_000 / 1e18)
@@ -429,7 +441,7 @@ actor ParakeetSpeechSession: SpeechToTextSession {
             if !text.isEmpty, ends || (text != lastPartialText && !sameWords) {
                 lastPartialText = text
                 pauseIsInTheWords = still || !silent
-                publishPartial(text, confidence: result.confidence, endsSegment: ends)
+                publishPartial(text, confidence: result.confidence, endsSegment: ends, isCut: !ends && partials?.marksCutWords == true)
             }
         }
         startPartialIfDue()
@@ -446,13 +458,15 @@ actor ParakeetSpeechSession: SpeechToTextSession {
         publishPartial(lastPartialText, confidence: lastPartialConfidence, endsSegment: false)
     }
 
-    private func publishPartial(_ text: String, confidence: Double?, endsSegment: Bool) {
+    private func publishPartial(_ text: String, confidence: Double?, endsSegment: Bool, isCut: Bool = false) {
         pauseIsPublished = endsSegment
         lastPartialConfidence = confidence
-        pair.continuation.yield(Transcript(
+        var partial = Transcript(
             id: utteranceID, text: text, isFinal: false, locale: locale, confidence: confidence,
             startedAt: startedAt, updatedAt: Date(), providerID: providerID, endsSegment: endsSegment
-        ))
+        )
+        partial.lastWordMayGoOn = isCut
+        pair.continuation.yield(partial)
     }
 
     /// Emits the final transcript before returning: always one transcription of the whole utterance. What was read at
