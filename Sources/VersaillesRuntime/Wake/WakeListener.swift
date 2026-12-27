@@ -190,7 +190,7 @@ public actor WakeListener {
         knownVoiceLevel: (@Sendable () -> Float?)? = nil,
         nameSound: (any NameSoundScoring)? = nil,
         actsAtOnce: (@Sendable (String) -> Bool)? = nil,
-        mayRunAtAPause: (@Sendable (String) -> Bool)? = nil,
+        mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)? = nil,
         mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil,
         onReport: @escaping @Sendable (WakeListenerReport) -> Void = { _ in }
     ) {
@@ -214,7 +214,9 @@ public actor WakeListener {
         )
         self.runsWhileSaid = mayRunAlready != nil
         self.gate = WakeVoiceGate(configuration: configuration.gate)
-        self.preRoll = WakePreRollBuffer(capacity: max(configuration.preRoll, configuration.timings.lookBack + .milliseconds(500)))
+        // After a pause the sentence is read again from its first word: until its silence ends it, and the recognizer has stopped.
+        self.preRoll = WakePreRollBuffer(capacity: max(configuration.preRoll, configuration.timings.lookBack + .milliseconds(500),
+                                                       configuration.timings.pauseReach + .milliseconds(1_500)))
     }
 
     // MARK: Public API
@@ -307,9 +309,10 @@ public actor WakeListener {
         await audioOperations?.value
     }
 
-    /// Waits until queued microphone starts and stops finished (for tests and shutdown).
+    /// Waits until queued microphone starts and stops finished, and whether this Mac plays sound is known (for tests and shutdown).
     public func settle() async {
         await audioOperations?.value
+        await soundReading?.value
     }
 
     // MARK: Events
@@ -378,7 +381,7 @@ public actor WakeListener {
                 let ago = (frameHeardAt ?? clock.now) - moment, isTheSame = machine.saysNothingNew("")
                 // From another start, the recognizer may write other words for the same sentence.
                 let heard = machine.isTheRest ? Self.together(ranAtAPause, preRoll.all)
-                    : isTheSame ? preRoll.since(heardBefore.from) : preRoll.last(ago + Self.beforeRise)
+                    : machine.isReadAgain ? preRoll.since(heardBefore.from) : preRoll.last(ago + Self.beforeRise)
                 await startRecognizer(with: heard, voiceAgo: ago)
                 // What was read before is heard, even if nothing more is written.
                 if recognition?.heardUntil == 0 { recognition?.heardUntil = heardBefore.until }

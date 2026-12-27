@@ -272,7 +272,7 @@ extension CommandGrammar {
     // MARK: - folders
 
     /// The system's file manager, by the identifier that does not change with the language.
-    static let fileManagerBundleID = "com.apple.finder"
+    public static let fileManagerBundleID = "com.apple.finder"
 
     /// The folders the file manager opens by a shortcut of its own (its Go menu). Pictures, Music and Movies have none, and
     /// open by their address (`FastPathConfig.macSystemFolders`).

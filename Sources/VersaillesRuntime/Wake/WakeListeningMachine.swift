@@ -36,6 +36,8 @@ public struct WakeTimings: Hashable, Sendable {
     public var riseWindow: Duration
     /// How far back new speech is still read again, when what came before it was something else.
     public var lookBack: Duration
+    /// The longest sentence, with its name, read at a short pause. "Versailles, abre os ajustes do sistema" takes over 2.5 s.
+    public var pauseReach: Duration
     /// While a sound goes on, checks that find no name come at most once in this long, after `spareChecks` in a row.
     public var checkInterval: Duration
     public var spareChecks: Int
@@ -48,6 +50,7 @@ public struct WakeTimings: Hashable, Sendable {
         midSentence: Duration = .milliseconds(1_200),
         riseWindow: Duration = .milliseconds(2_500),
         lookBack: Duration = .milliseconds(3_500),
+        pauseReach: Duration = .milliseconds(3_500),
         checkInterval: Duration = .seconds(10),
         spareChecks: Int = 2
     ) {
@@ -58,6 +61,7 @@ public struct WakeTimings: Hashable, Sendable {
         self.midSentence = midSentence
         self.riseWindow = riseWindow
         self.lookBack = lookBack
+        self.pauseReach = pauseReach
         self.checkInterval = checkInterval
         self.spareChecks = spareChecks
     }
@@ -352,7 +356,7 @@ public struct WakeListeningMachine: Sendable {
     /// Whether the grammar does these words now, for what follows a name that only the sound had.
     private let actsAtOnce: @Sendable (String) -> Bool
     /// Whether a request may run at a short pause. Nil: none does, and no pause is read.
-    private let mayRunAtAPause: (@Sendable (String) -> Bool)?
+    private let mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)?
     /// The next order of a sentence still being said that may run, after those that did (`RequestAtAPause.mayRunAlready(in:after:)`).
     private let mayRunAlready: (@Sendable (String, [String]) -> String?)?
     /// Whether this computer is known to have been quiet since the voice began.
@@ -388,7 +392,7 @@ public struct WakeListeningMachine: Sendable {
         clock: any WakeClock = ContinuousWakeClock(),
         isOrder: (@Sendable (String) -> Bool)? = nil,
         actsAtOnce: (@Sendable (String) -> Bool)? = nil,
-        mayRunAtAPause: (@Sendable (String) -> Bool)? = nil,
+        mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)? = nil,
         mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil
     ) {
         self.mayRunAtAPause = mayRunAtAPause
@@ -615,7 +619,7 @@ public struct WakeListeningMachine: Sendable {
               recognition.heldSince == nil, !recognition.wasRise, recognition.pausesRead < 3 else { return false }
         let elapsed = clock.now - recognition.startedAt
         // The name alone is shorter, and most people pause after it.
-        return (recognition.inFollowUp || elapsed >= .seconds(1)) && elapsed <= timings.lookBack - .seconds(1)
+        return (recognition.inFollowUp || elapsed >= .seconds(1)) && elapsed <= (recognition.inFollowUp ? timings.lookBack - .seconds(1) : timings.pauseReach)
     }
 
     /// It was a pause: the sentence is read again from its first word, with what comes now.
@@ -630,14 +634,14 @@ public struct WakeListeningMachine: Sendable {
     /// The words before the pause. A whole request runs; anything else waits for the end, which then has nothing left to wait for.
     private mutating func readAtThePause(_ recognition: Recognition) -> [WakeEffect] {
         var recognition = recognition
-        var request = recognition.inFollowUp ? recognition.lastText : nil
+        var request = recognition.inFollowUp ? recognition.lastText : nil, isCalled = false
         if case .match(_, let asked) = detector.evaluate(recognition.lastText, isFinal: true) {
-            request = asked
+            (request, isCalled) = (asked, true)
             // Known from here on, however long it takes to be written again.
             if !recognition.inFollowUp { recognition.heardPhrase = true }
         }
         // A sound may have begun since.
-        if let request, isKnownToBeQuiet, mayRunAtAPause?(request) == true {
+        if let request, isKnownToBeQuiet, mayRunAtAPause?(request, isCalled) == true {
             recognition.endedBy = .pause
             let effects = conclude(recognition)
             for case .openVoiceMode(let call) in effects { ranAtAPause = (call, recognition.lastText) }
@@ -780,6 +784,13 @@ public struct WakeListeningMachine: Sendable {
         recognition.endedBy = reason
         phase = .recognizing(recognition)
         return [.finishRecognizer]
+    }
+
+    /// The same sentence is read again from its first word: the person went on after a pause, whether or not any of it was written
+    /// yet, or stopped in the middle of it.
+    var isReadAgain: Bool {
+        guard case .recognizing(let recognition) = phase else { return false }
+        return recognition.restOf == nil && (recognition.isBehind || recognition.unfinished != nil)
     }
 
     /// Read again after a pause, a sentence says nothing new until it is back where it was, or past what ran.

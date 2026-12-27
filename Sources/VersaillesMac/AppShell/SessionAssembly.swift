@@ -158,9 +158,10 @@ public struct SessionAssembly: Sendable {
     /// The confirmation preferences the gate reads at every step: the app's defaults in production, an
     /// in-memory store in tests (so no test reads the machine's settings).
     let confirmationPreferences: any ConfirmationPreferencesStore
-    /// Whether the Mac is playing sound: Core Audio in the app, a fixed answer in tests.
     private let controls: SystemControls
+    /// Whether the Mac is playing sound: Core Audio in the app, a fixed answer in tests.
     private let mediaPlayback: any MediaPlaybackProbing
+    private let sound: (any SoundLevelKeeping)?
 
     /// Replaces the microphone-permission question of the stop-only microphone when the audio does not come
     /// from a device (agent test mode with a recording).
@@ -176,9 +177,10 @@ public struct SessionAssembly: Sendable {
                 acceptsInput: @escaping @MainActor @Sendable (UserInputEvent, Point?) -> Bool = { _, _ in true },
                 confirmationPreferences: any ConfirmationPreferencesStore = UserDefaultsConfirmationPreferencesStore(),
                 mayOpenStopMicrophone: (@Sendable () -> Bool)? = nil,
-                mediaPlayback: any MediaPlaybackProbing = CoreAudioPlaybackProbe()) {
+                mediaPlayback: any MediaPlaybackProbing = CoreAudioPlaybackProbe(), sound: (any SoundLevelKeeping)? = nil) {
         self.controls = controls
         self.mediaPlayback = mediaPlayback
+        self.sound = sound
         self.mayOpenStopMicrophone = mayOpenStopMicrophone
         self.confirmationPreferences = confirmationPreferences
         let selected = observer ?? ScreenObserver(accessibilityReader: accessibility, screenSource: screen,
@@ -260,7 +262,7 @@ public struct SessionAssembly: Sendable {
             userActivity: filtered, gateContextEnrichmentProvider: gateEnrichment,
             diagnostics: { ShortcutTrace.log($0) }, frontWaiter: WorkspaceFrontApplicationWaiter(),
             newItemMenuProbe: AXNewItemMenuProbe(), stopListener: stopListener,
-            mediaPlayback: mediaPlayback, recentRequest: recentRequest,
+            mediaPlayback: mediaPlayback, sound: sound, recentRequest: recentRequest,
             measureVoice: { await VoiceInTheRoom.measure($0, at: $1) }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
             openApplications: WorkspaceOpenApplications(), applications: applications,
             clipboardChanges: { NSPasteboard.general.changeCount }),

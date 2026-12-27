@@ -10,11 +10,13 @@ public struct RequestAtAPause: Sendable {
         case nothing
         /// `continues`: as `Transcript.continuesLastAction`.
         case request(String, continues: Bool)
+        /// What ran is taken back first, and then this is asked as if nothing had run.
+        case instead(String)
     }
 
-    private let fastPath: FastPathEngine
+    let fastPath: FastPathEngine
     private let applicationNames: @Sendable () -> [String]
-    private let locale: String
+    let locale: String
 
     public init(fastPath: FastPathEngine, applicationNames: @escaping @Sendable () -> [String], locale: String) {
         self.fastPath = fastPath
@@ -24,8 +26,14 @@ public struct RequestAtAPause: Sendable {
 
     /// Whether `request` may run at the pause: one clause that no other name or number goes on from, which only moves the screen, pauses
     /// what plays, or opens an app, which goes again if they then say "não, o Safari" (``OpeningTakenBack``).
-    public func mayRun(_ request: String) -> Bool {
+    public func mayRun(_ request: String) -> Bool { opensOrMoves(request, opensSystemTools: false) }
+
+    /// The same, and with the name also what only it lets run (``isWholeOrder(_:)``). Without the name, what is heard may be a talk.
+    public func mayRun(_ request: String, isCalled: Bool) -> Bool { mayRun(request) || isCalled && isWholeOrder(request) }
+
+    func opensOrMoves(_ request: String, opensSystemTools: Bool) -> Bool {
         var live = coordinator()
+        live.opensSystemTools = opensSystemTools
         let requests = live.atThePause(transcript(request))
         guard requests.count == 1, live.hasReadEverything, case .immediate = requests[0].kind,
               !SpokenSentence.stopsInTheMiddle(request) else { return false }
@@ -95,11 +103,18 @@ public struct RequestAtAPause: Sendable {
         return live.atThePause(transcript(order)).first?.clause == .open || OpeningTakenBack.application(in: order, locale, fastPath) != nil
     }
 
+    /// The words of `sentence` after `done`, when it was written the same again.
+    public func wordsLeft(after done: String, in sentence: String) -> String? {
+        let known = LiveSpeechTokens(done).words, said = LiveSpeechTokens(sentence)
+        return said.words.starts(with: known) && said.words.count > known.count ? said.text(from: known.count) : nil
+    }
+
     /// What is left of `sentence`, read again from its first word, once `done` ran at a pause of it. `opened`: the app it asked for
     /// did come to the front.
     public func rest(of done: String, in sentence: String, opened: Bool = true) -> Rest {
         // The recognizer ends with a full stop whatever it hears before a pause.
         let done = done.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,;:!?…")))
+        if !mayRun(done), isWholeOrder(done) { return rest(after: done, in: sentence, opened: opened) }
         let known = LiveSpeechTokens(done).words, said = LiveSpeechTokens(sentence).words
         // "… por favor": bringing the app again would do no harm, and nothing either.
         if said.starts(with: known), said.dropFirst(known.count).allSatisfy(LiveSpeechCoordinator.softWords.contains) { return .nothing }

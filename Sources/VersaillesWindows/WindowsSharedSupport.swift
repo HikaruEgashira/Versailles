@@ -222,7 +222,7 @@ public struct SystemSoundOutput: SoundOutput {
     }
 
     public func isMuted(_ output: String) -> Bool { versailles_win_output_muted(output) != 0 }
-    public func unmute(_ output: String) -> Bool { versailles_win_unmute_output(output) != 0 }
+    public func setMuted(_ isMuted: Bool, of output: String) -> Bool { versailles_win_set_output_muted(output, isMuted ? 1 : 0) != 0 }
 }
 
 // MARK: - Browser history

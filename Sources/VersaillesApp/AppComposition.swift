@@ -153,7 +153,7 @@ final class AppComposition {
         acceptsInput: { [weak overlay] event, point in
             overlay?.shouldInterrupt(for: event, mouseDown: point) ?? true
         },
-        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone))
+        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), sound: listeningVolume)
 
     private func systemControls() -> SystemControls {
         var controls = SystemControls.mac(volume: listeningVolume)
@@ -452,6 +452,8 @@ final class AppComposition {
             return HeardVoice.opensOrClosesByName($0, fastPath: local, locale: WakeSettings.recognizerLocale())
         }
         controller.isItsTargetHere = isItsTargetHere
+        controller.isAnswerToTheLastRequest = { [weak self] in self?.lastTurnDid?.isAnswered(by: $0) == true }
+        controller.takeBackTheLastRequest = { [weak self] in await self?.lastTurnDid?.takeBack() ?? false }
         controller.measure = { await VoiceInTheRoom.measure(inTheWindow: $0) }
         controller.measureBySound = { VoiceInTheRoom.measureBySound(inTheWindow: $0) }
         // Measured: only the local model writes the whole request then. Apple's writes half of it, and half a request done is
