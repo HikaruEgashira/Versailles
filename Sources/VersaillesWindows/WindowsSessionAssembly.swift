@@ -226,7 +226,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         await stopMicrophoneTest()
         await voice.microphone.stop()
         await listening.closeIfUnused()
-        await currentSession()?.interrupt(source: .safety)
+        await currentSession()?.interrupt(for: ScreenOutOfReach.now() ?? .locked)
     }
 
     /// Reloads `ProvidersConfiguration` and rebuilds the running session so

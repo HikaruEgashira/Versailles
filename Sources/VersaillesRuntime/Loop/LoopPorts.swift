@@ -633,6 +633,8 @@ public protocol StepExecutor: Sendable {
     ) async -> ActionExecutionResult
     /// Returns once no drawn cursor is left from an earlier step: asked before the safety check of the next one.
     func pointerGone() async
+    /// Why nothing on the screen can be reached now, or nil: asked before a question that only somebody at it can answer.
+    var outOfReach: ScreenOutOfReach? { get }
     /// The executor draws the trip itself, so the overlay need not draw another pointer.
     var drawsPointer: Bool { get }
     /// Where the pointer is and what the screens show, to choose where a scroll goes.
@@ -723,6 +725,7 @@ public extension StepExecutor {
     }
 
     func pointerGone() async {}
+    var outOfReach: ScreenOutOfReach? { nil }
     var drawsPointer: Bool { false }
 
     func pointerSurroundings() async -> PointerSurroundings { PointerSurroundings() }
@@ -744,7 +747,9 @@ public extension StepExecutor {
     func selectAgain(_ before: FieldText, in field: ScreenElement) async {}
 }
 
-extension ActionExecutor: StepExecutor {}
+extension ActionExecutor: StepExecutor {
+    public var outOfReach: ScreenOutOfReach? { input.outOfReach }
+}
 
 /// The microphone opened only to hear a stop phrase, or a change of direction, while a continuous action runs.
 ///

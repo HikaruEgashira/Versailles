@@ -1158,6 +1158,15 @@ public actor SessionCoordinator {
     /// `keepsMicrophone`: the person is still holding the shortcut and talking (a stop said in the middle of a held
     /// request). The microphone and the recognizer belong to that hold, so they stay open; only the turn stops.
     public func interrupt(source: InterruptSource, keepsMicrophone: Bool = false) async {
+        await interrupt(source: source, keepsMicrophone: keepsMicrophone, saying: Self.interruptDetail(for: source))
+    }
+
+    /// The person left because the screen is out of reach: what stops says so, in the words of every other refusal for it.
+    public func interrupt(for reason: ScreenOutOfReach) async {
+        await interrupt(source: .safety, keepsMicrophone: false, saying: reason.message())
+    }
+
+    private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String) async {
         endVerification()
         guard isInterruptibleState || activeTurnTask != nil else { return }
         // Idempotency under concurrency: the first interrupt marks the bumped generation
@@ -1218,7 +1227,7 @@ public actor SessionCoordinator {
         diagnose("interrupted source=\(source.rawValue) reason=\(wasActive ? "duringTurn" : "idle")")
         // Publish interruption and switch state before awaiting slow teardown so UI reflects it immediately.
         await dependencies.eventBus.publish(.interrupted(source))
-        await transition(to: .interrupted, detail: Self.interruptDetail(for: source))
+        await transition(to: .interrupted, detail: detail)
 
         let stopVoiceTask = Task {
             await self.dependencies.voice.stopSpeaking()
@@ -1581,6 +1590,9 @@ public actor SessionCoordinator {
         if transcript.isFinal { (openingToTakeBack, openingBefore) = (openingBefore.map { (transcript.id, $0) }, nil) }
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("turn dropped: session is not present")
+            // Whoever delivered the words may show "Thinking" already (the bar of Windows does as it sends them), and no
+            // state of a turn follows to take it down.
+            if transcript.isFinal, state == .idle { await dependencies.overlay.hide() }
             return
         }
         if !transcript.isFinal {
@@ -7529,6 +7541,8 @@ public actor SessionCoordinator {
             async let hasChanged = watchFields(of: sending)
             // What it deletes is found again by itself, below: the name that a gallery shows over the one chosen is no dialog that answers for it.
             let dialog = deleted != nil ? nil : dialogAsked(by: step, on: approvedTarget, in: gateContext.snapshot, isSending: sending != nil), askedAt = timeSource.now()
+            // Behind the lock or a permission window, a question is one that nobody sees.
+            if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
             let outcome = if let sending, sending.message != nil, sending == approved { ConfirmationOutcome.approved } else {
                 await runConfirmation(
                     request: asked,

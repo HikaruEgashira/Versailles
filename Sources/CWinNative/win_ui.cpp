@@ -3352,6 +3352,29 @@ int versailles_win_ui_stop(void* handle, uint32_t wait_ms) {
     return 1;
 }
 
+int versailles_win_ui_pill_line_width(const char* detail_utf8, int* room) {
+    GdiplusStartupInput input{};
+    input.GdiplusVersion = 1;
+    ULONG_PTR token = 0;
+    if (GdiplusStartup(&token, &input, nullptr) != Ok) return -1;
+    int width = -1;
+    {
+        LayeredSurface scratch;
+        if (scratch.create(8, 8)) {
+            Graphics g(scratch.memDC);
+            PillFonts fonts(1);
+            // The pill of a request that stopped, with more words than it can hold: its line is as wide as it gets.
+            auto e = std::make_unique<UiEngine>();
+            e->pillState = 6;
+            e->pillDetail = std::string(1000, 'x');
+            *room = static_cast<int>(computePillLayout(e.get(), g, fonts, 1).textW);
+            width = static_cast<int>(std::ceil(measureText(g, wideFromUtf8(detail_utf8 ? detail_utf8 : ""), fonts.detail, 10000).Width));
+        }
+    }
+    GdiplusShutdown(token);
+    return width;
+}
+
 void versailles_win_ui_overlay_show(void* handle, int state_code, const char* title_utf8, const char* detail_utf8, int hold_ms) {
     UiEngine* e = static_cast<UiEngine*>(handle);
     if (!e) return;
