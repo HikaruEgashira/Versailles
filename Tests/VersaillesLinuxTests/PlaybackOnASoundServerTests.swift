@@ -175,7 +175,7 @@ struct PlaybackOnASoundServerTests {
         let other = try Output("other"), room = try Output("room"), microphone = try CaptureOnASoundServerTests.Microphone("one", hears: 0)
         try microphone.choose()
         let told = Told()
-        let calls = versailles_linux_audio_calls(on_open: { _ in }, on_block: { _, _, _, _, _, elsewhere, _, context in
+        let calls = versailles_linux_audio_calls(on_open: { _ in }, on_block: { _, _, _, _, _, _, elsewhere, _, context in
             Unmanaged<Told>.fromOpaque(context!).takeUnretainedValue().elsewhere.withLock { $0 = elsewhere != 0 }
         }, on_moved: { _, _ in }, on_end: { _, _ in })
         let input = withUnsafePointer(to: calls) { versailles_linux_audio_input_start($0, Unmanaged.passUnretained(told).toOpaque()) }
@@ -202,6 +202,44 @@ struct PlaybackOnASoundServerTests {
         versailles_win_audio_input_stop(input)
         try microphone.unplug()
         for output in [room, other] { try output.unplug() }
+    }
+
+    @Test("The microphone knows what came out while somebody spoke, and that ends as soon as the sound is silenced")
+    func cameOut() async throws {
+        let room = try Output("room"), one = try CaptureOnASoundServerTests.Microphone("one", hears: 0), microphone = RoomMicrophone()
+        try one.choose()
+        let opened = microphone.start(rate: 16_000, channels: 1, onChunk: { _, _, _, _, _, _, _ in }, onError: { _, _, _ in },
+                                      context: Unmanaged.passUnretained(microphone).toOpaque())
+        let id = try #require(opened)
+        /// As of a word that lasted half a second and ended just now.
+        func came() -> Bool? {
+            let now = WindowsAudioInput.hostTimeNanos() - 200_000_000
+            return microphone.played?.cameOut(from: now - 500_000_000, to: now)
+        }
+        try await eventually("nothing plays") { came() == false }
+        let music = try Program.plays(0.3)
+        try await eventually("it plays") { came() == true }
+        try await Task.sleep(for: .seconds(1))
+        #expect(came() == true)
+        let silenced = ContinuousClock.now
+        _ = try pactl("set-sink-volume", room.name, "0%")
+        try await eventually("it is silenced") { came() == false }
+        let took = ContinuousClock.now - silenced
+        #expect(took > .milliseconds(900) && took < .milliseconds(2_500), "\(took)")
+        _ = try pactl("set-sink-volume", room.name, "50%")
+        try await eventually("it is back") { came() == true }
+        // The music plays on, and the server takes away what it was listened to with.
+        let listened = try pactl("list", "source-outputs").components(separatedBy: "Source Output #").first { $0.contains("\"Own sound\"") }
+        let number = try #require(listened?.split(separator: "\n").first { $0.contains("object.id = ") }?.filter(\.isNumber))
+        let destroys = try Process.run(URL(fileURLWithPath: "/usr/bin/pw-cli"), arguments: ["destroy", number])
+        destroys.waitUntilExit()
+        try await eventually("nobody knows what plays") { came() == nil }
+        music.end()
+        try await eventually("it ended") { came() == false }
+        try await lists(0)
+        microphone.stop(id)
+        try one.unplug()
+        try room.unplug()
     }
 
     @Test("An output taken to nothing comes back with each side as loud as it was")

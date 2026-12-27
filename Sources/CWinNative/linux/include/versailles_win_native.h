@@ -113,9 +113,10 @@ int versailles_linux_voice_say(void* handle, const int64_t* sounds, size_t count
 void versailles_linux_voice_unload(void* handle);
 // 256 samples of the microphone, in one channel of 16 kHz, and what the computer played some moments before their echo, before
 // the volume of the loudspeaker: NULL when it did not come. `loudspeaker`: another number each time it is listened to again, 0
-// while nothing plays through any. `elsewhere`: something else comes out in the room through another output, and is not in them.
+// while nothing plays through any. `comes_out`: what is sent to it is heard in the room: not for some seconds of silence more that
+// it is still listened to, and with no sound of it to compare nobody knows what. `elsewhere`: something else comes out in the room through another output, and is not in them.
 typedef void (*versailles_linux_audio_compared_callback)(const int16_t* heard, const float* left, const float* right, float volume,
-                                                         int loudspeaker, int elsewhere, uint64_t ended_at, void* context);
+                                                         int loudspeaker, int comes_out, int elsewhere, uint64_t ended_at, void* context);
 // From one thread, in this order. All are given.
 typedef struct {
     // It opened. The sound follows, and may take a while.

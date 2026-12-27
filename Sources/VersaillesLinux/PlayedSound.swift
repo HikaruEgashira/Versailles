@@ -20,13 +20,19 @@ final class PlayedSound: @unchecked Sendable {
     /// When something last came out in the room that is not in the reference.
     private let elsewhere = Mutex<UInt64?>(nil)
 
+    /// A time with sound in the room, or with none, as far as was known of every block in it.
+    private struct Stretch { var from: UInt64, to: UInt64, hasSound: Bool }
+    /// The last minute, the oldest first. Of what is in no stretch nobody knows.
+    private let stretches = Mutex<[Stretch]>([])
+
     /// One block of the microphone, and what comes out for it: itself with nothing playing, and otherwise one of some blocks
-    /// before, clean, with the moment it was heard. `reference`, `volume`, `loudspeaker`, `elsewhere` and `endedAt`:
+    /// before, clean, with the moment it was heard. `reference`, `volume`, `loudspeaker`, `comesOut`, `elsewhere` and `endedAt`:
     /// ``versailles_linux_audio_compared_callback``.
     func take(_ heard: UnsafeBufferPointer<Int16>, reference: (left: [Float], right: [Float])?, volume: Float, loudspeaker: Int,
-              elsewhere: Bool = false, endedAt: UInt64) -> (samples: [Float], endedAt: UInt64) {
+              comesOut: Bool, elsewhere: Bool = false, endedAt: UInt64) -> (samples: [Float], endedAt: UInt64) {
         let samples = heard.map { Float($0) / 32_768 }
         if elsewhere { self.elsewhere.withLock { $0 = endedAt } }
+        note(!comesOut ? elsewhere : elsewhere ? true : reference.map { ($0.left + $0.right).contains { $0 != 0 } }, endedAt: endedAt)
         guard loudspeaker != 0 else {
             return (finish().samples + samples, endedAt)
         }
@@ -39,6 +45,34 @@ final class PlayedSound: @unchecked Sendable {
         self.speech = speech
         inside.append(endedAt)
         return out(speech.take(.init(microphone: samples, reference: reference, referenceWorks: hasPlayed, volume: volume)))
+    }
+
+    /// `hasSound`: nil when something is sent to the loudspeaker and what it is did not come.
+    private func note(_ hasSound: Bool?, endedAt: UInt64) {
+        guard let hasSound else { return }
+        let from = endedAt - min(endedAt, Self.length)
+        stretches.withLock {
+            if let last = $0.last, last.hasSound == hasSound, last.to <= endedAt, last.to + Self.hole >= from {
+                $0[$0.count - 1].to = endedAt
+            } else {
+                $0.append(Stretch(from: from, to: endedAt, hasSound: hasSound))
+            }
+            $0.removeAll { $0.to + Self.kept < endedAt }
+        }
+    }
+
+    /// Whether something this computer played was heard in the room between two moments of `WindowsAudioInput.hostTimeNanos`, be it
+    /// for a part of that time. Nil when nobody knows: the microphone was closed, or it is not known what played.
+    func cameOut(from start: UInt64, to end: UInt64) -> Bool? {
+        stretches.withLock { stretches in
+            if stretches.contains(where: { $0.hasSound && $0.from < end && $0.to + Self.trail > start }) { return true }
+            var known = start
+            for stretch in stretches where stretch.to > start && stretch.from < end {
+                guard stretch.from <= known + Self.hole else { return nil }
+                known = max(known, stretch.to)
+            }
+            return known > start && known + Self.hole >= end ? false : nil
+        }
     }
 
     /// What is still in it, when nothing more comes.
@@ -96,4 +130,13 @@ final class PlayedSound: @unchecked Sendable {
     private static let margin = 0.2
     /// What it left in the room may still be heard, and the moment of a word is not exact.
     private static let echo: UInt64 = 1_000_000_000
+
+    /// How long a block is.
+    private static let length = UInt64(block) * 1_000_000_000 / 16_000
+    /// The question a "yes" answers was on the screen for less than this.
+    private static let kept: UInt64 = 60_000_000_000
+    /// Shorter than any word.
+    private static let hole: UInt64 = 100_000_000
+    /// What was sent to a loudspeaker still comes out for this long after it was silenced, and the slowest ones take half a second.
+    private static let trail: UInt64 = 500_000_000
 }

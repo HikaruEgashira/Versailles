@@ -507,6 +507,8 @@ typedef struct {
     int64_t quiet_since;
     float volume;
     int loudspeaker;
+    // Something is sent to the output in use, and it makes its sound heard in the room.
+    int comes_out;
     // Something comes out in the room through another output, and is not in what is compared.
     int elsewhere;
     // What played and waits for its echo, and what was heard and waits for what played.
@@ -553,7 +555,7 @@ static int is_heard_elsewhere(Server *server, const Sounds *sounds, const Output
 // The oldest that waits goes on.
 static void go_on(Input *input, Played *played, int is_compared) {
     input->calls.on_block(played->heard, is_compared ? played->left : NULL, is_compared ? played->right : NULL, played->volume,
-                    played->stream ? played->loudspeaker : 0, played->elsewhere, played->ended[0], input->context);
+                    played->stream ? played->loudspeaker : 0, played->comes_out, played->elsewhere, played->ended[0], input->context);
     if (is_compared) {
         played->played -= BLOCK;
         memmove(played->left, played->left + BLOCK, played->played * sizeof(float));
@@ -584,7 +586,8 @@ static void look_at_what_plays(Server *server, Played *played) {
     if (defaults.sink[0]) finish(server, pa_context_get_sink_info_by_name(server->context, defaults.sink, on_sink, &output));
     played->elsewhere = is_heard_elsewhere(server, &sounds, &output);
     const float volume = output.found && !is_at_zero(&output) ? (float)pa_sw_volume_to_linear(pa_cvolume_max(&output.volume)) : 0;
-    if (!(volume > 0) || output.headphones) {
+    played->comes_out = volume > 0 && !output.headphones;
+    if (!played->comes_out) {
         if (played->stream && !played->quiet_since) played->quiet_since = now_ms();
         return;
     }

@@ -59,10 +59,10 @@ final class RoomMicrophone: @unchecked Sendable {
             }
         }
 
-        func hear(_ heard: UnsafePointer<Int16>, _ reference: (left: [Float], right: [Float])?, volume: Float, loudspeaker: Int, elsewhere: Bool,
-                  endedAt: UInt64) {
+        func hear(_ heard: UnsafePointer<Int16>, _ reference: (left: [Float], right: [Float])?, volume: Float, loudspeaker: Int, comesOut: Bool,
+                  elsewhere: Bool, endedAt: UInt64) {
             let out = played.take(UnsafeBufferPointer(start: heard, count: PlayedSound.block), reference: reference, volume: volume,
-                                  loudspeaker: loudspeaker, elsewhere: elsewhere, endedAt: endedAt)
+                                  loudspeaker: loudspeaker, comesOut: comesOut, elsewhere: elsewhere, endedAt: endedAt)
             tell(out, holdsSound: loudspeaker != 0)
         }
 
@@ -159,10 +159,10 @@ final class RoomMicrophone: @unchecked Sendable {
 
     private static let calls = versailles_linux_audio_calls(
         on_open: { opening($0!).opened() },
-        on_block: { heard, left, right, volume, loudspeaker, elsewhere, endedAt, context in
+        on_block: { heard, left, right, volume, loudspeaker, comesOut, elsewhere, endedAt, context in
             func block(_ samples: UnsafePointer<Float>) -> [Float] { Array(UnsafeBufferPointer(start: samples, count: PlayedSound.block)) }
             opening(context!).hear(heard!, left.flatMap { left in right.map { (block(left), block($0)) } }, volume: volume,
-                                   loudspeaker: Int(loudspeaker), elsewhere: elsewhere != 0, endedAt: endedAt)
+                                   loudspeaker: Int(loudspeaker), comesOut: comesOut != 0, elsewhere: elsewhere != 0, endedAt: endedAt)
         },
         on_moved: { lost, _ in WindowsTrace.log("microphone: another one, \(lost / 1_000_000) ms heard by neither") },
         on_end: { code, context in Unmanaged<Opening>.fromOpaque(context!).takeRetainedValue().end(code) })
