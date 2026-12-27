@@ -178,7 +178,8 @@ void versailles_win_audio_output_close(void* handle);
 
 // --- Parakeet: speech to text on this computer ------------------------------
 // folder_utf8 holds the model and the sherpa-onnx engine. NULL when it cannot be loaded. Takes 2-3 s.
-void* versailles_win_parakeet_load(const char* folder_utf8, int threads);
+// Above 0, blank_penalty makes it write a word more readily where it would write nothing.
+void* versailles_win_parakeet_load(const char* folder_utf8, int threads, float blank_penalty);
 // Exception code from the last failed load (e.g. 0xC000001D when an instruction like AVX is missing), or 0.
 uint32_t versailles_win_parakeet_last_fault(void);
 // The words in mono samples from -1 to 1, or NULL when it failed. One call at a time. Release with versailles_win_free.

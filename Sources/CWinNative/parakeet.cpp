@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -45,7 +46,7 @@ struct CurrentFolder {
 };
 
 // The start of SherpaOnnxOfflineRecognizerConfig (sherpa-onnx/c-api/c-api.h, Apache 2.0). It changes between
-// versions, so no other version of the engine is accepted.
+// versions, so no other version of the engine is accepted. In the ones known, `blank_penalty` is at byte 576.
 struct RecognizerConfig {
     int32_t sampleRate, featureSize;
     const char *encoder, *decoder, *joiner;
@@ -56,8 +57,11 @@ struct RecognizerConfig {
     const char* tokens;
     int32_t threads, debug;
     const char *provider, *modelType;
-    void* rest[128]; // other models and decoding options, larger than the real one: zero is the engine's default
+    void* otherModels[55]; // and decoding options: zero is the engine's default
+    float blankPenalty;
+    void* rest[64]; // larger than the real one, all zero too
 };
+static_assert(offsetof(RecognizerConfig, blankPenalty) == 576);
 
 // Prefix of SherpaOnnxOfflineRecognizerResult (sherpa-onnx 1.12.36/1.12.37 c-api.h, Apache 2.0).
 struct Result {
@@ -293,7 +297,7 @@ bool find(HMODULE library, const char* name, F& function) {
 
 } // namespace
 
-void* versailles_win_parakeet_load(const char* folder_utf8, int threads) {
+void* versailles_win_parakeet_load(const char* folder_utf8, int threads, float blank_penalty) {
     gLastFault.store(0, std::memory_order_relaxed);
     try {
         if (!folder_utf8 || folder_utf8[0] == '\0') return nullptr;
@@ -333,6 +337,7 @@ void* versailles_win_parakeet_load(const char* folder_utf8, int threads) {
             config.threads = threads > 0 ? threads : 1;
             config.provider = "cpu";
             config.modelType = "nemo_transducer";
+            config.blankPenalty = blank_penalty;
             if (current->changed) {
                 safeCreateRecognizer(create, &config, &engine.recognizer, &faultCode);
             }

@@ -291,6 +291,541 @@ import VersaillesRuntime
         await session.cancel()
     }
 
+    // MARK: Past three minutes
+
+    private static let second = 16_000
+
+    /// As loud as a voice, the same every time, with nearly nothing for 0.4 s from each of the seconds in `pauses`.
+    private static func voice(seconds: Double, pauses: [Double] = [], rate: Int = second) -> [Float] {
+        var state: UInt64 = 88_172_645_463_325_252
+        var samples = (0..<Int(seconds * Double(rate))).map { _ in
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            return (Float(state % 2_001) / 1_000 - 1) * 0.2
+        }
+        for pause in pauses where pause + 0.4 < seconds {
+            for index in Int(pause * Double(rate))..<Int((pause + 0.4) * Double(rate)) { samples[index] *= 0.01 }
+        }
+        return samples
+    }
+
+    /// The engine over `given`, which gets the samples of every reading. `answer`: what the model says of one, by its number.
+    /// `second`: the same for the second engine; without it, that one fails. `wholeSeconds`: nil is what the app has.
+    private static func engine(
+        _ given: Locked<[[Float]]>, state: FakeNativeState = FakeNativeState(),
+        keepLoaded: Bool = true, words: PersonalWords = PersonalWords(), wholeSeconds: Int? = 30, folder: String = "fake-long",
+        answer: @escaping @Sendable (_ reading: Int, _ samples: [Float]) -> WindowsParakeet.NativeResult? = { _, samples in
+            .init(text: "w\(samples.count)", confidence: 0.9, wordMarks: [0, samples.count], wordMinLogProbs: [-0.01])
+        },
+        second: @escaping @Sendable (_ reading: Int, _ samples: [Float]) -> WindowsParakeet.NativeResult? = { _, _ in nil },
+        verify: (@Sendable () -> Bool)? = nil, onLoadFailed: (@Sendable () -> Void)? = nil
+    ) -> WindowsParakeet {
+        var hooks = state.hooks
+        hooks.read = { engine, samples, _ in
+            let reading = given.update { $0.append(samples); return $0.count - 1 }
+            return engine == state.second ? second(reading, samples) : answer(reading, samples)
+        }
+        let folder = URL(fileURLWithPath: folder)
+        guard let wholeSeconds else { return WindowsParakeet(folder: folder, keepLoaded: { true }, personalWords: { words }, hooks: hooks) }
+        return WindowsParakeet(folder: folder, wholeSeconds: wholeSeconds, keepLoaded: { keepLoaded },
+                               personalWords: { words }, verify: verify, onLoadFailed: onLoadFailed, hooks: hooks)
+    }
+
+    /// `partials`: up to 30 s, as in the app. Without them every reading before the release is a piece read ahead.
+    private static func session(_ engine: WindowsParakeet, partials: Bool = false) -> ParakeetSpeechSession {
+        var policy = ParakeetPartialPolicy.standard
+        if !partials {
+            policy.maximumAudio = .zero
+            // No rest between two pieces: it is counted in sound still to come.
+            policy.loadFactor = 0
+        }
+        return ParakeetSpeechSession(locale: "pt-BR", format: floats, providerID: "windows-parakeet", inference: engine, partials: policy)
+    }
+
+    private static let floats = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmFloat32)
+
+    /// One second at a time.
+    private static func say(_ audio: ArraySlice<Float>, to session: any SpeechToTextSession) async throws {
+        for start in stride(from: audio.startIndex, to: audio.endIndex, by: second) {
+            let data = audio[start..<min(audio.endIndex, start + second)].withUnsafeBytes { Data($0) }
+            try await session.append(AudioChunk(format: floats, data: data, hostTimeNanos: UInt64(start + second) * 62_500))
+        }
+    }
+
+    /// Until `came`; meanwhile the session looks again at what is due. An empty chunk also says when the audio so far ended: `said` samples.
+    private static func wait(_ session: any SpeechToTextSession, said: Int, until came: () -> Bool) async throws {
+        for turn in 0..<20_000 where turn == 0 || !came() {
+            try await session.append(AudioChunk(format: floats, data: Data(), hostTimeNanos: UInt64(said) * 62_500))
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        try #require(came())
+    }
+
+    private static func finals(_ session: any SpeechToTextSession) async throws -> [Transcript] {
+        await session.cancel()
+        return try await session.transcripts.reduce(into: []) { if $1.isFinal { $0.append($1) } }
+    }
+
+    @Test(arguments: [29.0, 100, 180])
+    func upToThreeMinutesIsOneReadingOfTheSameSamplesAtTheRelease(seconds: Double) async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState(), audio = Self.voice(seconds: seconds, pauses: [5, 21, 47])
+        // All the sound after the last word has no words.
+        let session = Self.session(Self.engine(given, state: state, wholeSeconds: nil) { _, _ in
+            .init(text: "um  dois", confidence: 0.7, wordMarks: [8, 16, 24], wordMinLogProbs: [-0.01, -0.01])
+        })
+        try await Self.say(audio[...], to: session)
+        var looks = 0
+        try await Self.wait(session, said: audio.count) { looks += 1; return looks > 20 }
+        #expect(given.value.isEmpty)
+        try await session.finishInput()
+        #expect(given.value == [audio] && state.secondLoads == 0)
+        let final = try #require(try await Self.finals(session).first)
+        #expect(final.text == "um  dois" && final.confidence == 0.7 && final.wordTimes == [8, 16, 24].map { $0 * 62_500 })
+    }
+
+    @Test func pastThreeMinutesThePiecesAreReadFromTheStartWhileThePersonSpeaks() async throws {
+        let given = Locked<[[Float]]>([]), audio = Self.voice(seconds: 185, pauses: [24, 47])
+        let session = Self.session(Self.engine(given, wholeSeconds: nil))
+        try await Self.say(audio[..<(180 * Self.second)], to: session)
+        #expect(given.value.isEmpty)
+        try await Self.say(audio[(180 * Self.second)...], to: session)
+        try await Self.wait(session, said: audio.count) { given.value.joined().count >= audio.count - 30 * Self.second }
+        let ahead = given.value
+        #expect((24.0...24.4).contains(Double(ahead[0].count) / Double(Self.second)))
+        try await session.finishInput()
+        #expect(given.value.count == ahead.count + 1 && Array(given.value.joined()) == audio)
+        await session.cancel()
+    }
+
+    @Test("a long one is read in pieces cut where it is quiet, each sample once", arguments: [8_000, 16_000])
+    func longAudioIsCutAtThePauses(rate: Int) async throws {
+        let given = Locked<[[Float]]>([]), engine = Self.engine(given)
+        let audio = Self.voice(seconds: 70, pauses: [5, 24, 40, 47], rate: rate).map { ($0 * 32_768).rounded() / 32_768 }
+        let format = AudioFormat(sampleRate: Double(rate), channelCount: 1, encoding: .pcmInt16)
+        _ = try await engine.words(in: [Self.chunk(audio.map { Int16($0 * 32_768) }, format: format)])
+        #expect(Array(given.value.joined()) == audio)
+        let ends = given.value.reduce(into: [0]) { $0.append($0.last! + $1.count) }.dropFirst().map { Double($0) / Double(rate) }
+        try #require(ends.count == 3)
+        #expect((24...24.4).contains(ends[0]) && (47...47.4).contains(ends[1]) && ends[2] == 70)
+    }
+
+    @Test func withoutAPauseNoPieceIsLongerThanThirtySecondsNorShorterThanOne() async throws {
+        for seconds in [30.001, 61, 125] {
+            let given = Locked<[[Float]]>([]), audio = Self.voice(seconds: seconds)
+            _ = try await Self.engine(given).read(audio)
+            #expect(Array(given.value.joined()) == audio)
+            #expect(given.value.count > 1 && given.value.allSatisfy { (Self.second...30 * Self.second).contains($0.count) })
+        }
+    }
+
+    @Test func inExactSilenceTheCutKeepsAwayFromTheWordsOnBothSides() async throws {
+        // Speech up to 22 s and again from 26 s: every 0.3 s between them is as quiet as the others.
+        var audio = Self.voice(seconds: 40)
+        for index in 22 * Self.second..<26 * Self.second { audio[index] = 0 }
+        let given = Locked<[[Float]]>([])
+        _ = try await Self.engine(given).read(audio)
+        #expect(given.value.count == 2 && Array(given.value.joined()) == audio)
+        #expect(abs(Double(given.value[0].count) / Double(Self.second) - 24) < 0.02)
+    }
+
+    @Test func piecesAreReadBeforeTheReleaseAndTheFinalReadsOnlyTheRest() async throws {
+        let given = Locked<[[Float]]>([]), session = Self.session(Self.engine(given)), audio = Self.voice(seconds: 70, pauses: [24, 47])
+        try await Self.say(audio[..<(31 * Self.second)], to: session)
+        try await Self.wait(session, said: 31 * Self.second) { given.value.count == 1 }
+        try await Self.say(audio[(31 * Self.second)...], to: session)
+        try await Self.wait(session, said: audio.count) { given.value.count == 2 }
+        try await session.finishInput()
+        #expect(given.value.count == 3 && Array(given.value.joined()) == audio)
+        let whole = try await Self.engine(Locked([])).read(audio)
+        let final = try #require(try await Self.finals(session).first)
+        #expect(final.text == whole.text && final.confidence == whole.confidence)
+        #expect(final.wordTimes == whole.wordMarks.map { UInt64($0) * 62_500 })
+    }
+
+    @Test func inTheAppThePartialsEndAndThePiecesBegin() async throws {
+        let given = Locked<[[Float]]>([]), audio = Self.voice(seconds: 40, pauses: [24])
+        let session = try await WindowsParakeetProvider(inference: Self.engine(given), reserve: nil)
+            .makeSession(locale: "pt-BR", format: Self.floats)
+        try await Self.say(audio[..<(31 * Self.second)], to: session)
+        // The partials end at whole seconds.
+        try await Self.wait(session, said: 31 * Self.second) { given.value.last.map { $0.count % Self.second != 0 } ?? false }
+        let before = given.value
+        try await Self.say(audio[(31 * Self.second)...], to: session)
+        try await session.finishInput()
+        #expect(given.value.count == before.count + 1)
+        #expect(try #require(before.last) + #require(given.value.last) == audio)
+        #expect(try await Self.finals(session).count == 1)
+    }
+
+    @Test func aPieceBeingReadAtTheReleaseIsNotReadAgain() async throws {
+        let given = Locked<[[Float]]>([]), gate = DispatchSemaphore(value: 0), audio = Self.voice(seconds: 40, pauses: [24])
+        let session = Self.session(Self.engine(given) { reading, _ in
+            if reading == 0 { gate.wait() }
+            return .init(text: "p\(reading)", confidence: nil, wordMarks: [], wordMinLogProbs: nil)
+        })
+        try await Self.say(audio[...], to: session)
+        try await Self.wait(session, said: audio.count) { given.value.count == 1 }
+        let release = Task { try await session.finishInput() }
+        // Once the release has begun, no more sound is taken.
+        let silence = AudioChunk(format: Self.floats, data: Data(), hostTimeNanos: UInt64(audio.count) * 62_500)
+        await pollWhile { (try? await session.append(silence)) != nil }
+        await #expect(throws: VersaillesError.self) { try await session.append(silence) }
+        gate.signal()
+        try await release.value
+        #expect(given.value.count == 2 && Array(given.value.joined()) == audio)
+        #expect(try await Self.finals(session).map(\.text) == ["p0 p1"])
+    }
+
+    @Test func aPieceThatFailsAheadIsReadByTheFinal() async throws {
+        let given = Locked<[[Float]]>([]), audio = Self.voice(seconds: 40, pauses: [24])
+        let session = Self.session(Self.engine(given) { reading, _ in
+            reading == 0 ? nil : .init(text: "p\(reading)", confidence: nil, wordMarks: [], wordMinLogProbs: nil)
+        })
+        try await Self.say(audio[...], to: session)
+        try await Self.wait(session, said: audio.count) { given.value.count == 1 }
+        try await session.finishInput()
+        #expect(given.value.count == 3 && given.value[0] == given.value[1])
+        #expect(Array(given.value.dropFirst().joined()) == audio)
+        #expect(try await Self.finals(session).map(\.text) == ["p1 p2"])
+    }
+
+    @Test func aPieceThatFailsAheadIsReadAgainThirtySecondsLater() async throws {
+        let given = Locked<[[Float]]>([]), audio = Self.voice(seconds: 212)
+        let session = Self.session(Self.engine(given, wholeSeconds: nil) { reading, samples in
+            reading == 0 ? nil : .init(text: "p", confidence: nil, wordMarks: [0, samples.count], wordMinLogProbs: nil)
+        })
+        try await Self.say(audio[..<(181 * Self.second)], to: session)
+        try await Self.wait(session, said: 181 * Self.second) { given.value.count == 1 }
+        try await Self.say(audio[(181 * Self.second)..<(210 * Self.second)], to: session)
+        var looks = 0
+        try await Self.wait(session, said: 210 * Self.second) { looks += 1; return looks > 20 }
+        #expect(given.value.count == 1)
+        try await Self.say(audio[(210 * Self.second)...], to: session)
+        try await Self.wait(session, said: audio.count) { given.value.count > 1 }
+        #expect(given.value[1] == given.value[0])
+        await session.cancel()
+    }
+
+    @Test func whenAPieceOfTheFinalFailsTheOtherRecognizerTakesAllTheAudio() async throws {
+        let given = Locked<[[Float]]>([]), engine = Self.engine(given) { reading, _ in
+            reading == 0 ? .init(text: "metade", confidence: nil, wordMarks: [], wordMinLogProbs: nil) : nil
+        }
+        let provider = WindowsParakeetProvider(inference: engine, reserve: Reserve(), livePartials: false)
+        let session = try await provider.makeSession(locale: "pt-BR", format: Self.format)
+        let said = Self.voice(seconds: 40, pauses: [24]).map { Int16($0 * 32_767) }
+        try await session.append(Self.chunk(said))
+        try await session.finishInput()
+        #expect(given.value.count == 2)
+        #expect(try await Self.finals(session).map(\.text) == ["reserva \(said.count * 2)"])
+    }
+
+    @Test func whatWasReadStaysWhenTheModelLeavesTheMemory() async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState(), audio = Self.voice(seconds: 40, pauses: [24])
+        let engine = Self.engine(given, state: state, keepLoaded: false)
+        let session = Self.session(engine)
+        try await Self.say(audio[...], to: session)
+        try await Self.wait(session, said: audio.count) { given.value.count == 1 }
+        // The timer is armed at the end of the reading, on the engine's queue.
+        _ = await engine.waitUntilLoaded()
+        await state.timer.runOut()
+        await pollWhile(every: .milliseconds(10)) { engine.isLoaded }
+        let loads = state.loads
+        try await session.finishInput()
+        #expect(state.loads == loads + 1)
+        #expect(given.value.count == 2 && Array(given.value.joined()) == audio)
+        await session.cancel()
+    }
+
+    @Test func aCancelledReadingStopsAtTheEndOfThePiece() async throws {
+        let given = Locked<[[Float]]>([]), gate = DispatchSemaphore(value: 0)
+        let engine = Self.engine(given) { _, _ in
+            gate.wait()
+            return .init(text: "p", confidence: nil, wordMarks: [], wordMinLogProbs: nil)
+        }
+        let reading = Task { try await engine.read(Self.voice(seconds: 90)) }
+        await pollWhile { given.value.isEmpty }
+        reading.cancel()
+        for _ in 0..<4 { gate.signal() }
+        await #expect(throws: CancellationError.self) { try await reading.value }
+        #expect(given.value.count == 1)
+    }
+
+    @Test func thePiecesBecomeOneReading() async throws {
+        func read(_ answers: [WindowsParakeet.NativeResult], words: [String] = [], spoken: Double = 60) async throws -> (ParakeetReading, cut: Int) {
+            let given = Locked<[[Float]]>([])
+            let engine = Self.engine(given, words: PersonalWords(words)) { reading, _ in answers[reading] }
+            var audio = Self.voice(seconds: answers.count > 2 ? 60 : 40, pauses: [24, 47])
+            for index in audio.indices.dropFirst(Int(spoken * Double(Self.second))) { audio[index] = 0 }
+            let reading = try await engine.read(audio)
+            #expect(given.value.count == answers.count)
+            return (reading, given.value[0].count)
+        }
+        let first = WindowsParakeet.NativeResult(text: "vai pro git", confidence: 0.9, wordMarks: [0, 8_000, 16_000, 480_000],
+                                                 wordMinLogProbs: [-0.01, -0.01, -0.4])
+        var second = WindowsParakeet.NativeResult(text: "hub agora mesmo", confidence: 0.5, wordMarks: [100, 4_000, 6_000, 480_000],
+                                                  wordMinLogProbs: [-0.3, -0.01, -0.01])
+
+        let (plain, cut) = try await read([first, second])
+        #expect(plain.text == "vai pro git hub agora mesmo")
+        #expect(plain.wordMarks == [0, 8_000, 16_000, cut + 100, cut + 4_000, cut + 6_000, 40 * Self.second], "one end, the last")
+        let letters = (Double(first.text.count), Double(second.text.count))
+        #expect(abs(try #require(plain.confidence) - (0.9 * letters.0 + 0.5 * letters.1) / (letters.0 + letters.1)) < 1e-9)
+        #expect(try await read([first, second], words: ["GitHub"]).0.text == "vai pro GitHub agora mesmo", "a name on both sides of the cut")
+
+        // A piece with no words in it adds nothing and takes nothing away.
+        let silence = WindowsParakeet.NativeResult(text: "", confidence: nil, wordMarks: [], wordMinLogProbs: nil)
+        let (around, end) = try await read([first, silence, silence], words: ["Gite"], spoken: 24)
+        #expect(around.text == PersonalWordsSoundFixer.fix(first.text, words: PersonalWords(["Gite"]), wordMinLogProbs: first.wordMinLogProbs))
+        #expect(around.wordMarks == [0, 8_000, 16_000, end] && around.confidence == 0.9)
+
+        // What one piece does not say, nobody says of the whole.
+        second.wordMarks = []
+        second.confidence = nil
+        let (unplaced, _) = try await read([first, second])
+        #expect(unplaced.wordMarks.isEmpty && unplaced.confidence == nil && unplaced.text == plain.text)
+    }
+
+    // MARK: Speech that came back with no words
+
+    /// What the engine says of `said`, each word with the second it starts at, until `end`. A number has no mark of its own.
+    private static func words(_ said: [(String, Double)], end: Double, log: Float = -0.01) -> WindowsParakeet.NativeResult {
+        let marked = said.filter { $0.0.first?.isNumber != true }
+        return .init(text: said.map(\.0).joined(separator: " "), confidence: said.isEmpty ? nil : 0.9,
+                     wordMarks: said.isEmpty ? [] : (marked.map(\.1) + [end]).map { Int($0 * Double(second)) },
+                     wordMinLogProbs: said.isEmpty ? nil : marked.map { _ in log })
+    }
+
+    /// `text`, a word each half second.
+    private static func said(_ text: String, from start: Double) -> [(String, Double)] {
+        text.split(separator: " ").enumerated().map { (String($0.element), start + Double($0.offset) / 2) }
+    }
+
+    private static let before = "um dois três quatro cinco seis sete oito", after = "nove dez onze doze treze catorze quinze dezesseis"
+    private static let lost = "a frase que faltava toda aqui dentro sim"
+
+    /// Reads `speech`. The first reading of its first piece says nothing of 10–14. `second`: what the other engine says, by its number.
+    private static func readLosing(
+        _ given: Locked<[[Float]]>, state: FakeNativeState = FakeNativeState(), lost: Bool = true, first: String = before, log: Float = -0.01,
+        second: @escaping @Sendable (_ reading: Int) -> WindowsParakeet.NativeResult?
+    ) async throws -> String {
+        let readings = Locked(0)
+        return try await engine(given, state: state, answer: { reading, samples in
+            reading == 0 ? words(said(first, from: 0) + said(after, from: 14), end: 18, log: log) : words([("fim", 0)], end: Double(samples.count) / Double(Self.second))
+        }, second: { _, _ in second(readings.update { $0 += 1; return $0 - 1 }) }).read(speech(lost: lost)).text
+    }
+
+    /// 40 s with speech in 0–4, 14–18 and 24.4–40 and, when `lost`, in 10–14.
+    private static func speech(lost: Bool = true) -> [Float] {
+        var audio = voice(seconds: 40)
+        let spoken = [0..<4, 14..<18, 24..<40] + (lost ? [10..<14] : [])
+        for index in audio.indices where !spoken.contains(where: { $0.contains(index / second) }) { audio[index] *= 0.01 }
+        return audio
+    }
+
+    @Test func speechThatCameBackWithNoWordsIsReadByTheSecondEngineAndGoesWhereItWasSaid() async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState()
+        let text = try await Self.readLosing(given, state: state) { _ in
+            Self.words([("Um", 0), ("Oito.", 3.5)] + Self.said(Self.lost, from: 10) + [("Nove", 14)], end: 18)
+        }
+        #expect(text == "\(Self.before) \(Self.lost) \(Self.after) fim")
+        #expect(given.value.count == 3 && given.value[1] == given.value[0] && state.secondLoads == 1)
+    }
+
+    @Test func whatIsStillMissingIsReadWithTheSoundAroundThePiece() async throws {
+        let given = Locked<[[Float]]>([]), half = Self.lost.split(separator: " ").count / 2
+        let text = try await Self.readLosing(given) { reading in
+            let lost = Self.said(Self.lost, from: 10)
+            // The first time only the start of it. The second one goes on after the end of the piece: that is for the next.
+            return Self.words(reading == 0 ? Array(lost[..<half].map { ($0.0, $0.1 - 0.25 * ($0.1 - 10)) }) : lost + Self.said("isto é da outra", from: 24.5), end: 29)
+        }
+        #expect(text == "\(Self.before) \(Self.lost) \(Self.after) fim")
+        #expect(given.value.count == 4 && given.value[2] == Array(Self.speech()[..<(30 * Self.second)]))
+    }
+
+    @Test func theLastPieceIsReadAgainWithTheSoundBeforeIt() async throws {
+        // The last piece starts near 24 s, and nothing is said of 28 s on.
+        let given = Locked<[[Float]]>([]), audio = Self.voice(seconds: 40, pauses: [24])
+        let text = try await Self.engine(given, answer: { reading, samples in
+            let length = Double(samples.count) / Double(Self.second)
+            return Self.words(reading == 0 ? [("começo", 0)] : Self.said(Self.before, from: 0) + [("fim", length - 0.2)], end: length)
+        }, second: { reading, _ in
+            // The 30 s start at 10 s.
+            reading == 2 ? Self.words([], end: 0) : Self.words([("começo", 0)] + Self.said(Self.lost, from: 20), end: 24)
+        }).read(audio).text
+        #expect(text == "começo \(Self.before) \(Self.lost) fim")
+        #expect(given.value.count == 4 && given.value[3] == Array(audio.suffix(30 * Self.second)))
+    }
+
+    @Test("the second engine reads a piece, the 30 s that end with it and the 30 s that begin with it", arguments: [true, false])
+    func whereTheSecondEngineLooks(ahead: Bool) async throws {
+        let given = Locked<[[Float]]>([]), audio = Self.voice(seconds: 70, pauses: [24, 47]), first = Locked(0)
+        let engine = Self.engine(given, answer: { _, samples in
+            // Nothing is said of most of the second piece.
+            let piece = first.update { $0 += 1; return $0 }
+            return Self.words([("p\(piece)", 0)], end: piece == 2 ? 1 : Double(samples.count) / Double(Self.second))
+        }, second: { _, _ in Self.words([], end: 0) })
+        if ahead {
+            let session = Self.session(engine)
+            try await Self.say(audio[...], to: session)
+            try await Self.wait(session, said: audio.count) { given.value.count == 5 }
+            try await session.finishInput()
+            await session.cancel()
+        } else {
+            _ = try await engine.read(audio)
+        }
+        let read = given.value, window = 30 * Self.second
+        try #require(read.count == 6)
+        let start = read[0].count, end = start + read[1].count
+        #expect(read[2] == read[1] && read[3] == Array(audio[(end - window)..<end]) && read[4] == Array(audio[start..<start + window]))
+        #expect(read[0] + read[1] + read[5] == audio)
+    }
+
+    @Test func aPauseDoesNotOpenTheSecondEngine() async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState()
+        let text = try await Self.readLosing(given, state: state, lost: false) { _ in Self.words(Self.said("isto ninguém disse aqui", from: 11), end: 13) }
+        #expect(given.value.count == 2 && state.secondLoads == 0 && !text.contains("ninguém"))
+    }
+
+    @Test(arguments: [("thank you", -0.6), ("yeah", 0), ("i'm not going to be able to do that", -1.2)] as [(String, Float)])
+    func whatNoiseSoundsLikeDoesNotGoIn(words: String, log: Float) async throws {
+        let given = Locked<[[Float]]>([])
+        let text = try await Self.readLosing(given) { _ in Self.words(Self.said(words, from: 10.5), end: 15, log: log) }
+        #expect(text == "\(Self.before) \(Self.after) fim" && given.value.count == 4)
+    }
+
+    @Test(arguments: [(-0.6, -0.85, true), (-0.6, -0.95, false), (-0.1, -0.45, true)] as [(Float, Float, Bool)])
+    func whereTheFirstReadingWasUnsureTheSecondOneMayBeToo(first: Float, second: Float, goesIn: Bool) async throws {
+        let text = try await Self.readLosing(Locked([]), log: first) { _ in Self.words(Self.said(Self.lost, from: 10), end: 14, log: second) }
+        #expect(text.contains(Self.lost) == goesIn)
+    }
+
+    @Test func aNumberInFiguresDoesNotComeAgainInWords() async throws {
+        let text = try await Self.readLosing(Locked([]), first: "um dois três quatro cinco seis sete 36") { _ in
+            Self.words(Self.said("trinta e seis", from: 10.5), end: 12)
+        }
+        #expect(text == "um dois três quatro cinco seis sete 36 \(Self.after) fim")
+    }
+
+    @Test func whenTheSecondEngineCannotBeOpenedOrFailsThePieceStaysAsItWas() async throws {
+        for opens in [false, true] {
+            let given = Locked<[[Float]]>([]), state = FakeNativeState(opensSecond: opens)
+            let text = try await Self.readLosing(given, state: state) { _ in nil }
+            #expect(text == "\(Self.before) \(Self.after) fim" && given.value.count == (opens ? 3 : 2) && state.secondLoads == 1)
+        }
+    }
+
+    @Test func aPieceThatCameBackEmptyIsReadByTheSecondEngine() async throws {
+        let state = FakeNativeState()
+        let reading = try await Self.engine(Locked([]), state: state, answer: { _, _ in Self.words([], end: 0) }, second: { _, samples in
+            Self.words([("tudo", 0), ("de-novo-palavra-por-palavra", 1)], end: Double(samples.count) / Double(Self.second))
+        }).read(Self.voice(seconds: 70, pauses: [24, 47]))
+        #expect(reading.text.hasPrefix("tudo de-novo") && reading.confidence.map { abs($0 - 0.9) < 1e-9 } == true)
+        #expect(state.secondLoads == 1, "one for all the pieces")
+    }
+
+    @Test func theSecondEngineIsNotOpenedFromFilesThatFailTheCheck() async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState(), checks = Locked(0), failures = Locked(0)
+        let engine = Self.losing(given, state: state, verify: { checks.update { $0 += 1; return $0 == 1 } }, onLoadFailed: { failures.update { $0 += 1 } })
+        #expect(try await engine.read(Self.speech()).text == "\(Self.before) \(Self.after) fim")
+        #expect(checks.value == 2 && state.secondLoads == 0 && given.value.count == 2)
+        #expect(failures.value == 0 && !engine.didFailToLoad && engine.isLoaded)
+    }
+
+    @Test func aRemovalThatBeginsWhileTheSecondEngineOpensClosesItBeforeTheFilesGo() async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState(), folder = "fake-removal", failures = Locked(0)
+        let opening = DispatchSemaphore(value: 0), engine = Self.losing(given, state: state, folder: folder, onLoadFailed: { failures.update { $0 += 1 } })
+        #expect(await engine.waitUntilLoaded())
+        state.whileOpeningSecond = { opening.wait() }
+        let reading = Task { try await engine.read(Self.speech()).text }
+        await pollWhile { state.secondLoads == 0 }
+        let url = URL(fileURLWithPath: folder), key = WindowsParakeet.folderKey(url)
+        let removal = Task { await WindowsParakeet.beginRemoval(of: url); return state.secondUnloads }
+        // Nothing else opens from now on.
+        await pollWhile {
+            guard WindowsParakeet.enterLoad(key: key) else { return false }
+            WindowsParakeet.leaveLoad(key: key)
+            return true
+        }
+        opening.signal()
+        #expect(await removal.value == 1)
+        WindowsParakeet.endRemoval(of: url)
+        #expect(try await reading.value == "\(Self.before) \(Self.after) fim")
+        #expect(given.value.count == 2 && failures.value == 0 && !engine.didFailToLoad && state.secondUnloads == 1)
+    }
+
+    @Test("a dictation cancelled while the second engine opens or reads closes it", arguments: [true, false])
+    func cancelledWithTheSecondEngine(opening: Bool) async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState(), gate = DispatchSemaphore(value: 0), reads = Locked(0)
+        let engine = Self.losing(given, state: state, whileSecondReads: {
+            reads.update { $0 += 1 }
+            if !opening { gate.wait() }
+        })
+        if opening { state.whileOpeningSecond = { gate.wait() } }
+        let session = Self.session(engine)
+        try await Self.say(Self.speech()[..<(31 * Self.second)], to: session)
+        try await Self.wait(session, said: 31 * Self.second) { opening ? state.secondLoads == 1 : reads.value == 1 }
+        await session.cancel()
+        #expect(state.secondUnloads == 0)
+        for _ in 0..<4 { gate.signal() }
+        await pollWhile { state.secondUnloads == 0 }
+        #expect(state.secondLoads == 1 && state.secondUnloads == 1)
+    }
+
+    @Test func anErrorInTheLastReadingClosesTheSecondEngine() async throws {
+        let state = FakeNativeState(), engine = Self.losing(Locked([]), state: state, lastFails: true)
+        await #expect(throws: VersaillesError.self) { try await engine.read(Self.speech()) }
+        await pollWhile { state.secondUnloads == 0 }
+        #expect(state.secondLoads == 1 && state.secondUnloads == 1)
+    }
+
+    @Test func aDictationRightAfterAnotherHasASecondEngineOfItsOwn() async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState(), session = Self.session(Self.losing(given, state: state))
+        for _ in 0..<2 {
+            try await Self.say(Self.speech()[...], to: session)
+            try await session.finishInput()
+        }
+        #expect(try await Self.finals(session).map(\.text) == Array(repeating: "\(Self.before) \(Self.lost) \(Self.after) fim", count: 2))
+        await pollWhile { state.secondUnloads < 2 }
+        #expect(state.secondLoads == 2 && state.secondUnloads == 2 && state.mostSecondsOpen == 1)
+    }
+
+    /// The engine for `speech`: every first piece leaves out 10–14, and the second engine has it.
+    private static func losing(
+        _ given: Locked<[[Float]]>, state: FakeNativeState, folder: String = "fake-long", lastFails: Bool = false,
+        verify: (@Sendable () -> Bool)? = nil, onLoadFailed: (@Sendable () -> Void)? = nil, whileSecondReads: @escaping @Sendable () -> Void = {}
+    ) -> WindowsParakeet {
+        engine(given, state: state, folder: folder, answer: { _, samples in
+            guard samples.count < 20 * second else { return words(said(before, from: 0) + said(after, from: 14), end: 18) }
+            return lastFails ? nil : words([("fim", 0)], end: Double(samples.count) / Double(Self.second))
+        }, second: { _, _ in
+            whileSecondReads()
+            return words(said(lost, from: 10), end: 14)
+        }, verify: verify, onLoadFailed: onLoadFailed)
+    }
+
+    @Test(arguments: [true, false])
+    func theSecondEngineGoesWithTheDictation(released: Bool) async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState(), audio = Self.speech()
+        let engine = Self.engine(given, state: state, answer: { reading, samples in
+            reading == 0 ? Self.words(Self.said(Self.before, from: 0) + Self.said(Self.after, from: 14), end: 18)
+                : Self.words([("fim", 0)], end: Double(samples.count) / Double(Self.second))
+        }, second: { _, _ in Self.words(Self.said(Self.lost, from: 10), end: 14) })
+        let session = Self.session(engine)
+        try await Self.say(audio[..<(31 * Self.second)], to: session)
+        try await Self.wait(session, said: 31 * Self.second) { given.value.count == 2 }
+        #expect(state.secondLoads == 1 && state.secondUnloads == 0)
+        if released {
+            try await Self.say(audio[(31 * Self.second)...], to: session)
+            try await session.finishInput()
+            #expect(try await Self.finals(session).map(\.text) == ["\(Self.before) \(Self.lost) \(Self.after) fim"])
+        } else {
+            await session.cancel()
+        }
+        await pollWhile { state.secondUnloads == 0 }
+        #expect(state.secondUnloads == 1 && state.unloads == 0 && engine.isLoaded)
+    }
+
     private static func loudChunk(frames: Int, endNanos: UInt64) -> AudioChunk {
         let samples = (0..<frames).map { Int16(9_000 * sin(Double($0) * 2 * .pi * 220 / 16_000)) }
         return AudioChunk(format: format, data: samples.withUnsafeBufferPointer { Data(buffer: $0) }, hostTimeNanos: endNanos)
@@ -336,7 +871,23 @@ private final class FakeNativeState: @unchecked Sendable {
     private var _loads = 0
     private var _unloads = 0
     private var _keep = false
+    private var _secondLoads = 0
+    private var _secondUnloads = 0
+    private var _mostSecondsOpen = 0
+    private var _whileOpeningSecond: @Sendable () -> Void = {}
     private let token = UnsafeMutableRawPointer(bitPattern: 0x1234)!
+    let second = UnsafeMutableRawPointer(bitPattern: 0x5678)!
+    let opensSecond: Bool
+
+    init(opensSecond: Bool = true) { self.opensSecond = opensSecond }
+
+    var secondLoads: Int { lock.withLock { _secondLoads } }
+    var secondUnloads: Int { lock.withLock { _secondUnloads } }
+    var mostSecondsOpen: Int { lock.withLock { _mostSecondsOpen } }
+    var whileOpeningSecond: @Sendable () -> Void {
+        get { lock.withLock { _whileOpeningSecond } }
+        set { lock.withLock { _whileOpeningSecond = newValue } }
+    }
 
     var loads: Int { lock.withLock { _loads } }
     var unloads: Int { lock.withLock { _unloads } }
@@ -347,13 +898,21 @@ private final class FakeNativeState: @unchecked Sendable {
 
     var hooks: WindowsParakeet.Hooks {
         WindowsParakeet.Hooks(
-            load: { [self] _, _ in
+            load: { [self] _, _, blankPenalty in
+                guard blankPenalty == 0 else {
+                    lock.withLock {
+                        _secondLoads += 1
+                        _mostSecondsOpen = max(_mostSecondsOpen, _secondLoads - _secondUnloads)
+                    }
+                    whileOpeningSecond()
+                    return opensSecond ? second : nil
+                }
                 lock.withLock { _loads += 1 }
                 return token
             },
             lastFault: { 0 },
             unload: { [self] handle in
-                if handle != nil { lock.withLock { _unloads += 1 } }
+                if handle == second { lock.withLock { _secondUnloads += 1 } } else if handle != nil { lock.withLock { _unloads += 1 } }
             },
             read: { _, samples, _ in
                 WindowsParakeet.NativeResult(text: "olá", confidence: 0.9, wordMarks: [0, samples.count], wordMinLogProbs: [-0.01])

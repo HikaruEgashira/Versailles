@@ -337,10 +337,10 @@ actor ParakeetSpeechSession: SpeechToTextSession {
             let took = await clock.measure { try? await windowed.readAhead(window, words: words, progress: progress) }
             self.aheadTask = nil
             guard windowed.nextWindow(after: progress) != range else {
-                // Tried once more, after as long as a window lasts; then all that is missing is left to the final. Another
-                // load of the model, which starts over from the first window, is not a failure.
+                // Tried once more, after as long as a window lasts, 30 s at most; then all that is missing is left to the
+                // final. Another load of the model, which starts over from the first window, is not a failure.
                 self.aheadMisses += 1
-                self.samplesBeforeNextAhead = start + range.count
+                self.samplesBeforeNextAhead = start + min(range.count, ParakeetPartialPolicy.samples(.seconds(30)))
                 return
             }
             // A slow Mac rests between two, as between partials.
