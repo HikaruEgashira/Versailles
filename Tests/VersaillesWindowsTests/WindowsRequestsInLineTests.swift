@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesPlatform
-import VersaillesRuntime
+@testable import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesWindows
 
@@ -19,11 +19,13 @@ private actor Spoken: WindowsRequestVoice {
     func stopSpeaking() async {}
     func setManualEndpointing(_ manual: Bool) async {}
     func finishUtterance() async {}
-    /// `partial`: with a pause after it, and the end still to come.
-    nonisolated func say(_ text: String, partial: Bool = false) {
+    /// `partial`: with a pause after it, and the end still to come. `began`: when, by somebody in the room, as a yes has to be said to approve.
+    nonisolated func say(_ text: String, partial: Bool = false, began: UInt64? = nil) {
         let now = Date()
-        heard.yield(.transcript(Transcript(id: UUID(), text: text, isFinal: !partial, locale: "pt-BR", startedAt: now, updatedAt: now,
-                                           providerID: "teste", endsSegment: partial)))
+        var words = Transcript(id: UUID(), text: text, isFinal: !partial, locale: "pt-BR", startedAt: now, updatedAt: now,
+                               providerID: "teste", endsSegment: partial)
+        (words.heardSince, words.measured) = (began, began.map { _ in .room })
+        heard.yield(.transcript(words))
         if !partial { heard.yield(.endpointReached) }
     }
 }
@@ -53,7 +55,7 @@ private struct AsksToOpen: StepGate {
         return .confirm(
             request: ConfirmationRequest(id: UUID(), summary: "Abrir?", risk: .medium, step: step, expiresAt: Date().addingTimeInterval(3600)),
             evaluation: SafetyEvaluation(verdict: .confirm, risk: .medium, reasons: [], summary: "Abrir?", requiresPhysicalConfirmation: false,
-                                         voiceConfirmationAllowed: true, sessionRememberAllowed: false, voiceApproval: .alone))
+                                         voiceConfirmationAllowed: true, sessionRememberAllowed: false))
     }
 }
 
@@ -76,10 +78,13 @@ private struct Desktop: Observer {
 
 /// Its buttons are pressed by nobody.
 private struct Silent: Overlay {
+    /// A question can be read: no yes counts before that.
+    let hasAsked = OSAllocatedUnfairLock(initialState: false)
     func show(state: AgentState, detail: String?) async {}
     func highlight(_ rect: Rect, style: HighlightStyle) async {}
     func showPointerIntent(at point: Point) async {}
     func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
+        hasAsked.withLock { $0 = true }
         for await _ in AsyncStream<Void>(Void.self, { _ in }) {}
         return false
     }
@@ -93,20 +98,29 @@ struct WindowsRequestsInLineTests {
     private static let first = "abre a pintura", second = "abre a calculadora", third = "abre as fotos", last = "abre o relógio"
 
     private struct Bench {
-        let requests = Requests(), steps = Steps(), microphone = Spoken()
+        let requests = Requests(), steps = Steps(), microphone = Spoken(), pill = Silent()
         let voice: CalledVoiceIO, session: SessionCoordinator, live: WindowsLiveSpeech
         private let hearing: Task<Void, Never>
+        /// How much time went by for the session beyond the real one.
+        private let later = OSAllocatedUnfairLock(initialState: Duration.zero)
+        private let hostTime: @Sendable () -> UInt64
 
         /// `keepsTheMicrophone`: at a stop in words, as with the conversation open. Without it the stop closes it.
         init(keepsTheMicrophone: Bool = true) async {
             let voice = CalledVoiceIO(microphone)
             let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
+            let began = ContinuousClock.now
+            let now = { @Sendable [later] in ContinuousClock.now + later.withLock { $0 } }
+            hostTime = { UInt64(began.duration(to: now()) / .nanoseconds(1)) }
             let session = SessionCoordinator(
-                dependencies: .init(router: requests, gate: AsksToOpen(), executor: steps, observer: Desktop(), voice: voice, overlay: Silent(),
+                dependencies: .init(router: requests, gate: AsksToOpen(), executor: steps, observer: Desktop(), voice: voice, overlay: pill,
                                     journal: ActionJournal(), eventBus: EventBus(), userActivity: activity,
-                                    keepsMicrophoneOnVoiceStop: { keepsTheMicrophone }),
-                configuration: .init(confirmationTimeout: .seconds(3600), silentMode: true), system: .windows)
-            live = await WindowsLiveSpeech(over: voice, session: session, pill: Silent(), grammar: { (FastPathEngine(), nil, nil) },
+                                    hostTime: hostTime, keepsMicrophoneOnVoiceStop: { keepsTheMicrophone }),
+                configuration: .init(confirmationTimeout: .seconds(3600), silentMode: true), system: .windows,
+                timeSource: .init(now: now, sleep: { [later] deadline in
+                    try await Task.sleep(until: deadline - later.withLock { $0 }, clock: .continuous)
+                }, leaps: true))
+            live = await WindowsLiveSpeech(over: voice, session: session, pill: pill, grammar: { (FastPathEngine(), nil, nil) },
                                            isRequest: { _, _ in true }, frontmostApplication: { nil }, tell: { _ in })
             voice.live = live
             voice.answers(.init(pending: { await session.pendingQuestion }, isAnswer: { await session.isAnswer($0) }))
@@ -135,6 +149,13 @@ struct WindowsRequestsInLineTests {
         func listens() async {
             voice.press(conversation: true)
             await session.beginListening()
+        }
+
+        /// So long after the question came that no word of it may have begun before.
+        func answer(_ words: String) async {
+            await pollWhile { !pill.hasAsked.withLock { $0 } }
+            later.withLock { $0 += .seconds(1) }
+            microphone.say(words, began: hostTime())
         }
 
         /// So many wait for the one that runs.
@@ -243,7 +264,7 @@ struct WindowsRequestsInLineTests {
         bench.microphone.say(Self.third)
         await bench.inLine(2)
         #expect(await bench.session.hasPendingConfirmation)
-        bench.microphone.say(answer)
+        await bench.answer(answer)
         #expect(await bench.ends(with: Self.third) == [Self.asking, Self.second, Self.third])
         #expect(await bench.requests.asked == [Self.asking, Self.second, Self.third], "the answer is no request")
         #expect(await bench.steps.opened == opened)
