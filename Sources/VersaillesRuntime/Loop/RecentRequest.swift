@@ -14,12 +14,12 @@ public final class RecentRequest: Sendable {
     static let handOver: Duration = .seconds(2)
 
     /// Where a click on the bar put the media, and every position the bar may still show from before it.
-    struct Seek {
+    struct Seek: Sendable {
         var to: Int
         var before: [Int]
     }
 
-    private struct Kept {
+    fileprivate struct Kept: Sendable {
         var line: String
         var at: ContinuousClock.Instant
         var seek: Seek?
@@ -42,6 +42,12 @@ public final class RecentRequest: Sendable {
         }
     }
     private let asked = QuestionBox()
+
+    struct Moment: Sendable { fileprivate var kept: Kept? }
+    var moment: Moment { Moment(kept: box.with { $0 }) }
+    /// What was done since was taken back.
+    func goBack(to moment: Moment) { box.with { $0 = moment.kept } }
+
     /// What was said and answered before, for the requests that lean on it. It outlives the line: `forget` leaves it.
     public let conversation: RecentConversation
 

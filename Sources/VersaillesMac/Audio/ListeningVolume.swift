@@ -8,9 +8,9 @@ public protocol SoundOutput: Sendable {
     func outputToLower() -> String?
     /// An explicit request also applies to headphones and muted outputs.
     func currentOutput() -> String?
-    /// Only a request that names a level takes the mute off: listening leaves it alone.
+    /// Only a request that names a level takes the mute off, and only one taken back puts it on again: listening leaves it alone.
     func isMuted(_ output: String) -> Bool
-    func unmute(_ output: String) -> Bool
+    func setMuted(_ isMuted: Bool, of output: String) -> Bool
     /// From 0 to 1; nil when the output is not connected.
     func volume(of output: String) -> Float?
     func setVolume(_ volume: Float, of output: String) -> Bool
@@ -25,7 +25,7 @@ public protocol SoundOutput: Sendable {
 /// volume changed meanwhile is the person's choice.
 ///
 /// Runs on a queue of its own: Core Audio may take long to answer, and quitting waits for this one in turn.
-public actor ListeningVolume {
+public actor ListeningVolume: SoundLevelKeeping {
     /// What has to be given back to one output.
     struct Lowered: Codable, Equatable {
         var before: Float
@@ -168,7 +168,7 @@ public actor ListeningVolume {
         let unmutes = percent > 0 && output.isMuted(device)
         if matches(before), !unmutes { return .already }
         guard matches(before) || output.setVolume(Float(percent) / 100, of: device),
-              !unmutes || output.unmute(device) else { return .failed }
+              !unmutes || output.setMuted(false, of: device) else { return .failed }
         // Core Audio may publish the change after its write returns.
         for attempt in 0...4 {
             if attempt > 0 { try? await sleep(Self.step) }
@@ -180,6 +180,20 @@ public actor ListeningVolume {
 
     /// The volume a request names. Built here: the app's property initializer may not hold a closure that calls an actor.
     public nonisolated var controls: SystemControls { .init(setVolume: { await self.setVolume(percent: $0) }) }
+
+    /// What the person hears it at, and not where this put it while they spoke.
+    public func level() -> SoundLevel? {
+        giveBackNow()
+        guard let name = output.currentOutput(), let volume = output.volume(of: name) else { return nil }
+        return SoundLevel(output: name, volume: volume, isMuted: output.isMuted(name))
+    }
+
+    public func restore(_ level: SoundLevel, from left: SoundLevel) -> Bool {
+        giveBackNow()
+        guard left.output == level.output, let now = output.volume(of: left.output), isSame(now, left.volume), output.isMuted(left.output) == left.isMuted,
+              output.setVolume(level.volume, of: level.output) else { return false }
+        return output.isMuted(level.output) == level.isMuted || output.setMuted(level.isMuted, of: level.output)
+    }
 
     /// Returns when nothing is waiting or moving (read by tests).
     func settled() async {

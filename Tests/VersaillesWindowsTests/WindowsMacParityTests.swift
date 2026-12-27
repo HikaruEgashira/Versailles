@@ -355,7 +355,7 @@ import VersaillesPlatform
             func currentOutput() -> String? { "speakers" }
             func outputToLower() -> String? { "speakers" }
             func isMuted(_ output: String) -> Bool { false }
-            func unmute(_ output: String) -> Bool { true }
+            func setMuted(_ isMuted: Bool, of output: String) -> Bool { true }
             func volume(of output: String) -> Float? { lock.withLock { level } }
             func setVolume(_ volume: Float, of output: String) -> Bool {
                 lock.withLock { level = volume; lowest = min(lowest, volume) }

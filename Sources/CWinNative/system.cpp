@@ -306,10 +306,10 @@ int versailles_win_output_muted(const char* device_id_utf8) {
     return endpointVolume(device_id_utf8, volume) && SUCCEEDED(volume->GetMute(&muted)) && muted ? 1 : 0;
 }
 
-int versailles_win_unmute_output(const char* device_id_utf8) {
+int versailles_win_set_output_muted(const char* device_id_utf8, int muted) {
     useCOM();
     ComPtr<IAudioEndpointVolume> volume;
-    return endpointVolume(device_id_utf8, volume) && SUCCEEDED(volume->SetMute(FALSE, nullptr)) ? 1 : 0;
+    return endpointVolume(device_id_utf8, volume) && SUCCEEDED(volume->SetMute(muted ? TRUE : FALSE, nullptr)) ? 1 : 0;
 }
 
 } // extern "C"

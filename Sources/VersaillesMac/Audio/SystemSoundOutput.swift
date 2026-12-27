@@ -34,11 +34,11 @@ public struct SystemSoundOutput: SoundOutput {
         return Self.read(kAudioDevicePropertyMute, of: device, scope: kAudioObjectPropertyScopeOutput) == UInt32(1)
     }
 
-    public func unmute(_ output: String) -> Bool {
+    public func setMuted(_ isMuted: Bool, of output: String) -> Bool {
         guard let device = Self.device(named: output) else { return false }
         var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioObjectPropertyScopeOutput,
                                                  mElement: kAudioObjectPropertyElementMain)
-        var muted: UInt32 = 0
+        var muted: UInt32 = isMuted ? 1 : 0
         return AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &muted) == noErr
     }
 

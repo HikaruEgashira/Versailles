@@ -131,10 +131,13 @@ final class Room {
     private(set) var openedAt: Duration?
     private var frames: [WakeAudioFrame] = []
     var finalOnNextFrame = false
+    /// How long the recognizer takes to write the last words, once asked for them.
+    var finalTakes = Duration.zero
+    private var finalAsked: (of: Int, at: Duration)?
 
     /// `window`: whether the listening goes on after a request without the name.
     init(voice: Float, window: Bool = true, soundPlaying: (@Sendable () async -> Bool?)? = nil,
-         mayRunAtAPause: (@Sendable (String) -> Bool)? = nil, sound: @escaping (Duration) -> Float) {
+         mayRunAtAPause: (@Sendable (String, Bool) -> Bool)? = nil, sound: @escaping (Duration) -> Float) {
         self.voice = voice
         self.sound = sound
         listener = WakeListener(
@@ -266,13 +269,18 @@ final class Room {
         guard let session = recognizer.sessions.value.last, !session.isOver.value else { return }
         // Given all the audio up to now, or time by hand would run ahead of it.
         _ = await eventually { session.heardUntil.value >= now || session.isFinishing.value || session.isOver.value }
+        // Nor of what is known of the sound of this Mac.
+        await listener.settle()
         guard let hearsFrom = session.hearsFrom.value else { return }
         // finishInput runs beside the listener. A final due on the next frame must not arrive one frame
         // sooner just because that task ran before the test looked. Host times round up by at most 1 ns.
+        let count = recognizer.sessions.value.count
+        if session.isFinishing.value, finalAsked?.of != count { finalAsked = (count, now) }
         let isFinal = session.isFinishing.value && (!finalOnNextFrame || now > session.heardUntil.value)
+            && now - (finalAsked?.at ?? now) >= finalTakes
         let blocks = Int((now - hearsFrom) / Self.block)
         guard isFinal || blocks >= 2 else { return }
-        let written = isFinal ? now : hearsFrom + Self.block * blocks
+        let written = isFinal ? (finalTakes > .zero ? session.heardUntil.value : now) : hearsFrom + Self.block * blocks
         let heard = words.filter { $0.from >= hearsFrom && $0.to <= written }.map(\.text).joined(separator: " ")
         guard !heard.isEmpty, isFinal || heard != session.lastText else { return }
         session.lastText = heard
