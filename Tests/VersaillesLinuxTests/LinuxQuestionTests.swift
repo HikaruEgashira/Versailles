@@ -111,6 +111,19 @@ struct LinuxQuestionTests {
         host.stop()
     }
 
+    @Test("Somebody trying to answer has more time, and only for the question on the screen")
+    func moreTime() async {
+        let question = question(), approved = Task { await overlay.requestConfirmation(question) }
+        await gnome.wasAsked("Ask")
+        await overlay.giveMoreTime(to: UUID(), until: Date().addingTimeInterval(60))
+        await overlay.giveMoreTime(to: question.id, until: Date().addingTimeInterval(20))
+        await gnome.wasAsked("MoreTime")
+        #expect(gnome.everythingAsked.filter { $0.method == "MoreTime" }.map(\.arguments) == [#"{"seconds":20}"#])
+        gnome.tell("stop")
+        _ = await approved.value
+        host.stop()
+    }
+
     @Test("A notice of the app is drawn and said without a secret in it, and is not when the place is taken")
     func notice() async {
         for (answer, isShown) in [("true", true), ("false", false)] {

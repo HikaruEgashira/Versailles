@@ -12,6 +12,9 @@ public enum ScreenNeed: Sendable, Equatable {
     case newTab
     /// The person goes somewhere else in the application in front: the glance is enough in most of them.
     case navigation(PersonNavigation)
+    /// The window in front goes to a place (`WindowPlace`), on a Mac, and nothing else is asked: whose window it is, as the system knows it, is all
+    /// that takes. What is in it is not read, and neither is its picture.
+    case windowInFront
     /// One control of what is in front, which the words name: the player's button or its bar, a tab by its title, or a field to type into. The
     /// controls are read without the texts around them and without the picture, and the whole screen only if that one is
     /// not clearly there (`ScreenlessRouting.settles`).
@@ -30,7 +33,7 @@ public enum ScreenNeed: Sendable, Equatable {
     var goesOnUnanswered: Bool {
         switch self {
         case .newTab, .navigation: true
-        case .nothing, .browserInFront, .controls, .tree, .wholeScreen: false
+        case .nothing, .browserInFront, .windowInFront, .controls, .tree, .wholeScreen: false
         }
     }
 }
@@ -127,6 +130,8 @@ enum ScreenlessRequest {
         case .nothing: true
         case .browserInFront, .newTab: showsABrowser(glance)
         case let .navigation(navigation): allows(navigation, on: glance)
+        // The one above all others is of the application in front. A question of the system, say, may be over it.
+        case .windowInFront: glance.elements.contains { $0.rawRole == "AXWindow" && $0.frame != nil }
         case .controls, .tree, .wholeScreen: false
         }
     }
@@ -293,7 +298,10 @@ extension TurnRouterEngine: ScreenlessRouting {
             transcript: transcript, sessionOpen: context.sessionOpen, snapshot: nil,
             lastActionLine: RouterSessionContext(context).lastActionLine)
         // As it is decided (`windowDecision`), whatever else the grammar would make of the words.
-        if decision.route != .ignore, !decision.stop, windowStartsByOpening(transcript) { return .nothing }
+        if decision.route != .ignore, !decision.stop {
+            if windowStartsByOpening(transcript) { return .nothing }
+            if onlyPlacesTheWindowInFront(transcript) { return .windowInFront }
+        }
         if fieldTyping(transcript, decision, on: nil) != nil { return .controls }
         let namesAControl = decision.route == .local && decision.clarification == nil && !decision.stop
             && decision.actions.isEmpty && decision.intent.map(ScreenlessRequest.namesAControl) == true
@@ -365,12 +373,22 @@ extension TurnRouterEngine: ScreenlessRouting {
     /// "Abre o Notas na esquerda", from another application: the opening is judged as "abre o Notas" is, and its window is placed on the
     /// screen read after it. With nobody to tell what is in front, or that application there already, the screen is read as usual.
     private func windowStartsByOpening(_ transcript: Transcript) -> Bool {
-        guard !transcript.continuesLastAction, let front = fastPath.appResolver?.frontBundleID() else { return false }
-        let steps = citedApplications.flatMap {
+        guard let steps = windowActions(transcript), case .openApplication? = steps.first, case let .press(keys)? = steps.last else { return false }
+        return WindowPlace(keys) != nil
+    }
+
+    /// "Põe essa janela na direita", or the name of the application in front: the router places it by itself (`windowDecision`), and the mover is the one
+    /// that asks what is over it and whether the screen is locked. Anything more in the sentence is no such request.
+    private func onlyPlacesTheWindowInFront(_ transcript: Transcript) -> Bool {
+        guard fastPath.system == .mac, menuCommand != nil, let steps = windowActions(transcript), steps.count == 1, case let .press(keys) = steps[0] else { return false }
+        return WindowPlace(keys) != nil
+    }
+
+    private func windowActions(_ transcript: Transcript) -> [Action]? {
+        guard !transcript.continuesLastAction, let front = fastPath.appResolver?.frontBundleID() else { return nil }
+        return citedApplications.flatMap {
             WindowRequest.actions(for: transcript.text, front: AppRef(bundleID: front, name: "", pid: 0), applications: $0, on: fastPath.system)
         }
-        guard let steps, case .openApplication? = steps.first, case let .press(keys)? = steps.last else { return false }
-        return WindowPlace(keys) != nil
     }
 
     /// Whether the screen has the one field `transcript` asks to type into.

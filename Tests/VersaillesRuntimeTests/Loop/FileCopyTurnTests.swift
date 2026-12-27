@@ -14,6 +14,7 @@ struct FileCopyTurnTests {
     private struct Silent: MediaPlaybackProbing {
         func isAudioPlaying() async -> Bool? { false }
         func isAnySoundPlaying() async -> Bool? { false }
+        func isInACall() async -> Bool? { false }
     }
 
     private struct Clipboard: StepGateContextEnrichmentProvider {
@@ -54,7 +55,8 @@ struct FileCopyTurnTests {
             dependencies: .init(
                 router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor, observer: observer, voice: FakeVoiceIO(),
                 overlay: overlay, journal: ActionJournal(), eventBus: EventBus(), gateContextEnrichmentProvider: Clipboard(), mediaPlayback: Silent()),
-            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(1), speakReplies: false, reopenListeningOnAsk: false))
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(1), speakReplies: false, reopenListeningOnAsk: false),
+            timeSource: ManualTimeSource().source)
         for request in requests {
             var words = LoopTestFixtures.transcript(request.said)
             words.origin = origin

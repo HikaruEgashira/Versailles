@@ -13,6 +13,7 @@ struct AnswerSpeakerTests {
         func play(_ playing: Bool) { isPlaying = playing }
         func isAudioPlaying() async -> Bool? { false }
         func isAnySoundPlaying() async -> Bool? { isPlaying }
+        func isInACall() async -> Bool? { false }
     }
 
     private final class Counter: @unchecked Sendable {

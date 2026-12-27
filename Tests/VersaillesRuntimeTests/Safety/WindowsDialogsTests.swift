@@ -131,7 +131,7 @@ struct WindowsDialogsTests {
             page("Customize Settings", element("a", "Control Panel", .button, of: app)),
         ] {
             let decision = await decision(turnOff, on: snapshot, said: "abre o painel")
-            #expect(decision.evaluation?.reasons.contains(.systemSettings) == true && decision.evaluation?.voiceApproval == .withTheShortcut, "\(snapshot.windowTitle ?? ""): \(decision)")
+            #expect(decision.evaluation?.reasons.contains(.systemSettings) == true && decision.evaluation?.voiceConfirmationAllowed == true, "\(snapshot.windowTitle ?? ""): \(decision)")
             #expect(!SurfaceClassifier.showsTheControlPanel(snapshot, on: .mac))
         }
         // A line of the folders on the side.
@@ -165,7 +165,7 @@ struct WindowsDialogsTests {
         for (field, window) in [("Barra de endereços", "Documentos"), ("Abrir:", "Executar"), ("Open:", "Run")] {
             for action in [Action.typeText(text: line, into: .focused), .press(try KeyCombo(key: "return"))] {
                 let decision = await decision(action, on: explorer(field, value: line, window: window), said: "abre isso")
-                #expect(decision.evaluation?.verdict == .confirm && decision.evaluation?.voiceApproval == .withTheShortcut, "\(field) \(line): \(decision)")
+                #expect(decision.evaluation?.verdict == .confirm && decision.evaluation?.voiceConfirmationAllowed == true, "\(field) \(line): \(decision)")
             }
         }
         // The same words in any other box are only words.
@@ -214,7 +214,7 @@ struct WindowsDialogsTests {
             #expect(request.summary.contains("convite.png") && (request.summary.contains("Lixeira") || request.summary.contains("Recycle Bin")), "\(request.summary)")
             // The step is the one that came: only the reading of it changes.
             #expect(request.step.action == .press(combo))
-            #expect(SpokenApproval.terms(for: request, evaluation: evaluation, given: []) == ["apagar"], "\(combo)")
+            #expect(AnswerGate.terms(for: request, evaluation: evaluation, given: []) == ["apagar"], "\(combo)")
             #expect(DeletingKeyGuard.deletes(combo, on: snapshot, of: .windows))
             // After the yes, it goes only if it is still that file.
             #expect(ItemsToDelete(ActionStep(id: UUID(), action: .press(combo), origin: .planner), focus: row, told: nil, on: snapshot, of: .windows) != nil)

@@ -43,6 +43,8 @@ struct AXWindowMoverTests {
             }
         }
 
+        func isSame(as other: Window) -> Bool { self === other }
+
         func resize(to size: Size) {
             guard !isFixed, !isDeaf else { return }
             now.size = Size(width: max(minimum, size.width), height: size.height)
@@ -196,6 +198,40 @@ struct AXWindowMoverTests {
             watch: WindowWatch(hands: brief, isCancelled: { false }, passed: { Double(short.reading.withLock { $0 }) * 0.02 }), put: { _ in put += 1; return true },
             pause: { _ = short.tick() })
         #expect(put == 0)
+    }
+
+    /// (the readings with the dialog in front, whether the window goes back, whether the menu is pressed, whether the window ends in its place)
+    @Test("A dialog that comes to the front is not taken for the window that was moved", arguments: [
+        (0..<100, false, 0, true), (3..<100, false, 0, true), (0..<100, true, 0, false), (3..<100, true, 0, false), (3..<5, true, 1, true), (0..<0, true, 1, true),
+    ] as [(Range<Int>, Bool, Int, Bool)])
+    func besideADialog(inFront: Range<Int>, goesBack: Bool, presses: Int, ends: Bool) async {
+        let moved = Window(placed), asked = Rect(x: 700, y: 400, width: 400, height: 200), dialog = Window(asked), clock = Clock()
+        var pressed = 0, settled: [Window] = []
+        func front() -> Window { inFront.contains(clock.reading.withLock { $0 }) ? dialog : moved }
+        let isHeld = await AXWindowMover.hold(
+            moved, front: front,
+            leaves: { window in
+                AXWindowMover.leaves(window, .left, in: Self.area, watch: clock.watch(touchedAt: nil), pause: { if clock.tick() == 2, goesBack { moved.now = saved } })
+            },
+            mayPress: { true },
+            press: {
+                pressed += 1
+                front().now = placed
+                return true
+            },
+            settle: { window in
+                settled.append(window)
+                return window.now == placed
+            })
+        #expect(pressed == presses && isHeld == ends && dialog.now == asked && dialog.moves == 0)
+        #expect(settled.allSatisfy { $0 === moved } && settled.count == presses && (moved.now == placed) == ends)
+    }
+
+    @Test("With no window known to have been moved, or a question of the system in front, no menu is pressed") func nothingToHold() async {
+        for (moved, mayPress) in [(nil, true), (Window(saved), false)] as [(Window?, Bool)] {
+            let isHeld = await AXWindowMover.hold(moved, front: { Window(saved) }, leaves: { _ in true }, mayPress: { mayPress }, press: { Issue.record("pressed"); return true }, settle: { _ in false })
+            #expect(isHeld)
+        }
     }
 
     @Test("What the person did before a window showed is not about it") func handsOnAWindowThatShowsLate() {

@@ -66,6 +66,7 @@ struct FollowUpSequenceTests {
         var playing: Bool?
         func isAudioPlaying() async -> Bool? { playing }
         func isAnySoundPlaying() async -> Bool? { playing }
+        func isInACall() async -> Bool? { false }
     }
 
     private static let app = AppRef(bundleID: "dev.test.browser", name: "Browser", pid: 3)

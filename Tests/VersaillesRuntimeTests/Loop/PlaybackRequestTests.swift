@@ -11,6 +11,7 @@ private actor ScriptedPlayback: MediaPlaybackProbing {
     init(_ answers: [Bool?]) { self.answers = answers }
     func isAudioPlaying() async -> Bool? { answers.count > 1 ? answers.removeFirst() : answers[0] }
     func isAnySoundPlaying() async -> Bool? { await isAudioPlaying() }
+    func isInACall() async -> Bool? { false }
 }
 
 @Suite("A request to play is done when it plays", .serialized)

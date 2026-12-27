@@ -20,6 +20,7 @@ struct StepForwardTurnTests {
         let isPlaying: Bool
         func isAudioPlaying() async -> Bool? { isPlaying }
         func isAnySoundPlaying() async -> Bool? { isPlaying }
+        func isInACall() async -> Bool? { false }
     }
 
     /// Where the button is.

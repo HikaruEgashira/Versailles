@@ -159,6 +159,8 @@ struct TextModelWaitClock: Sendable {
     var sleep: @Sendable (ContinuousClock.Instant) async throws -> Void
     /// The same for something the eye follows, which the system may not put off. Nil: `sleep`.
     var sleepOnTime: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil
+    /// Its time goes forward in leaps, by hand: nobody can look at anything in the middle of one.
+    var leaps = false
 
     static let continuous = TextModelWaitClock(
         now: { ContinuousClock.now },

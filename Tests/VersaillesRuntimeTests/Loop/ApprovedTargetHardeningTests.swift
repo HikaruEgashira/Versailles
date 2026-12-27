@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesPlatform
-import VersaillesRuntime
+@testable import VersaillesRuntime
 import VersaillesTestSupport
 
 // Findings V1 to V7.
@@ -518,7 +518,8 @@ struct ApprovedTargetCoordinatorTests {
                     eventBus: EventBus(),
                     userActivity: activity
                 ),
-                configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(50))
+                configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(50)),
+                timeSource: ManualTimeSource().source
             )
         }
 

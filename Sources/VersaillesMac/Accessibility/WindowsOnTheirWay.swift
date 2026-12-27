@@ -18,6 +18,8 @@ public final class WindowsOnTheirWay: Sendable {
     struct Request: Sendable {
         let since = ContinuousClock.now
         let hands = Hands()
+        /// The one that got to its place by itself. Another may be in front by the time it is looked at again.
+        let moved = OSAllocatedUnfairLock<AXMovableWindow?>(initialState: nil)
         var passed: Double { since.duration(to: ContinuousClock.now) / .seconds(1) }
     }
     private let state = OSAllocatedUnfairLock(initialState: State())

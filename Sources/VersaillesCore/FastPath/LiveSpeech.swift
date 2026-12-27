@@ -698,7 +698,7 @@ public struct LiveSpeechCoordinator: Sendable {
     public mutating func ingest(_ transcript: Transcript) -> [LiveSpeechRequest] {
         guard !finished else { return [] }
         source = Source(origin: transcript.origin, conversation: transcript.conversation, locale: transcript.locale,
-                        isJudgedRequest: transcript.isJudgedRequest, measured: transcript.measured)
+                        isJudgedRequest: transcript.isJudgedRequest, measured: transcript.measured, heardSince: transcript.earliestStart)
         var transcript = transcript
         transcript.text = SpokenImperatives.canonical(transcript.text)
         if transcript.isFinal {
@@ -1433,6 +1433,8 @@ public struct LiveSpeechCoordinator: Sendable {
         var locale = "pt-BR"
         var isJudgedRequest = false
         var measured: MeasuredVoice?
+        /// Of the whole speech: a clause of it began then at the earliest.
+        var heardSince: UInt64?
         /// When the words of a clause cut now began, and when it is cut.
         var said: (since: Date, until: Date)?
     }
@@ -1442,7 +1444,7 @@ public struct LiveSpeechCoordinator: Sendable {
         var clause = Transcript(id: UUID(), text: text, isFinal: true, locale: source.locale, startedAt: source.said?.since ?? now,
                                 updatedAt: source.said?.until ?? now, providerID: clauseProviderID, origin: source.origin,
                                 conversation: source.conversation, isJudgedRequest: source.isJudgedRequest)
-        clause.measured = source.measured
+        (clause.measured, clause.heardSince) = (source.measured, source.heardSince)
         return clause
     }
 

@@ -151,6 +151,8 @@ public struct SessionAssembly: Sendable {
     private let pointerTrail = PointerTrail()
     /// What the last request left to go on with, for every session and for whoever judges the words between them.
     public let recentRequest = RecentRequest()
+    /// Of every microphone of the app, and of what is typed.
+    public let onTheirWay = WordsOnTheirWay()
     /// Session-safety facts handed to the coordinator before each gate evaluation.
     public let gateEnrichment: any StepGateContextEnrichmentProvider
     public let installedApplications: (any FastPathApplicationResolving)?
@@ -161,6 +163,7 @@ public struct SessionAssembly: Sendable {
     private let controls: SystemControls
     /// Whether the Mac is playing sound: Core Audio in the app, a fixed answer in tests.
     private let mediaPlayback: any MediaPlaybackProbing
+    private let soundSilencer: (any SoundSilencing)?
     private let sound: (any SoundLevelKeeping)?
 
     /// Replaces the microphone-permission question of the stop-only microphone when the audio does not come
@@ -177,9 +180,11 @@ public struct SessionAssembly: Sendable {
                 acceptsInput: @escaping @MainActor @Sendable (UserInputEvent, Point?) -> Bool = { _, _ in true },
                 confirmationPreferences: any ConfirmationPreferencesStore = UserDefaultsConfirmationPreferencesStore(),
                 mayOpenStopMicrophone: (@Sendable () -> Bool)? = nil,
-                mediaPlayback: any MediaPlaybackProbing = CoreAudioPlaybackProbe(), sound: (any SoundLevelKeeping)? = nil) {
+                mediaPlayback: any MediaPlaybackProbing = CoreAudioPlaybackProbe(), soundSilencer: (any SoundSilencing)? = nil,
+                sound: (any SoundLevelKeeping)? = nil) {
         self.controls = controls
         self.mediaPlayback = mediaPlayback
+        self.soundSilencer = soundSilencer
         self.sound = sound
         self.mayOpenStopMicrophone = mayOpenStopMicrophone
         self.confirmationPreferences = confirmationPreferences
@@ -248,7 +253,7 @@ public struct SessionAssembly: Sendable {
                                                       textToSpeech: synthesis, audioOutput: speakers,
                                                       hostTime: { EngineAudioInput.hostTimeNanos() },
                                                       releasedAt: { [tail] in tail.releasedAt },
-                                                      voiceHeard: voiceHeard))
+                                                      voiceHeard: voiceHeard, onTheirWay: onTheirWay))
         // While a continuous scroll runs, the same microphone hears only stop phrases, and over a question its answer,
         // recognized on this Mac whatever recognizer the person chose for requests. It never asks for the microphone
         // permission.
@@ -256,16 +261,16 @@ public struct SessionAssembly: Sendable {
             audioInput: listening.commands, recognizer: (speech as? AppleSpeechProvider) ?? AppleSpeechProvider(),
             mayOpenMicrophone: mayOpenStopMicrophone ?? Self.microphoneIsAllowed,
             names: { WakePhraseDetector(settings: .load()) }, diagnostics: { ShortcutTrace.log($0) },
-            hostTime: { EngineAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
+            hostTime: { EngineAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() }, onTheirWay: onTheirWay)
         return SessionCoordinator(dependencies: .init(router: router, controls: controls, gate: makeGate(), executor: executor,
             observer: observer, voice: voice, overlay: overlay, journal: journal, eventBus: events,
             userActivity: filtered, gateContextEnrichmentProvider: gateEnrichment,
             diagnostics: { ShortcutTrace.log($0) }, frontWaiter: WorkspaceFrontApplicationWaiter(),
             newItemMenuProbe: AXNewItemMenuProbe(), stopListener: stopListener,
-            mediaPlayback: mediaPlayback, sound: sound, recentRequest: recentRequest,
-            measureVoice: { await VoiceInTheRoom.measure($0, at: $1) }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
+            mediaPlayback: mediaPlayback, soundSilencer: soundSilencer, sound: sound, recentRequest: recentRequest,
+            measureVoice: { await VoiceInTheRoom.measure($0, at: $1) }, hostTime: { EngineAudioInput.hostTimeNanos() }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
             openApplications: WorkspaceOpenApplications(), applications: applications,
-            clipboardChanges: { NSPasteboard.general.changeCount }),
+            clipboardChanges: { NSPasteboard.general.changeCount }, onTheirWay: onTheirWay),
             configuration: .init(silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk,
                                  answerShortcut: answerShortcut),
             applicationResolver: installedApplications.map(RoutingServices.resolver), system: .mac)
@@ -283,7 +288,7 @@ public struct SessionAssembly: Sendable {
     public func makeAnswerVoice(speech: any SpeechToTextProvider) async -> any InvocationVoiceControlling {
         await InvocationVoiceAdapter(pipeline: VoicePipeline(dependencies: .init(
             audioInput: listening.requests, speechToText: speech, hostTime: { EngineAudioInput.hostTimeNanos() },
-            releasedAt: { [tail] in tail.releasedAt })))
+            releasedAt: { [tail] in tail.releasedAt }, onTheirWay: onTheirWay)))
     }
 
     /// A dedicated, text-only turn. A skipped or interrupted action cannot complete onboarding.

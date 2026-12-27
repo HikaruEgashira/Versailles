@@ -63,6 +63,7 @@ public final class LinuxUIHost: @unchecked Sendable {
     private struct Place: Encodable, Sendable { var x: Double, y: Double, width: Double, height: Double, style: Int }
     private struct Move: Encodable, Sendable { var does: Arrow, x: Double?, y: Double? }
     private struct Question: Encodable, Sendable { var id: String, summary: String, seconds: Int }
+    private struct MoreTime: Encodable, Sendable { var seconds: Int }
     private struct Hint: Encodable, Sendable { var text: String, isHeard: Bool }
     private struct Words: Encodable, Sendable { var text: String?, complete = false, brief = false }
     private struct Microphone: Encodable, Sendable { var remaining: Int, total: Int, words: String?, reason: String?, ofTheSession: Bool }
@@ -204,6 +205,8 @@ public final class LinuxUIHost: @unchecked Sendable {
         shell.send("Hint", Hint(text: text, isHeard: isHeard))
         narration.show(text, on: .pill)
     }
+
+    public func overlayConfirmMoreTime(seconds: Int) { shell.send("MoreTime", MoreTime(seconds: seconds)) }
 
     public func overlayConfirmInvitation(_ text: String?) {
         shell.send("Invite", Words(text: text))

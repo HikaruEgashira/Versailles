@@ -468,6 +468,9 @@ export class Interface {
         this._offerSoon();
     }
 
+    /** The question on the screen waits that long from now, and not until when it was going to. */
+    giveMoreTime(seconds) { if (this._question) this._deadline = GLib.get_monotonic_time() / 1e6 + seconds; }
+
     /** Once it was there to be read. */
     _offerSoon() {
         this._offerAnswers(false);

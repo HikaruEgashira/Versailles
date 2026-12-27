@@ -201,6 +201,7 @@ public struct FakeMediaPlayback: MediaPlaybackProbing {
 
     public func isAudioPlaying() async -> Bool? { playing }
     public func isAnySoundPlaying() async -> Bool? { playing }
+    public func isInACall() async -> Bool? { false }
 }
 
 /// An audio output fake that records every chunk it plays.

@@ -11,7 +11,8 @@ struct LateRequestTests {
     private let said = "abre o editor de exemplo"
 
     init() {
-        session = LoopTestHarness(router: FakeTurnRouter { _, _ in .local(steps: [LoopTestFixtures.step(.wait(milliseconds: 10))]) })
+        session = LoopTestHarness(router: FakeTurnRouter { _, _ in .local(steps: [LoopTestFixtures.step(.wait(milliseconds: 10))]) },
+                                  mediaPlayback: FakeMediaPlayback())
     }
 
     private func hears(isLate: Bool) async {
@@ -48,9 +49,7 @@ struct LateRequestTests {
         await hears(isLate: true)
         #expect(await isAsked())
         #expect(await routed.isEmpty, "nothing is done, nor sent to a model, before the answer")
-        var word = LoopTestFixtures.transcript(answer)
-        word.origin = .shortcut
-        await session.coordinator.handleTranscript(word)
+        await session.answer(answer)
         #expect(await isAtRest())
         #expect(await routed == (answer == "sim" ? [said] : []))
         await session.coordinator.stop()

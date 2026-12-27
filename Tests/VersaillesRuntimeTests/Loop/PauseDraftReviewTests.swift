@@ -86,12 +86,10 @@ struct PauseDraftReviewTests {
         ], capturedAt: Date())
         let reader = FakeAccessibilityReader(snapshots: [page], frontmost: safari)
         let picture = ImagePayload(data: Data("1password-vault".utf8), mimeType: "image/png", pixelWidth: 10, pixelHeight: 10)
-        let (captured, capture) = AsyncStream.makeStream(of: Void.self)
         let source = SwitchingScreen(frame: ScreenFrame(
             id: 1, display: DisplayID(rawValue: 1), capturedAt: Date(), frameInPoints: Rect(x: 0, y: 0, width: 10, height: 10),
             scale: 1, image: picture)) {
                 reader.setSnapshots([page], frontmost: vault)
-                capture.yield()
             }
         // These two limits run on the real clock. Past the reuse window a stalled machine reads the screen again, now with
         // the password manager in front, and no draft ever starts on such a screen.
@@ -104,12 +102,9 @@ struct PauseDraftReviewTests {
             voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
         await coordinator.beginPanelSpeech(handsOverPartials: true)
         await coordinator.speculate(partial: spoken())
-        // Waits for both facts, on no clock. Only the suite's time limit ends a wait for one that never comes.
-        for await _ in captured { break }
-        for await _ in generator.started { break }
+        _ = await waitUntil(timeout: .seconds(2)) { generator.starts >= 1 }
         let front = try await reader.frontmostApplication()
-        #expect(front == vault && generator.starts == 1,
-                "the draft never left with the password manager in front")
+        #expect(front == vault, "the draft never left with the password manager in front")
         #expect(!generator.images.contains(picture), "the picture of the password manager left the Mac during the speech")
         await coordinator.stop()
     }

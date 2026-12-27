@@ -73,6 +73,27 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     public func isAnySoundPlaying() async -> Bool? { Self.anotherProcessIsAudible() }
 
+    public func isInACall() async -> Bool? { Self.isInACall() }
+
+    /// Whether what plays is somebody on a call. Nil when the system cannot say, as of a browser that may be in one.
+    public static func isInACall() -> Bool? {
+        guard let open = processes(capturing: false), let playing = processes(capturing: false, audibleOnly: true),
+              let capturing = processes(capturing: true) else { return nil }
+        // Who hears the microphone and has an output open is on a call, also while the other side says nothing.
+        if !open.isDisjoint(with: capturing) { return true }
+        return isInACall(playing: playing.map { processExecutablePath(pid: $0) })
+    }
+
+    /// `playing`: the programs that play, none of which hears the microphone. A page may be in a call with it closed. Nor does anybody know
+    /// of a program without a path: from inside a Flatpak it tells a number of its own.
+    static func isInACall(playing: [String?]) -> Bool? {
+        if playing.contains(where: { $0.map(isACallApp) == true }) { return true }
+        let mayBe = playing.contains { $0.map { KnownApplications.isBrowser($0, on: .linux) || executableStem(ofPath: $0) == "WebKitWebProcess" } ?? true }
+        return mayBe ? nil : false
+    }
+
+    private static func isACallApp(path: String) -> Bool { callApps.contains(executableStem(ofPath: path.lowercased())) }
+
     /// Discord and live wallpapers keep a stream open that sends nothing anyone can hear: that is no sound.
     public static func anotherProcessIsAudible() -> Bool? { processes(capturing: false, audibleOnly: true).map { !$0.isEmpty } }
 
@@ -81,12 +102,13 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     private static let callApps: Set<String> = [
         "zoom", "teams", "ms-teams", "discord", "slack", "whatsapp", "whatsapp.root", "skype", "ciscocollabhost", "webex", "signal",
+        "signal-desktop", "teams-for-linux", "skypeforlinux", "vesktop", "webcord", "element-desktop", "linphone",
     ]
 
     /// Whether the sound of a process is something to play or pause: not a call and not a game.
     static func countsAsMedia(path: String?) -> Bool {
         guard let path = path?.lowercased() else { return true }
-        return !callApps.contains(executableStem(ofPath: path)) && !path.contains("\\steamapps\\") && !path.contains("/steamapps/")
+        return !isACallApp(path: path) && !path.contains("\\steamapps\\") && !path.contains("/steamapps/")
     }
 
     private static func processes(capturing: Bool, audibleOnly: Bool = false) -> Set<Int32>? {

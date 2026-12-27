@@ -149,6 +149,90 @@ struct DecideBeforeReadingTests {
         await harness.coordinator.stop()
     }
 
+    // MARK: The window in front, put in a place
+
+    private actor Mover: MenuCommandPressing {
+        private(set) var moved: [String?] = []
+        func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome { .notPressed }
+        func movesWindowsFirst(of app: AppRef) async -> Bool { true }
+        func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? {
+            moved.append(app.bundleID)
+            return true
+        }
+    }
+
+    private static func screen(_ id: String, window: Bool = true) -> ObservationUpdate {
+        let app = AppRef(bundleID: id, name: id, pid: Int32(id.count))
+        let frame = ScreenElement(id: ElementID(rawValue: "front-window"), role: .window, rawRole: "AXWindow", frame: Rect(x: 0, y: 0, width: 700, height: 450), app: app)
+        return ObservationUpdate(snapshot: AccessibilitySnapshot(app: app, windowTitle: nil, elements: window ? [frame] : [], capturedAt: Date()),
+                                 metadata: ObservationMetadata(focusedApp: app))
+    }
+
+    @Test("To put the window in front in a place, and for nothing more, only whose window it is has to be known", arguments: [
+        ("põe essa janela na direita", ScreenNeed.windowInFront), ("põe o Safari no canto superior direito", .windowInFront), ("abre o Safari na direita", .windowInFront),
+        ("put Safari on the left", .windowInFront), ("abre o Mapas na direita", .nothing), ("abre o Mapas e põe na direita", .nothing),
+        ("põe essa janela na direita e escreve oi", .wholeScreen), ("põe essa janela na direita e clica em Enviar", .wholeScreen),
+        ("põe o Safari na esquerda e o Mapas na direita", .wholeScreen), ("põe o texto na direita", .wholeScreen), ("esconde o Safari", .wholeScreen),
+    ])
+    func onlyTheWindow(text: String, need: ScreenNeed) {
+        func asked(_ system: HostSystem, menu: Bool = true, goesOn: Bool = false) -> ScreenNeed {
+            var engine = Self.windowEngine(front: "com.apple.Safari", on: system), said = LoopTestFixtures.transcript(text)
+            said.origin = .typed
+            engine.menuCommand = menu ? Mover() : nil
+            said.continuesLastAction = goesOn
+            return engine.screenNeed(said, context: RoutingContext(sessionOpen: true))
+        }
+        // What else is asked needs more of the screen, one way or another.
+        if need == .wholeScreen { #expect(![.windowInFront, .nothing].contains(asked(.mac))) } else { #expect(asked(.mac) == need) }
+        for other in [asked(.windows), asked(.mac, menu: false), asked(.mac, goesOn: true)] { #expect(other != .windowInFront) }
+    }
+
+    private static func placing(_ observer: FakeObserver, by mover: Mover) -> LoopTestHarness {
+        var windows = windowEngine(front: "com.apple.Safari", on: .mac)
+        windows.menuCommand = mover
+        let engine = windows
+        let router = FakeTurnRouter(routeHandler: { transcript, context in
+            transcript.text == "abre o Mapas" ? .local(steps: [open], spokenReply: nil) : try await engine.route(transcript: transcript, context: context)
+        }, need: { engine.screenNeed($0, context: $1) })
+        return LoopTestHarness(observer: observer, router: router, gate: FakeStepGate(), executor: FakeStepExecutor(), system: .mac)
+    }
+
+    /// Nil: nobody can tell what is in front. No window: something else is over it, as a question of the system is.
+    @Test("The window in front is placed with nothing read, unless what is in front is not clear", arguments: [
+        (screen("com.apple.Safari"), 0), (screen("com.apple.Safari", window: false), 1), (nil, 1),
+    ] as [(ObservationUpdate?, Int)])
+    func placedWithNothingRead(front: ObservationUpdate?, readings: Int) async {
+        let observer = FakeObserver(), mover = Mover()
+        await observer.setObservation(Self.screen("com.apple.Safari"))
+        if let front { await observer.answerFront(front) }
+        let harness = Self.placing(observer, by: mover)
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("põe essa janela na direita"))
+        #expect(await mover.moved == ["com.apple.Safari"])
+        #expect(await observer.currentCount == readings)
+        await harness.coordinator.stop()
+    }
+
+    @Test("Right after an application is opened, the window placed is its own, and not the one that was in front") func placedAfterAnOpening() async {
+        let observer = FakeObserver(), mover = Mover(), opening = LoopLatch()
+        await observer.answerGlance(Self.glance)
+        await observer.setObservation(Self.screen("test.maps"))
+        // The one that was opened is still coming, and stays so: whoever asks what is in front, however late, finds the one before it.
+        await observer.answerFront(Self.screen("com.apple.Safari"))
+        await observer.holdReobserve(on: opening)
+        let harness = Self.placing(observer, by: mover)
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("abre o Mapas"))
+        let placing = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("põe essa janela na direita")) }
+        // The second request runs by now, and the reading it finds is still under way. One that ended before would be no reading to wait for.
+        #expect(await SignalWait.poll {
+            let (requests, readings) = await (observer.beginCount, observer.reobserveActions.count)
+            return requests == 2 && readings == 1
+        })
+        await opening.open()
+        await placing.value
+        #expect(await mover.moved == ["test.maps"])
+        await harness.coordinator.stop()
+    }
+
     /// Two parts, the real router: nothing of the screen in front is read, the opening is judged on the glance and
     /// each step after it on the screen of what was opened.
     @Test func aSumForTheCalculatorReadsOnlyTheCalculator() async {

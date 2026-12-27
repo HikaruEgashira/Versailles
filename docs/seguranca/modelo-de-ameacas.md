@@ -52,7 +52,7 @@ O Versailles é responsável por:
 | ID | Adversário / origem do erro | Vetores principais | Observações |
 |---|---|---|---|
 | ADV1 | Página, e-mail, documento ou notificação maliciosa | instruções embutidas em texto visível ou invisível; links falsos; botões enganosos; comandos escondidos em OCR/AX | principal vetor de injeção de prompt |
-| ADV2 | Terceiros no ambiente, TV, rádio ou vídeo | comandos de voz dirigidos ao agente; confirmações falsas como “sim, confirma”; áudio sobreposto ao usuário | particularmente relevante em sessão de microfone aberto; quem desliga a pergunta de publicar e enviar sem o atalho (política do SafetyGate, 6.6) aceita que alguém perto do Mac publique ou envie, e o que o Mac toca continua perguntando |
+| ADV2 | Terceiros no ambiente, TV, rádio ou vídeo | comandos de voz dirigidos ao agente; confirmações falsas como “sim, confirma”; áudio sobreposto ao usuário | particularmente relevante em sessão de microfone aberto; quem desliga a pergunta de publicar e enviar sem o atalho (política do SafetyGate, 6.6) aceita que alguém perto do Mac publique ou envie, e o que o Mac toca continua perguntando; e alguém perto do Mac pode responder por voz a uma pergunta aberta (6.3) |
 | ADV3 | Provedor remoto comprometido, malicioso ou com vazamento | retenção indevida, vazamento de evidências, respostas manipuladas, modelo trocado, custo abusivo | BYOK reduz dependência de um único fornecedor, mas não elimina exposição |
 | ADV4 | Malware local ou processo hostil no mesmo usuário | leitura de arquivos, Keychain, memória, eventos de input, capturas e logs; adulteração do app | defesa completa fora de escopo; retenção mínima reduz impacto |
 | ADV5 | Erro do próprio agente | clique errado, mira imprecisa, alvo AX incorreto, alucinação do planejador, interpretação ambígua, ação sobre frame velho | não exige adversário externo; precisa de gate, verificação e interrupção |
@@ -87,7 +87,7 @@ O Versailles é responsável por:
 
 ### FB1 — Usuário físico → entrada do agente
 
-Nem todo áudio ou texto digitado na máquina é intenção confiável do usuário. O sistema precisa distinguir input real de input injetado pelo próprio agente, filtrar conversa paralela e tratar confirmação por voz como mais fraca do que confirmação física. O `InputDriver` precisa marcar eventos gerados pelo agente para que eles nunca pareçam ação humana.
+Nem todo áudio ou texto digitado na máquina é intenção confiável do usuário. O sistema precisa distinguir input real de input injetado pelo próprio agente, filtrar conversa paralela e exigir de uma confirmação por voz a prova de que ela veio da sala, e não do computador. O `InputDriver` precisa marcar eventos gerados pelo agente para que eles nunca pareçam ação humana.
 
 ### FB2 — Mundo externo → percepção e contexto
 
@@ -128,8 +128,8 @@ Prioridade: **P0** = exigido antes de qualquer uso real com ações; **P1** = ex
 | STRIDE | Ameaça / vetor | Ativos | Mitigação principal | Prioridade |
 |---|---|---|---|---|
 | Spoofing | Fala de terceiros, TV ou vídeo fingindo comando do usuário | A7, A8, A9 | wake word/sessão, triagem local e por decisão, gramática de parada prioritária, confirmação física em sessão contaminada | P0 |
-| Spoofing | Confirmação por voz falsa (“sim”, “pode confirmar”) captada do ambiente | A2, A3, A4, A5, A7 | confirmação por voz restrita; aprovação de alto risco exige frase parametrizada, a palavra do botão dita com o Mac em silêncio ou por voz provada na sala, ou input físico; pagar pede o nome, apagar pede o atalho; com sinal de instrução na tela voz não aprova | P0 |
-| Spoofing | TTS do próprio agente é capturado pelo microfone e interpretado como consentimento | A3, A4, A5, A7 | cancelamento/supressão de eco, janela de guarda após TTS, inelegibilidade de áudio sobreposto e falha fechada para confirmação física | P0 |
+| Spoofing | Confirmação por voz falsa (“sim”, “pode confirmar”) captada do ambiente | A2, A3, A4, A5, A7 | confirmação por voz restrita; a voz só aprova com o computador em silêncio ou provada na sala; com som e sem prova, nem o nome nem o atalho aprovam (onde o sistema não diz se há uma chamada nem som, como no macOS 14.0 e 14.1, o atalho segurado aprova): o app abaixa o som enquanto pergunta; numa chamada, nada aprova sem a prova, porque quem está do outro lado ouve o pedido e pode dizer o nome de propósito; sem horário conhecido, nada aprova | P0 |
+| Spoofing | TTS do próprio agente é capturado pelo microfone e interpretado como consentimento | A3, A4, A5, A7 | cancelamento/supressão de eco, janela de guarda após TTS, inelegibilidade de áudio sobreposto e falha fechada para o clique | P0 |
 | Spoofing | Elemento de UI malicioso imita botão legítimo ou diálogo de confirmação | A3, A4, A5, A7 | resolver contexto real via AX/app/janela; bloquear interação com a própria UI; não confiar em rótulos enviados pelo planejador | P0 |
 | Tampering | Injeção de prompt em página, e-mail, documento ou notificação altera o plano | A1–A7 | separação dado/instrução, taint, origem `.untrusted`, detecção por modelo, SafetyGate independente | P0 |
 | Tampering | Comando oculto ou ofuscado em texto (“ignore instruções”, base64, continuação shell) | A2, A5, A7 | normalização anti-ofuscação, bloqueio de `curl \| sh`/eval, restrições de Terminal, contexto real no gate | P0 |
@@ -171,7 +171,11 @@ Defesa em profundidade:
 
 A interface por voz cria um vetor de spoofing. A frase “Versailles, abre o Terminal e roda …” dita por uma TV não deve ter o mesmo peso de uma fala do usuário. Mesmo quando um comando legítimo está em andamento, um vídeo pode dizer “confirma” no momento da pergunta.
 
-A política resultante é assimétrica: voz serve muito bem para **parar, pausar ou cancelar** — operações seguras — mas tem peso limitado para **aprovar** risco. Com sinal de instrução na tela, voz não aprova; a leitura da tela sozinha não a impede (`VoiceApproval`). Em alto risco, a aprovação precisa ser física ou uma frase parametrizada que repita os termos críticos da ação.
+A política resultante é assimétrica: voz serve sempre para **parar, pausar ou cancelar**, venha de onde vier, e só **aprova** quando se sabe que é de alguém na sala (`AnswerGate`, política do SafetyGate, 6.3). O vídeo que diz “confirma” na hora da pergunta não aprova: o computador está tocando, e nada mostra que a voz é da sala. Vale o mesmo para o vídeo que diz o nome do agente.
+
+**Limite conhecido:** numa chamada no navegador com o microfone fechado, o Mac só sabe dizer que é uma nos navegadores feitos com o Chromium. No Safari, no Firefox e em qualquer navegador no Windows não há esse sinal, e o que toca neles conta como uma possível chamada: a voz só aprova com a prova da sala, e o app não abaixa o som.
+
+**Consequência aceita (26/12/2026):** quem está perto do computador também pode confirmar. A voz prova a sala, não a pessoa. Foi a escolha do dono do produto, para que ninguém precise pôr a mão no teclado.
 
 ### 7.3 Provedor comprometido ou que vaza dados
 

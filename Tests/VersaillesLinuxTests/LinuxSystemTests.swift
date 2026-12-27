@@ -5,6 +5,17 @@ import VersaillesPlatform
 import VersaillesRuntime
 @testable import VersaillesLinux
 
+@Suite("Who may be on a call")
+struct LinuxCallTests {
+    /// The page of a call may have the microphone closed, and a program in a box does not say which one it is.
+    @Test(arguments: [
+        ([], false), (["/usr/bin/spotify"], false), (["/opt/zoom/zoom"], true), (["/usr/share/discord/Discord"], true),
+        (["/opt/google/chrome/chrome"], nil), (["/usr/lib/firefox/firefox-bin"], nil), (["/usr/libexec/webkitgtk-6.0/WebKitWebProcess"], nil),
+        ([nil], nil), (["/usr/bin/spotify", nil], nil), (["/opt/google/chrome/chrome", "/usr/lib/slack/slack"], true),
+    ] as [([String?], Bool?)])
+    func whatPlays(playing: [String?], isInACall: Bool?) { #expect(CoreAudioPlaybackProbe.isInACall(playing: playing) == isInACall) }
+}
+
 @Suite("What Linux says of itself, and the keys")
 struct LinuxSystemTests {
     @Test("The shell gets the keys by its own names", arguments: [

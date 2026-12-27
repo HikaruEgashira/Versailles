@@ -172,6 +172,7 @@ private struct Sound: MediaPlaybackProbing {
     var isMedia = false
     func isAudioPlaying() async -> Bool? { isMedia }
     func isAnySoundPlaying() async -> Bool? { isPlaying }
+    func isInACall() async -> Bool? { false }
 }
 
 @Suite("Acting on one item of the screen, end to end", .timeLimit(.minutes(5)))

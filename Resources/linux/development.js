@@ -20,7 +20,7 @@ const INTERFACE = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="dev.
 </method></interface></node>`);
 const SIGTERM = 15;
 // What a scene may ask for: only what draws.
-const DRAWS = new Set(['Pill', 'Level', 'Ask', 'Hint', 'Invite', 'Answer', 'Hide', 'Highlight', 'Arrow', 'Bar', 'BarStatus', 'CloseBar', 'Theme', 'Notice', 'Microphone']);
+const DRAWS = new Set(['Pill', 'Level', 'Ask', 'MoreTime', 'Hint', 'Invite', 'Answer', 'Hide', 'Highlight', 'Arrow', 'Bar', 'BarStatus', 'CloseBar', 'Theme', 'Notice', 'Microphone']);
 
 const later = ms => new Promise(done => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
     done();

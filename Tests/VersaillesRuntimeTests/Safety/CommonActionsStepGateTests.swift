@@ -72,7 +72,7 @@ struct CommonActionsStepGateTests {
             Issue.record("expected a confirmation, got \(decision)")
             return
         }
-        #expect(voiceAllowed && evaluation?.voiceApproval == .alone)
+        #expect(voiceAllowed && evaluation?.voiceConfirmationAllowed == true)
     }
 
     @Test func typingIntoASecureFieldIsStillBlocked() async {

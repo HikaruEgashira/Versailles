@@ -116,7 +116,8 @@ struct TypedHiddenFieldMemoryTests {
             configuration: SessionCoordinatorConfiguration(
                 interruptedDisplayDuration: .milliseconds(50), confirmationTimeout: .milliseconds(200),
                 speakReplies: false
-            )
+            ),
+            timeSource: ManualTimeSource().source
         )
         await coordinator.runTurn(transcript: spoken("coloca nessa nota uma lista de compras com arroz, feijão e café"))
         let typed = await executor.executedSteps.compactMap { step -> String? in

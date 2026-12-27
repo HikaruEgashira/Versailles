@@ -201,7 +201,7 @@ struct WindowsKeysTests {
         }
         for (system, key) in [(HostSystem.windows, "shift+forward-delete"), (.mac, "cmd+option+delete")] {
             let evaluation = try Desk.press(key, at: Desk.file(on: system), said: "apaga esse arquivo")
-            #expect(evaluation.verdict == .confirm && evaluation.voiceApproval == .withTheShortcut, "\(system)")
+            #expect(evaluation.verdict == .confirm && evaluation.voiceConfirmationAllowed, "\(system)")
         }
     }
 
@@ -486,7 +486,7 @@ struct WindowsKeysTests {
             #expect(try Desk.question(key, at: file(hasNoBin: true), "en-US") == "Delete the item “convite.png” in File Explorer forever?")
             // Asked for by its words or not, it always asks.
             let evaluation = try Desk.press(key, at: file(hasNoBin: true), said: "apaga esse arquivo")
-            #expect(evaluation.verdict == .confirm && evaluation.reasons.contains(.permanentDelete) && evaluation.voiceApproval == .withTheShortcut)
+            #expect(evaluation.verdict == .confirm && evaluation.reasons.contains(.permanentDelete) && evaluation.voiceConfirmationAllowed)
         }
     }
 

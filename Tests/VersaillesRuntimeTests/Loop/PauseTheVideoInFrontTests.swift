@@ -58,6 +58,7 @@ struct PauseTheVideoInFrontTests {
         let playing: Bool?
         func isAudioPlaying() async -> Bool? { playing }
         func isAnySoundPlaying() async -> Bool? { playing }
+        func isInACall() async -> Bool? { false }
     }
 
     /// What was pressed, whether the pointer moved, whether the video plays in the end, and whether the screen was read behind the key.

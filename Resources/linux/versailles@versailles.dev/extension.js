@@ -446,6 +446,7 @@ const METHODS = {
     Pill({state, title, detail}, program) { this._shown(program)?.show(state, title, detail); },
     Level({level}, program) { this._shown(program)?.setLevel(level); },
     Ask(question, program) { this._shown(program)?.ask(question); },
+    MoreTime({seconds}, program) { this._shown(program)?.giveMoreTime(seconds); },
     Hint({text, isHeard}, program) { this._shown(program)?.setHint(text, isHeard); },
     Invite({text}, program) { this._shown(program)?.setInvitation(text); },
     Answer({text, complete, brief}, program) { this._shown(program)?.showAnswer(text, complete, brief); },

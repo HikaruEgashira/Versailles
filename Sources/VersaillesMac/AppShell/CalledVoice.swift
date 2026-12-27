@@ -17,19 +17,25 @@ public struct CalledVoice: InvocationVoiceControlling {
     private let call: UnwrittenCall?
     private let isJudged: Bool
     private let isItsTargetHere: @Sendable (String, MeasuredVoice) async -> Bool
+    private let heard: @Sendable (Transcript) async -> Void
+    private let onTheirWay: WordsOnTheirWay?
 
     /// `isJudged`: without the name (`origin` is `openMicrophone`), the words are still for the assistant, unless this Mac may
     /// have said them (`Transcript.isJudgedRequest`). `soundPlaying`: read the whole time the microphone is open, for words nobody held a key for; every transcript says
     /// whether it was true at any moment. `soundBefore`: the same for the call that opened it. `measure`: what the microphone
     /// says of a final heard over sound (`Transcript.measured`). A final the loudspeaker said has no words here, unless they
     /// stop the assistant. `call`: the microphone starts with a call whose request nobody wrote yet. `isItsTargetHere`: asked of the
-    /// ones `isJudged` counts for when the microphone could prove neither way.
+    /// ones `isJudged` counts for when the microphone could prove neither way. `heard`: told of all words as they come, before they are
+    /// measured (`SessionCoordinator.heard`).
     public init(
         _ base: any InvocationVoiceControlling, origin: RequestOrigin,
         soundPlaying: (@Sendable () async -> Bool?)? = nil, soundBefore: Bool? = nil,
         measure: @escaping @Sendable (Transcript) async -> MeasuredVoice? = { _ in nil }, call: UnwrittenCall? = nil,
-        isJudged: Bool = false, isItsTargetHere: @escaping @Sendable (String, MeasuredVoice) async -> Bool = { _, _ in false }
+        isJudged: Bool = false, isItsTargetHere: @escaping @Sendable (String, MeasuredVoice) async -> Bool = { _, _ in false },
+        onTheirWay: WordsOnTheirWay? = nil, heard: @escaping @Sendable (Transcript) async -> Void = { _ in }
     ) {
+        self.onTheirWay = onTheirWay
+        self.heard = heard
         self.isItsTargetHere = isItsTargetHere
         self.call = call
         self.isJudged = isJudged
@@ -42,9 +48,11 @@ public struct CalledVoice: InvocationVoiceControlling {
     /// Single consumer, like the stream it wraps: when the reader stops, the source is released too.
     public var events: AsyncStream<VoiceEvent> {
         let (events, marked) = AsyncStream<VoiceEvent>.makeStream()
-        let forwarding = Task { [source = base.events, origin, sound, measure, call, isJudged, isItsTargetHere] in
+        // Told here, for a "não" may come while the words before it are measured.
+        let told = base.events.telling(onTheirWay) { [heard, origin] in await heard(Self.mark($0, origin: origin)) }
+        let forwarding = Task { [origin, sound, measure, call, isJudged, isItsTargetHere] in
             var call = call
-            for await event in source {
+            for await event in told {
                 var event = Self.mark(event, origin: origin)
                 if let sound, case var .transcript(transcript) = event {
                     transcript.soundWhileSaid = await sound.heardSoFar()
@@ -68,9 +76,14 @@ public struct CalledVoice: InvocationVoiceControlling {
     }
 
     static func mark(_ event: VoiceEvent, origin: RequestOrigin) -> VoiceEvent {
-        guard case var .transcript(transcript) = event else { return event }
+        guard case let .transcript(transcript) = event else { return event }
+        return .transcript(mark(transcript, origin: origin))
+    }
+
+    private static func mark(_ transcript: Transcript, origin: RequestOrigin) -> Transcript {
+        var transcript = transcript
         transcript.origin = origin
-        return .transcript(transcript)
+        return transcript
     }
 
     public var errors: AsyncStream<VersaillesError> { base.errors }

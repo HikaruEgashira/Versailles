@@ -652,6 +652,9 @@ actor LoopFakeOverlay: Overlay {
     private(set) var invitations: [(text: String?, question: UUID)] = []
     func inviteSpokenAnswer(_ text: String?, to question: UUID) async { invitations.append((text, question)) }
 
+    private(set) var moreTime: [UUID] = []
+    func giveMoreTime(to question: UUID, until deadline: Date) async { moreTime.append(question) }
+
     func highlight(_ rect: Rect, style: HighlightStyle) async {
         highlights.append((rect, style))
     }
@@ -857,12 +860,22 @@ struct LoopTestHarness {
                 newItemMenuProbe: newItemMenuProbe,
                 mediaPlayback: mediaPlayback,
                 recentRequest: recentRequest,
+                hostTime: { time.host },
                 clipboardChanges: clipboardChanges
             ),
             configuration: configuration,
             system: system,
             timeSource: time.source
         )
+    }
+
+    /// `words`, said with the shortcut held a second after the question can be read.
+    func answer(_ words: String) async {
+        _ = await waitUntil { await !overlay.confirmationRequests.isEmpty }
+        time.advance(by: .seconds(1))
+        var said = LoopTestFixtures.transcript(words)
+        (said.origin, said.heardSince) = (.shortcut, time.host)
+        await coordinator.handleTranscript(said)
     }
 }
 
@@ -956,11 +969,13 @@ final class ManualTimeSource: @unchecked Sendable {
     var source: TextModelWaitClock {
         TextModelWaitClock(
             now: { [self] in lock.withLock { origin.advanced(by: offset) } },
-            sleep: { [self] deadline in try await sleep(until: origin.duration(to: deadline)) }
+            sleep: { [self] deadline in try await sleep(until: origin.duration(to: deadline)) }, leaps: true
         )
     }
 
     var elapsed: Duration { lock.withLock { offset } }
+    /// The same moment on the clock of `Transcript.wordTimes`, which began long before.
+    var host: UInt64 { 1_000_000_000_000 + UInt64(elapsed / .nanoseconds(1)) }
     var sleeperCount: Int { lock.withLock { sleepers.count } }
     /// When the earliest sleeper wakes, counted as `elapsed`.
     var nextWake: Duration? { lock.withLock { sleepers.map(\.wake).min() } }

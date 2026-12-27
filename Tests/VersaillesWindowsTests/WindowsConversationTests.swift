@@ -69,15 +69,17 @@ private struct HearsWhatIsSaid: ParakeetTranscribing {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// Says it with the shortcut held, from the press to the release. `ready`: it listens.
-    func hold(_ words: String, ready: @MainActor () async -> Bool) async {
+    /// Says it with the shortcut held, from the press to the release. `ready`: it listens. `inItsOwnTime`: from now on and no sooner, as a
+    /// yes has to be said to approve.
+    func hold(_ words: String, inItsOwnTime: Bool = false, ready: @MainActor () async -> Bool) async {
         said.value = ""
-        let start = (end / Self.turn + 1) * Self.turn
+        let start = (max(end, inItsOwnTime ? recording.playedByNowMs + 500 : 0) / Self.turn + 1) * Self.turn
         play(to: start)
         await until { self.recording.positionMs >= start - 100 }
         said.value = words
         host.onShortcut?(.pressed, moment(start))
         await until(ready)
+        if inItsOwnTime { await until { self.recording.playedByNowMs >= start + 1_300 } }
         play(to: start + 1_300)
         await until { self.recording.positionMs >= start + 1_200 }
         host.onShortcut?(.released, moment(start + 1_300))
@@ -132,7 +134,7 @@ extension WindowsPillTests {
         await talk.until(talk.isAsked)
         #expect(await talk.hands.steps == 0)
         // The same key answers.
-        await talk.hold(isPortuguese ? "confirmar" : "confirm", ready: talk.answers)
+        await talk.hold(isPortuguese ? "confirmar" : "confirm", inItsOwnTime: true, ready: talk.answers)
         await talk.until { await talk.hands.steps == 1 }
         // The next sentence needs no key, and is asked about like the first.
         await talk.say(until: talk.waits)

@@ -33,7 +33,7 @@ struct WindowsInstallersAndDisksTests {
     func installer(path: String, window: String?) throws {
         for name in ["Avançar", "Next", "Instalar", "Concordo"] {
             let evaluation = evaluation(path: path, window: window, name, said: "clica no botão azul")
-            #expect(evaluation.verdict == .confirm && evaluation.reasons.contains(.install) && evaluation.voiceApproval <= .withTheShortcut, "\(path) \(name)")
+            #expect(evaluation.verdict == .confirm && evaluation.reasons.contains(.install), "\(path) \(name)")
         }
         // Each button there has a letter underlined.
         for key in ["return", "option+a", "a"] {
@@ -117,7 +117,7 @@ struct WindowsInstallersAndDisksTests {
     @Test("an address that opens the system waits for the shortcut", arguments: ["ms-settings:network", "ms-windows-store://home", "ms-appinstaller:?source=https://loja.example", "shell:startup"])
     func addresses(address: String) throws {
         let evaluation = evaluation(.openURL(try #require(URL(string: address))), path: Self.files, window: nil)
-        #expect(evaluation.verdict == .confirm && evaluation.voiceApproval == .withTheShortcut, "\(address)")
+        #expect(evaluation.verdict == .confirm, "\(address)")
     }
 
     // MARK: Commands

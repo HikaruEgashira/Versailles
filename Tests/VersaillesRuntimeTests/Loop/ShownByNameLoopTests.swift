@@ -61,6 +61,7 @@ private actor Speakers: MediaPlaybackProbing {
     func start() { plays = true }
     func isAudioPlaying() async -> Bool? { plays }
     func isAnySoundPlaying() async -> Bool? { plays }
+    func isInACall() async -> Bool? { false }
 }
 
 private struct Apps: FastPathApplicationResolving {

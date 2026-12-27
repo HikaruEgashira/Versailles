@@ -599,7 +599,7 @@ private final class MentionClipView: NSClipView {
     }
 }
 
-private final class MentionNSTextView: NSTextView {
+final class MentionNSTextView: NSTextView {
     // Born 375 pt wide in a 368 pt field; clamp so the overflow is never centered.
     override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
@@ -632,17 +632,17 @@ private final class MentionNSTextView: NSTextView {
             .font: font ?? NSFont.systemFont(ofSize: 16),
             .foregroundColor: placeholderColor,
         ]
-        // In this flipped view draw(at:) anchors the fragment top at the
-        // point. Put the point where typed ink starts: fragment top plus
-        // baseline offset minus cap height, all from the font and the
-        // layout manager, so the placeholder sits on the typed baseline.
-        let drawFont = font ?? NSFont.systemFont(ofSize: 16)
-        let padding = textContainer?.lineFragmentPadding ?? 0
-        let baselineOffset = layoutManager?.defaultBaselineOffset(for: drawFont) ?? drawFont.ascender
-        let fragmentTop = textContainerOrigin.y - textContainerInset.height
-        let point = CGPoint(x: textContainerOrigin.x + padding,
-                            y: fragmentTop + baselineOffset - drawFont.capHeight)
-        (placeholderText as NSString).draw(at: point, withAttributes: attrs)
+        // Plain string drawing uses a baseline origin; the text system lays out
+        // typed glyphs from the line fragment origin. Ask for that same origin
+        // explicitly, using the empty field's fragment converted to view
+        // coordinates, instead of adding a font-metric constant.
+        let fragmentOriginY = (layoutManager?.extraLineFragmentRect.minY ?? 0) + textContainerOrigin.y
+        let point = CGPoint(x: textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0),
+                            y: fragmentOriginY)
+        let drawingRect = CGRect(x: point.x, y: point.y, width: bounds.width, height: bounds.height)
+        (placeholderText as NSString).draw(with: drawingRect,
+                                           options: [.usesLineFragmentOrigin],
+                                           attributes: attrs)
     }
 
     override func accessibilityValue() -> String? {

@@ -33,6 +33,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// The one `base` hears with. While the screen is locked no microphone opens, whoever asks, and what was heard before is not done
     /// after it.
     private let recognizer: HeardSinceTheLock?
+    private let onTheirWay: WordsOnTheirWay?
     private let lock = NSLock()
     private var opening = Next.answer
     private var called = RequestOrigin.shortcut
@@ -76,6 +77,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         var pending: @Sendable () async -> UUID?
         /// Whether these words can only be an answer to it.
         var isAnswer: @Sendable (String) async -> Bool
+        /// Told of all words as they come, before they are judged (`SessionCoordinator.heard`).
+        var heard: @Sendable (Transcript) async -> Void = { _ in }
     }
 
     init(_ base: any WindowsRequestVoice, soundPlaying: @escaping @Sendable () async -> Bool = { false },
@@ -86,7 +89,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
          names: @escaping @Sendable () -> [String] = { WakeSettings.load().phrases },
          heard: (@Sendable (VoiceEvent) -> Void)? = nil,
          hears: (@Sendable (WakeHearing) -> Void)? = nil,
-         recognizer: HeardSinceTheLock? = nil) {
+         recognizer: HeardSinceTheLock? = nil, onTheirWay: WordsOnTheirWay? = nil) {
+        self.onTheirWay = onTheirWay
         self.base = base
         self.soundPlaying = soundPlaying
         self.isRequest = isRequest
@@ -226,8 +230,9 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     var events: AsyncStream<VoiceEvent> {
         let (events, passed) = AsyncStream<VoiceEvent>.makeStream()
-        let forwarding = Task { [source = base.events, weak self] in
-            for await event in source {
+        let told = base.events.telling(onTheirWay) { [weak self] in await self?.tell($0) }
+        let forwarding = Task { [weak self] in
+            for await event in told {
                 guard let self else { break }
                 guard let event = await pass(event) else { continue }
                 passed.yield(event)
@@ -238,6 +243,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         passed.onTermination = { _ in forwarding.cancel() }
         return events
     }
+
+    private func tell(_ transcript: Transcript) async { await lock.withLock({ question })?.heard(transcript) }
 
     private func pass(_ event: VoiceEvent) async -> VoiceEvent? {
         switch event {

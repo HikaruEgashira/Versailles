@@ -100,7 +100,7 @@ struct DraftFromAnyRecognizerTests {
         let end = await run.say()
         if drafts { #expect(await waitUntil { run.planner.asked.count == 1 }) }
         await run.finish()
-        #expect(await waitUntil { run.planner.asked.count == 1 && (!drafts || run.log.events.count == 2) })
+        try #require(await waitUntil { run.planner.asked.count == 1 && (!drafts || run.log.events.count == 2) })
         run.time.advance(by: run.planner.asked[0] + Self.thinking - run.time.elapsed)
         #expect(await waitUntil { await run.steps.count == 1 })
         let wait = run.time.elapsed - end

@@ -138,7 +138,7 @@ struct InvocationFieldInkTests {
         let panel = window.panelForTesting
         print("INKWIN [\(look)] field=\(field) panel=\(panel.frame) docX=\(text.frame.origin.x) docW=\(text.frame.width)")
 
-        func inkState(_ label: String) async throws -> Ink {
+        func inkState(_ label: String) async throws -> (ink: Ink, capture: NSBitmapImageRep) {
             try? await Task.sleep(for: .milliseconds(350))
             // The blinking caret sits in the first column when the field is
             // empty: hide it so only glyph ink is measured.
@@ -153,7 +153,7 @@ struct InvocationFieldInkTests {
             let rep = try capturePanel(panel, backdrop: back)
             let ink = measure(rep, panel: panel, field: field)
             print("INKWIN [\(look)] \(label) firstColPt=\(ink.firstColPt) top=\(ink.topPt) bottom=\(ink.bottomPt)")
-            return ink
+            return (ink, rep)
         }
 
         // Geometry preconditions for the cut proof (same window, real panel).
@@ -162,20 +162,22 @@ struct InvocationFieldInkTests {
 
         // Empty: placeholder ink must not touch the first visible column.
         let empty = try await inkState("empty")
-        #expect(empty.firstColPt >= 1.0, "[\(look)] empty: ink starts \(empty.firstColPt)pt from the visible left edge — touches the cut")
+        #expect(empty.ink.firstColPt >= 1.0, "[\(look)] empty: ink starts \(empty.ink.firstColPt)pt from the visible left edge — touches the cut")
 
         // Typed with the SAME first letter as the placeholder ("Digite…"):
         // the "D" must stay clear of the cut and on the same rows.
         text.insertText("Digite aqui o que você quer", replacementRange: text.selectedRange())
         try? await Task.sleep(for: .milliseconds(600))
         let typed = try await inkState("typed")
-        #expect(typed.firstColPt >= 1.0, "[\(look)] typed: ink starts \(typed.firstColPt)pt from the visible left edge — touches the cut")
-        // Tolerance is one picture pixel (1x capture): sub-pixel raster
-        // variation under parallel load is not a baseline jump.
-        #expect(abs(typed.topPt - empty.topPt) <= 1.0,
-                "[\(look)] baseline: typed top \(typed.topPt)pt vs placeholder \(empty.topPt)pt — line jumps when typing starts")
-        #expect(abs(typed.bottomPt - empty.bottomPt) <= 1.0,
-                "[\(look)] baseline: typed bottom \(typed.bottomPt)pt vs placeholder \(empty.bottomPt)pt — line jumps when typing starts")
+        #expect(typed.ink.firstColPt >= 1.0, "[\(look)] typed: ink starts \(typed.ink.firstColPt)pt from the visible left edge — touches the cut")
+        // One picture pixel at 1x, half a point at 2x: raster variation is
+        // allowed, but a whole-point baseline jump is not hidden by the tolerance.
+        let capturedScale = CGFloat(empty.capture.pixelsHigh) / panel.frame.height
+        let baselineTolerance: CGFloat = capturedScale >= 2 ? 0.5 : 1.0
+        #expect(abs(typed.ink.topPt - empty.ink.topPt) <= baselineTolerance,
+                "[\(look)] baseline: typed top \(typed.ink.topPt)pt vs placeholder \(empty.ink.topPt)pt — line jumps when typing starts")
+        #expect(abs(typed.ink.bottomPt - empty.ink.bottomPt) <= baselineTolerance,
+                "[\(look)] baseline: typed bottom \(typed.ink.bottomPt)pt vs placeholder \(empty.ink.bottomPt)pt — line jumps when typing starts")
 
         // Other leading letters must also stay clear of the cut.
         for word in ["Abre", "Vem", "Joga", "Toca", "Wisc"] {
@@ -184,7 +186,7 @@ struct InvocationFieldInkTests {
             text.insertText(word, replacementRange: text.selectedRange())
             try? await Task.sleep(for: .milliseconds(450))
             let ink = try await inkState(word)
-            #expect(ink.firstColPt >= 1.0, "[\(look)] '\(word)…': ink starts \(ink.firstColPt)pt from the visible left edge — touches the cut")
+            #expect(ink.ink.firstColPt >= 1.0, "[\(look)] '\(word)…': ink starts \(ink.ink.firstColPt)pt from the visible left edge — touches the cut")
         }
         window.hide()
     }

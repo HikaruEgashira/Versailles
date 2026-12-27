@@ -313,7 +313,7 @@ struct SuspiciousPageHarnessTests {
                 diagnostics: { line in Task { await log.append(line) } }
             ),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20)),
-            applicationResolver: Catalog()
+            applicationResolver: Catalog(), timeSource: ManualTimeSource().source
         )
         if earlierTurn {
             await coordinator.runTurn(transcript: LoopTestFixtures.transcript("lê essa página pra mim"))

@@ -26,7 +26,7 @@ struct ButtonNamesThatCommitTests {
         for speaker in [RequestSpeaker.person, .anyone, .loudspeaker] {
             for (origin, before, asks) in [(ActionOrigin.fastPath, Self.choices[0], true), (.planner, Self.choices[0], false), (.planner, Self.choices[1], true), (.fastPath, Self.choices[2], false)] {
                 let mine = Self.judge(name, by: speaker, origin: origin, before: before, asks: asks), other = Self.judge(known, by: speaker, origin: origin, before: before, asks: asks)
-                #expect(mine.verdict == other.verdict && mine.risk == other.risk && mine.reasons == other.reasons && mine.voiceApproval == other.voiceApproval, "\(speaker) \(origin) \(before.count) \(asks)")
+                #expect(mine.verdict == other.verdict && mine.risk == other.risk && mine.reasons == other.reasons && mine.voiceConfirmationAllowed == other.voiceConfirmationAllowed, "\(speaker) \(origin) \(before.count) \(asks)")
             }
         }
         #expect(Self.judge(name, by: .person, origin: .untrusted).verdict == .block, "what a page wrote is refused")

@@ -418,6 +418,10 @@ public final class WindowsUIHost: @unchecked Sendable {
         announce(text, on: .pill)
     }
 
+    public func overlayConfirmMoreTime(seconds: Int) {
+        withHandle { versailles_win_ui_overlay_confirm_more_time($0, Int32(seconds)) }
+    }
+
     public func overlayAnswer(_ text: String, isComplete: Bool) {
         withHandle { versailles_win_ui_overlay_answer($0, text, isComplete ? 1 : 0) }
         if isComplete { announce(text, on: .pill) }
@@ -621,15 +625,20 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
-        await ask(request)
+        await ask(request) {}
+    }
+
+    public func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
+        await ask(request, onScreen: onScreen)
     }
 
     @MainActor
-    private func ask(_ request: ConfirmationRequest) async -> Bool {
+    private func ask(_ request: ConfirmationRequest, onScreen: @Sendable () -> Void) async -> Bool {
         var presentation: Foundation.UUID?
         let approved = await gate.ask(request) { token in
             presentation = token
             present(request, token)
+            onScreen()
         }
         // A newer question may have taken this one's place: its card stays.
         let wasOnScreen = lock.withLock { () -> Bool in
@@ -655,13 +664,26 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func showConfirmationHint(_ text: String) async {
-        let active = lock.withLock { () -> Bool in
-            guard presentedToken != nil else { return false }
-            (currentHint, answerWords) = (text, nil)
-            return true
+        let shown = lock.withLock { () -> (token: Foundation.UUID, again: Bool)? in
+            guard let presentedToken else { return nil }
+            defer { (currentHint, answerWords) = (text, nil) }
+            return (presentedToken, currentHint == text)
         }
-        guard active else { return }
+        guard let shown else { return }
+        // The same words again: the line goes out for a moment, or nobody would see that they were heard.
+        if shown.again {
+            host?.overlayConfirmHint(" ")
+            try? await Task.sleep(for: ConfirmationGate.blink)
+            guard lock.withLock({ presentedToken == shown.token && currentHint == text }) else { return }
+        }
         host?.overlayConfirmHint(text)
+    }
+
+    public func giveMoreTime(to question: Foundation.UUID, until deadline: Date) async {
+        guard let token = lock.withLock({ presentedQuestion == question ? presentedToken : nil }) else { return }
+        await gate.giveMoreTime(until: deadline, token: token)
+        guard !headless else { return }
+        host?.overlayConfirmMoreTime(seconds: max(1, Int(deadline.timeIntervalSinceNow.rounded(.up))))
     }
 
     public func inviteSpokenAnswer(_ text: String?, to question: Foundation.UUID) async {

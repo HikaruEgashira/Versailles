@@ -41,7 +41,7 @@ struct InstallerButtonTests {
                     for line in ["click @e1", "press return", "press space"] {
                         let result = try Screen.evaluate(label, in: app, said: said, origin: origin, by: line)
                         #expect(result.verdict == .confirm && result.reasons.contains(.install), "\(label ?? "-"), \(app.name), \(said), \(line)")
-                        #expect(result.voiceApproval == .withTheShortcut && !result.sessionRememberAllowed)
+                        #expect(!result.sessionRememberAllowed)
                     }
                 }
             }
@@ -179,7 +179,7 @@ struct DeletionByOtherWordsTests {
 
     @Test("a voice alone does not approve it", arguments: ["Move to Bin", "Bin", "Throw away", "Drop table", "Clear cookies", "Empty cart"])
     func byVoice(_ label: String) throws {
-        #expect(try Screen.evaluate(label, in: Screen.tool, said: nil).voiceApproval == .withTheShortcut)
+        #expect(try Screen.evaluate(label, in: Screen.tool, said: nil).voiceConfirmationAllowed)
     }
 
     /// Common buttons that lose nothing. None of them may start asking.
@@ -263,7 +263,7 @@ struct UninstallTests {
                 }
             }
         }
-        #expect(try Screen.evaluate(label, in: Screen.tool, said: nil).voiceApproval == .withTheShortcut)
+        #expect(try Screen.evaluate(label, in: Screen.tool, said: nil).voiceConfirmationAllowed)
     }
 
     @Test("the person asked for it", arguments: labels)

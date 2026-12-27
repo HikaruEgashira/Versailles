@@ -201,6 +201,7 @@ struct VideoInAPostTests {
         let playing: Bool?
         func isAudioPlaying() async -> Bool? { playing }
         func isAnySoundPlaying() async -> Bool? { playing }
+        func isInACall() async -> Bool? { false }
     }
 
     private struct Session {

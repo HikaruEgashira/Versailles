@@ -371,16 +371,24 @@ struct EarlyRoundTests {
         "abre os detalhes e toca o clipe que aparecer", "open the details and play the clip that shows up",
     ])
     func thrownAwayWhenItPlays(request: String) async throws {
-        let sound = SwitchedSound()
-        let session = makeSession(["click @a\n", "click @b\ndone\n"], sound: sound)
+        let time = ManualTimeSource(), sound = SwitchedSound(), waitBegan = Box<Duration?>(nil)
+        let session = makeSession(["click @a\n", "click @b\ndone\n"], sound: sound, time: time)
         await session.observer.onWait { early in
             await show(second, early, until: session.writer)
             #expect(await waitUntil { session.writer.answered == 2 })
-            // Only once the answer is there to act.
-            Task { try? await Task.sleep(for: .milliseconds(300)); await sound.start() }
+            waitBegan.value = time.elapsed
             return reading(second, 3)
         }
-        await session.run(request)
+        let turn = Task { await session.run(request) }
+        #expect(await waitUntil { waitBegan.value != nil })
+        // Only once the answer is there to act, and with the wait for the sound begun: on the real clock a busy machine ended that wait first.
+        let began = waitBegan.value ?? .zero
+        #expect(await time.advanceUntil(within: .seconds(1)) { time.elapsed > began || session.early.first != nil })
+        #expect(time.elapsed - began < PlaybackRequest.clickWait && session.early.isEmpty, "still listening")
+        await sound.start()
+        #expect(await time.advanceUntil(within: .seconds(1)) { session.early.first != nil })
+        await session.coordinator.stop()
+        await turn.value
         #expect(session.writer.requests.count == 2)
         #expect(await waitUntil { await session.executor.executedSteps.count == 1 }, "the first step ran")
         #expect(await session.executor.executedSteps.count == 1, "no step of the early answer ran")
@@ -490,6 +498,7 @@ private actor SwitchedSound: MediaPlaybackProbing {
     func start() { isPlaying = true }
     func isAudioPlaying() async -> Bool? { isPlaying }
     func isAnySoundPlaying() async -> Bool? { isPlaying }
+    func isInACall() async -> Bool? { false }
 }
 
 /// What a window has before the application puts anything in it.

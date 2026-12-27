@@ -57,7 +57,7 @@ private struct AsksFirst: StepGate {
     func evaluate(step: ActionStep, context: StepGateContext) async -> StepGateDecision {
         .confirm(request: ConfirmationRequest(id: UUID(), summary: "Abrir o programa?", risk: .medium, step: step, expiresAt: Date().addingTimeInterval(limit)),
                  evaluation: SafetyEvaluation(verdict: .confirm, risk: .medium, reasons: [], summary: "Abrir o programa?", requiresPhysicalConfirmation: false,
-                                              voiceConfirmationAllowed: true, sessionRememberAllowed: false, voiceApproval: .alone))
+                                              voiceConfirmationAllowed: true, sessionRememberAllowed: false))
     }
 }
 
@@ -108,7 +108,8 @@ private final class UnansweredOverlay: Overlay {
             hands = CountingHands(on: programs)
             bench = try Bench()
             assembly = WindowsSessionAssembly(uiHost: host, overlay: pill, secrets: bench.secrets, transport: MockHTTPTransport(),
-                                              configurationStore: bench.store, microphone: WindowsAudioInput(device: microphone.device), soundPlaying: { plays })
+                                              configurationStore: bench.store, microphone: WindowsAudioInput(device: microphone.device), soundPlaying: { plays },
+                                              inACall: { false })
             assembly.voiceModels = bench.voice
             assembly.test = .init(observer: EditorInFront(), executor: hands, applications: programs, gate: asks.map { AsksFirst(limit: $0) }, recognizer: writer)
             if let takenForTalk { assembly.test.router = { [said] in HearsTalk(base: $0, talk: takenForTalk, said: said) } }

@@ -203,7 +203,7 @@ A parte do AB-11 sobre a página marcada é aplicada pelo laço, logo antes do S
 
 ### 6.1 Matriz por risco, origem e taint
 
-Legenda: **A** = `allow`; **C** = `confirm`; **B** = `block`. **C física** só aceita o clique. Ler a tela conta como contaminação para decidir se pergunta, mas sozinha não tira a voz da resposta (§6.3). Recusar, cancelar ou parar vale sempre.
+Legenda: **A** = `allow`; **C** = `confirm`; **B** = `block`. **C física** só aceita o clique ou a voz, nunca o que se digita (§6.3). Ler a tela conta como contaminação para decidir se pergunta, mas sozinha não muda como se responde. Recusar, cancelar ou parar vale sempre.
 
 | Risco | Origem `.user`/`.fastPath`, sessão limpa | Origem `.planner`, sessão limpa | Origem `.untrusted`, sessão limpa | Origem `.user`/`.fastPath`, contaminada | Origem `.planner`, contaminada | Origem `.untrusted`, contaminada |
 |---|---|---|---|---|---|---|
@@ -236,24 +236,60 @@ Consequências importantes:
 
 ### 6.3 Quando a confirmação por voz vale
 
-| Situação | Voz pode aprovar? | Regra |
-|---|---:|---|
-| enviar, publicar, enviar formulário, fechar, sair, copiar, colar e cliques de dúvida (`alone`) | sim | a palavra do botão (“confirmar”) ou o ato (“pode mandar”), sem nome nem atalho |
-| pagar, comprar, compartilhar, subir arquivo, baixar, dar permissão, aceitar termos, arrastar, dado pessoal ou sensível (`byName`) | com o nome | “Versailles, confirmar”, o atalho segurado ou o clique; “pode pagar” dito a outra pessoa não aprova |
-| apagar qualquer coisa, descartar sem salvar, Terminal, Ajustes do Sistema, Utilitário de Disco, instalador, gerenciador de senhas (`withTheShortcut`) | só com o atalho | o atalho segurado ou o clique |
-| exclusão permanente | só com o atalho, dizendo o ato | “pode apagar”; “confirmar” não basta |
-| sinal de instrução na tela (score a partir de 0,30, ou já registrado na sessão), instrução de agente externo, passo escrito pela tela, alvo que não se sabe qual é (`byHand`) | **não para aprovar** | aprovação só no clique, nem com o atalho |
-| rejeitar/cancelar/parar | **sim, sempre** | “não”, “cancela”, “para” são seguros e aceitos mesmo contaminados |
+Decisão do dono do produto (26/12/2026): toda pergunta pode ser respondida por voz, porque a ideia do app é não pôr a mão no teclado. **O que precisa ser provado é que a voz é de alguém na sala, e não do computador.** Não se prova quem é.
 
-O nível vem do portão (`SafetyEvaluation.voiceApproval`), que olha o motivo da pergunta, o nome do botão, o app e a página. Vale o mais exigente. **O atalho segurado é a pessoa**: aprova tudo o que o botão aprova, menos no último caso da tabela. Texto da tela no pedido, sem sinal de instrução, não muda o nível: ele está em quase todo pedido que passa pelo modelo. Em risco `high`, um “sim” genérico continua não bastando. A pílula convida com o que vale naquela pergunta: a palavra, o nome e a palavra, ou o atalho.
+**Uma porta só** (`AnswerGate`, 27/12/2026). O nome, o atalho segurado, a conversa aberta, a pergunta do próprio modelo e o que chega com a pergunta ainda a caminho da tela passam pela mesma função. Ela recebe a pergunta, o trecho da fala, os sinais de som e de chamada e as palavras, e responde: aprova, recusa ou pergunta de novo. Um dado que falta, um horário impossível ou dois sinais que discordam nunca aprovam, com uma exceção só: a do sistema que não diz se há uma chamada, logo abaixo.
+
+| Situação | A voz aprova? | O que a pílula pede |
+|---|---:|---|
+| o computador em silêncio durante a resposta inteira, em todas as saídas, e ninguém numa chamada | **sim, qualquer pergunta**, também enviar, pagar e apagar de vez | “sim” |
+| há som, fora de chamada | só com a prova de que a voz é da sala (`VoiceInTheRoom`) | o app abaixa o som a zero enquanto a pergunta espera, e o devolve; aí vale a primeira linha |
+| há som, numa saída sem volume que o app possa abaixar | só com a prova | “Silencie o som e diga “sim”, ou clique” |
+| **numa chamada**, também com o outro lado calado | só com a prova | “Silencie a chamada e diga “sim”, ou clique”; o som da chamada não é tocado |
+| o sistema não diz se há uma chamada, e não se sabe de som nenhum | **com o atalho segurado, sim**; sem ele, só com a prova | “Clique no botão ou segure o atalho e diga “sim”” |
+| o que toca é uma página que pode ser uma chamada | só com a prova, também com o atalho | “Silencie o som e diga “sim”, ou clique” |
+| o sistema não diz se há som, mas diz que não há chamada | só com a prova | “Não sei se há som tocando. Diga “sim” ou clique” |
+| rejeitar, cancelar, parar, mandar esperar | **sim, sempre**, de qualquer origem e sem prova | “não”, “cancela”, “para”, “espera” |
+
+Nem o nome nem o atalho são prova: um vídeo diz o nome, e o microfone do atalho também ouve o vídeo.
+
+**Quando o sistema não diz se há uma chamada, o atalho basta** (decidido em 27/12/2026). O macOS 14.0 e 14.1 não dizem isso, nem se há som, e a leitura pode falhar em qualquer sistema. Sem a exceção, nenhum “sim” valeria ali. Quem segura a tecla está no computador; o nome e a palavra sozinha não mostram isso. Se algo diz que havia som, vale a regra do som. Ninguém ter olhado na hora certa não é o sistema não saber (`AnswerGate.Sign.unseen`): a pílula pede de novo. **O que se aceita com isso:** no macOS 14.0 e 14.1, um vídeo que diga “sim” enquanto a pessoa segura o atalho sobre a pergunta aprova, porque ali o app não tem como saber que ele toca.
+
+O que é bloqueado continua bloqueado, com qualquer resposta. O que se digita aprova, com qualquer som, menos quando a tela tentou dar ordens ou não se sabe qual é o alvo: ali o texto pode ter vindo dela, e resta o clique ou a voz.
+
+**A frase inteira tem de ser uma aprovação:** “sim”, “pode”, “confirmar”, ou uma delas com o ato da pergunta (“pode apagar”). “Sim, mas não” e “pode… espera” recusam. Entre recusar e aprovar, recusa. O ato de outra pergunta não aprova esta.
+
+**A resposta é de uma pergunta só** (`ExpectedAnswer.id`, `SpokenAnswer.question`). Ela vale para a pergunta que estava na tela quando a fala começou, por mais tarde que chegue escrita. Se essa pergunta acabou enquanto a resposta era conferida, por clique, por tempo ou por outra fala, a resposta é jogada fora: não aprova nem recusa a seguinte, e não vira pedido novo.
+
+**Todo “sim” tem um começo conhecido** (`Transcript.earliestStart`, `SpokenAnswer.began`), e as três perguntas são feitas sobre o mesmo trecho, do começo ao fim da fala: ele é desta pergunta? o computador tocou nele? alguém recusou nele? O começo vem do tempo das palavras; sem ele, de quando o microfone ouviu a voz começar; sem ele, de quando o atalho foi apertado. A folga é de 0,3 s para trás. Vale para o microfone aberto, o nome, o atalho e a escuta da pergunta. Se dois deles discordam, vale o mais cedo: “pode” na primeira pergunta e “apagar” já na segunda não aprova nenhuma. Sem nenhum dos três, ou com horários que andam para trás ou ainda vão chegar, a voz não aprova nada: a pílula diz que não ouviu o começo e pede de novo. Também não aprova o que começou antes de a pergunta estar desenhada na tela (`Overlay.requestConfirmation(_:onScreen:)`).
+
+**O silêncio é da resposta inteira** (`QuietWatch.during(_:)`), em todas as saídas de som, e não só na que o sistema usa por padrão. Uma saída muda não é silêncio se outra toca. O que as palavras trazem anotado, o que a captura mediu e o que a pergunta ouviu nesse tempo têm de concordar; se um deles diz que havia som, havia, numa chamada ou não. O som que acabou mais de 0,3 s antes de a fala começar, ou que começou depois do fim dela, não conta. Enquanto o volume ainda está descendo, há som. Acabada a chamada, se ficou música, o app tenta abaixar de novo.
+
+**A recusa não espera** (`SessionCoordinator.heard`). “Não”, “cancela”, “pare”, “espera” e “não apaga não” valem no instante em que chegam, sem medir de onde veio a voz, também com um “sim” ainda sendo conferido, de qualquer origem: a pergunta acaba ali, recusada. Uma recusa ainda sendo escrita, ou que segue em outra frase (“não, deixa eu ver”), fica de pé até as próprias palavras dela dizerem outra coisa. Numa fala só com as duas coisas (“não. Sim.”), a resposta é a recusa.
+
+**A regra do “sim”** (`SessionCoordinator.weigh`): uma pergunta só é aprovada quando, desde que ela apareceu, não há nenhum “não” de pé nem nada por ler. Na dúvida ela é feita de novo, e o que foi dito antes disso deixa de valer.
+
+**O “sim” espera o que já foi ouvido** (`WordsOnTheirWay`). Cada microfone tem o seu reconhecedor, e o que se digita não tem nenhum: um “não” já escrito por um deles pode estar a caminho quando o “sim” de outro vai valer. Quem escreve as palavras avisa antes de entregá-las, e a sessão diz quando as leu. Um “sim” que ia aprovar espera até não faltar nenhuma nem haver “não” de pé, no máximo 2 segundos. Se for uma recusa, ela ganha. Se passar o limite, a pergunta é feita de novo: “Ouvi outra fala junto”. Nenhum outro “sim” dito até ali vale, só o que vier depois, e nenhuma outra pergunta muda. O que um reconhecedor ainda não escreveu ninguém tem como saber: se for uma recusa, ela só vale quando chega.
+
+**A resposta que chega tarde não é pedido** (`SessionCoordinator.pastQuestion`). O que se começou a dizer com uma pergunta na tela, ou se digitou com ela ali, é daquela pergunta, por mais tarde que chegue. Se ela já acabou, por recusa, clique, tempo ou parada, e a fala é só uma resposta (“sim”, “pode apagar”, “pode apagar, por favor”), ela é jogada fora: quem disse não não é perguntado outra vez. Se a fala pede mais (“pode apagar, e abre o Safari”), só o resto vira pedido. Sem saber quando a fala começou, vale o que chega até 2 segundos depois do fim da pergunta. “Pode apagar” dito sem pergunta na tela continua sendo pedido, e “cancela” continua parando o que estiver rodando.
+
+**“Há uma chamada?” é perguntado sempre**, também sem som nenhum e antes de olhar o som. Uma chamada que passou durante a resposta conta como chamada.
+
+**O prazo é o do relógio.** Passado o prazo, a pergunta não aprova mais nada, nem pelo clique, e não ganha mais tempo, mesmo que o aviso de fim ainda não tenha rodado.
+
+**Consequência aceita.** Quem está perto do computador também pode confirmar, por voz, qualquer pergunta que esteja na tela. A voz não identifica a pessoa. Quem não quer isso deixa o microfone fechado quando há outras pessoas por perto e responde pelo clique.
+
+**O som volta sempre** (`QuietWatch`, `SoundSilencing`, `ListeningVolume`). Volta quando a pergunta acaba, por resposta, tempo, cancelamento ou sessão encerrada, e quando o app fecha. O volume de antes fica anotado: se o app cair com o som em zero, ele volta na próxima abertura. O volume que a pessoa mexer nesse meio tempo é o dela, e o app não o desfaz. Se a saída muda com o som abaixado (outra caixa ligada), a de antes volta ao volume que tinha, a nova vai a zero também, e só o que for dito depois disso é resposta; no fim, as duas estão como estavam. Numa chamada o som não é tocado. Com fone, ou com a chamada silenciada, a saída está muda ou o microfone prova a sala, e a voz vale direto. A regra é a mesma no Mac, no Windows e no Linux. Onde não dá para saber se há som, conta como som.
+
+**Uma resposta que não valeu diz por quê** (`AnswerSetAside`), cada vez, com o que dizer no lugar: veio do computador, foi dita antes da pergunta, não se ouviu o começo dela, veio com um “não” junto, veio com outra fala que ninguém leu a tempo, não era a palavra, havia som. O tempo da pergunta recomeça uma vez só.
 
 A saída de voz do próprio agente **nunca** é entrada elegível. O pipeline de áudio precisa suprimir/cancelar eco de TTS e marcar fala sobreposta à reprodução do agente; tokens de aprovação capturados durante o TTS, ou dentro de uma pequena janela de guarda após ele, não valem como consentimento. Se essa separação não estiver disponível ou for incerta, a confirmação por voz falha fechada e resta apenas a confirmação física. Recusas e comandos de parada continuam aceitos porque são seguros.
 
-Sem o nome do agente e sem o atalho, enquanto a pergunta está na tela, só responde a frase que é inteira a resposta: a palavra do botão (“confirmar”, “pode confirmar”, “confirm”), o ato dito (“pode mandar”) ou uma recusa. “Sim”, “pode” e “ok” sozinhos não aprovam: o reconhecedor escreve “Sim.” por cima de música, sem ninguém falar. “Confirmar presença no evento” não é resposta. Pergunta também não: “Confirma?” e “Pode mandar?”, com a interrogação que o reconhecedor escreve quando a voz sobe, são de alguém perguntando, e a pergunta da tela fica. Com o nome ou com o atalho segurado valem mesmo assim, e uma recusa vale sempre. A aprovação ainda precisa de uma de duas coisas: o Mac em silêncio durante a resposta inteira (uma saída aberta que não toca nada, como a de um vídeo pausado, é silêncio, e a muda também; [`contratos.md`](../arquitetura/contratos.md) §6.2 diz como isso é medido), ou a prova de que quem falou está na sala (`VoiceInTheRoom`). Com som e sem prova, a pergunta fica e a pílula diz uma vez como responder. O que começou a ser dito antes da pergunta não aprova. Fora do atalho, a palavra só vale até onde a tabela acima deixa.
+Sem o nome do agente e sem o atalho, enquanto a pergunta está na tela, só responde a frase que é inteira a resposta: “sim”, “pode”, a palavra do botão (“confirmar”), o ato dito (“pode mandar”) ou uma recusa. “Ok” não aprova. O “Sim.” que o reconhecedor escreve por cima de música também não, porque havia som. “Confirmar presença no evento” não é resposta. Pergunta também não: “Confirma?” e “Pode mandar?”, com a interrogação que o reconhecedor escreve quando a voz sobe, são de alguém perguntando, e a pergunta da tela fica. Com o nome ou com o atalho segurado valem mesmo assim, e uma recusa vale sempre. Silêncio é a resposta inteira sem som: uma saída aberta que não toca nada, como a de um vídeo pausado, é silêncio, e a muda também ([`contratos.md`](../arquitetura/contratos.md) §6.2 diz como isso é medido). O que começou a ser dito antes da pergunta não aprova.
 
-Numa pergunta sobre um item da tela (“Repostar o post de Bento Reis?”), dizer de volta o ato é dizer a palavra do botão: “pode repostar”, “dá RT”, “yes, retweet it”. Aprova quem já podia aprovar com “confirmar”, e ninguém mais. O verbo sozinho (“segue”) e o ato de responder, comentar ou seguir (“pode responder”, “pode seguir”), que se dizem em qualquer conversa, precisam do nome do agente ou do atalho. O ato com o nome do item (“reposta o do Bento”), que é quase a própria pergunta ouvida de volta, também. Se a pergunta mostra outra coisa, como um preço, o ato não responde a ela.
+Numa pergunta sobre um item da tela (“Repostar o post de Bento Reis?”), dizer de volta o ato é dizer “sim”: “pode repostar”, “dá RT”, “yes, retweet it”. Aprova quem já podia aprovar com “sim”, e ninguém mais. O verbo sozinho (“segue”) e o ato de responder, comentar ou seguir (“pode responder”, “pode seguir”), que se dizem em qualquer conversa, precisam do nome do agente ou do atalho. O ato com o nome do item (“reposta o do Bento”), que é quase a própria pergunta ouvida de volta, também. Se a pergunta mostra outra coisa, como um preço, o ato não responde a ela.
 
-Razão: uma confirmação curta por voz é fácil de forjar por TV, vídeo ou terceiros, e até a frase parametrizada pode ser repetida pelo próprio alto-falante se o TTS for capturado como microfone. Com sinal de instrução na tela, já existe evidência de que conteúdo externo tentou influenciar o agente; portanto o canal vocal deixa de ser prova suficiente de consentimento.
+Razão: um vídeo, uma chamada ou um áudio podem dizer “Versailles, confirmar”, e o alto-falante pode repetir a própria pergunta. Por isso as palavras nunca bastam enquanto o computador toca e nada prova a sala. Na chamada, do outro lado há uma pessoa, que ouve o que foi pedido e pode dizer o nome de propósito. O que é uma chamada, e o que cada sistema sabe dizer, está em [`contratos.md`](../arquitetura/contratos.md) (`MediaPlaybackProbing.isInACall`). Quando o sistema não sabe, conta como chamada, menos para quem segura o atalho sem som conhecido.
 
 ### 6.4 “Permitir nesta sessão”
 
@@ -407,7 +443,7 @@ As regras são as mesmas; o que muda é o nome das coisas. Antes de julgar, a tr
 
 - **O que o Mac faz com uma tecla e o Windows não** tem nome próprio (`WindowsCommand`). Esconder o app, minimizar, encher a tela e pôr num dos oito lugares são feitos na janela, sem tecla nenhuma, e um `Ctrl+H` pedido continua sendo `Ctrl+H`. Vão com a tecla do Windows só as que têm nome: janelas abertas, área de trabalho ao lado, busca, foto de um pedaço da tela, painel de emoji, mostrar a área de trabalho, foto da tela e menu Iniciar. Cada uma pergunta pelo menos quando a do Mac pergunta. **Bloquear a tela** pergunta sempre.
 - **Bloquear só dispensa a pergunta quando a pessoa pediu isso com todas as letras** (“bloqueia a tela”), e nos mesmos casos em que o Mac não pergunta: com o texto da tela já enviado ao modelo, a tecla pergunta nos dois, e no Windows o item do menu Iniciar também. Sem esse pedido, ou se a fala pode ser de um vídeo, pergunta sempre.
-- **Desligar, reiniciar, hibernar, suspender e sair da conta perguntam sempre** (`ComputerPower`), mesmo com as palavras exatas da pessoa e com todas as perguntas desligadas: o menu Iniciar faz na hora, sem a pergunta que o Mac tem. Vale para o clique, o `Enter`, o espaço e a letra do menu; para o `OK` e o `Enter` da janela “Desligar o Windows”; e, em outro programa, para o botão que diz o computador, “agora” ou “atualizar e”. Abrir o menu de energia, escolher na lista, cancelar e “Desligar o Bluetooth” não contam. Um sim por voz precisa do atalho.
+- **Desligar, reiniciar, hibernar, suspender e sair da conta perguntam sempre** (`ComputerPower`), mesmo com as palavras exatas da pessoa e com todas as perguntas desligadas: o menu Iniciar faz na hora, sem a pergunta que o Mac tem. Vale para o clique, o `Enter`, o espaço e a letra do menu; para o `OK` e o `Enter` da janela “Desligar o Windows”; e, em outro programa, para o botão que diz o computador, “agora” ou “atualizar e”. Abrir o menu de energia, escolher na lista, cancelar e “Desligar o Bluetooth” não contam. Um sim por voz vale como em qualquer pergunta (6.3).
 - **Pendrive e pasta da rede não têm Lixeira**, nem o disco em que ela foi desligada: ali apagar é `permanentDelete`, e a pergunta diz “para sempre”. Guardam o que se apaga o Explorador, o Outlook, o To Do, as Notas Autoadesivas, o OneNote e o Fotos; o WhatsApp, o Telegram e o Vincular ao Celular não.
 - **Um clique num arquivo só escolhe.** O que abre é o segundo.
 - **O item é conferido de novo na hora da tecla**, como no Mac, com `Del` e também com `Ctrl+D`: se outro item foi escolhido depois da pergunta, nada é apagado. A tecla que joga um arquivo fora é a `Del`; no Windows, `Ctrl+Backspace` apaga uma palavra.
@@ -482,8 +518,8 @@ Esses casos são **exposição**. Eles continuam sujeitos a redação e minimiza
 
 ### 7.3 O que fica restrito enquanto contaminado
 
-1. com qualquer motivo além da leitura da tela, voz não aprova ações — só recusa/cancela/para — e toda aprovação exige o clique;
-2. com a leitura da tela apenas, a voz aprova como em §6.3;
+1. com qualquer motivo além da leitura da tela, a voz aprova como em qualquer pergunta (§6.3), e o que se digita não aprova;
+2. com a leitura da tela apenas, a voz aprova como em qualquer pergunta;
 3. `.untrusted` é `block` em `medium`/`high` e no máximo `confirm` em `low`;
 4. não há “permitir nesta sessão”;
 5. instruções de Terminal/shell, instalação ou configuração de segurança vindas de conteúdo externo devem ter origem `.untrusted`; se isso não puder ser demonstrado, tratar como `.untrusted`;
@@ -737,7 +773,6 @@ public struct SafetyEvaluation: Sendable, Hashable, Codable {
     public var summary: String
     public var requiresPhysicalConfirmation: Bool
     public var voiceConfirmationAllowed: Bool
-    public var voiceApproval: VoiceApproval // byHand, withTheShortcut, byName, alone
     public var sessionRememberAllowed: Bool
 }
 ```
@@ -879,14 +914,11 @@ public struct ConfirmationRequestFactory: Sendable {
 }
 
 public enum ConfirmationResponseEvaluator {
-    public static func isApprovalText(_ normalized: String,
-                                      evaluation: SafetyEvaluation,
-                                      expectedTerms: [String]) -> Bool
-    public static func isRejectionText(_ normalized: String) -> Bool
+    public static func sayingTheTerms(_ text: String, _ terms: [String]) -> String
 }
 ```
 
-`ConfirmationResponseEvaluator` não decide sozinho autenticidade da voz; ele só interpreta texto. O ciclo/Loop combina com sessão, endereçamento e taint.
+`ConfirmationResponseEvaluator` só lê que ato uma frase diz. O que a frase vale é do `ConfirmationMatcher`, e se ela aprova, do `AnswerGate` (Runtime, 6.3).
 
 ### 13.6 Injeção
 

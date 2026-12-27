@@ -120,6 +120,8 @@ public actor VoicePipeline {
         public var releasedAt: (@Sendable () -> UInt64?)?
         /// How loud the voice of a request said with the shortcut held was, once it became words (``HeldVoiceLevel``).
         public var voiceHeard: (@Sendable (Float) -> Void)?
+        /// Told of all words before they are handed over. Nil: nobody waits for them.
+        public var onTheirWay: WordsOnTheirWay?
 
         public init(
             audioInput: any AudioInput,
@@ -129,8 +131,10 @@ public actor VoicePipeline {
             voiceInput: @escaping @Sendable () -> VoiceInputSettings = { VoiceInputSettings.load() },
             hostTime: (@Sendable () -> UInt64)? = nil,
             releasedAt: (@Sendable () -> UInt64?)? = nil,
-            voiceHeard: (@Sendable (Float) -> Void)? = nil
+            voiceHeard: (@Sendable (Float) -> Void)? = nil,
+            onTheirWay: WordsOnTheirWay? = nil
         ) {
+            self.onTheirWay = onTheirWay
             self.voiceHeard = voiceHeard
             self.releasedAt = releasedAt
             self.hostTime = hostTime
@@ -178,6 +182,8 @@ public actor VoicePipeline {
     private var heldVoice = HeldVoiceLevel()
     private var words = WordsEndpoint(marksPauses: false)
     private var atThePause = WordsAtThePause()
+    /// When the words of this utterance may have begun, at the earliest.
+    private var wordsStart = WordsStart()
     /// `userSpeechStarted` went out for this utterance.
     private var speechAnnounced = false
     /// Echo versus person while the assistant speaks (#29). Active exactly while `isSpeaking`.
@@ -586,14 +592,30 @@ public actor VoicePipeline {
     private final class PendingTranscripts: @unchecked Sendable {
         private let lock = NSLock()
         private var queue: [Transcript] = []
+        /// They wait here for the next piece of sound, and are on their way all the while.
+        private let onTheirWay: WordsOnTheirWay?
+        private var tickets: [WordsOnTheirWay.Ticket] = []
         private var finalSeen = false
         private var streamFinished = false
         private var finalWaiter: CheckedContinuation<Void, Never>?
+
+        init(_ onTheirWay: WordsOnTheirWay?) { self.onTheirWay = onTheirWay }
+
+        /// Once what was drained is handed on, or known to say nothing new.
+        func areHandedOn() {
+            guard let onTheirWay else { return }
+            lock.lock()
+            let handed = tickets.prefix(tickets.count - queue.count)
+            tickets.removeFirst(handed.count)
+            lock.unlock()
+            for ticket in handed { onTheirWay.isRead(ticket) }
+        }
 
         func push(_ transcript: Transcript) {
             let waiter: CheckedContinuation<Void, Never>?
             lock.lock()
             queue.append(transcript)
+            if let onTheirWay { tickets.append(onTheirWay.came()) }
             if transcript.isFinal {
                 finalSeen = true
                 waiter = finalWaiter
@@ -690,7 +712,8 @@ public actor VoicePipeline {
         // endpointReached is deterministic: drain before every chunk, wait
         // (bounded by `finalDrainTimeout`, waking immediately on final) after
         // `finishInput()`, and drain again before leaving the loop.
-        let pending = PendingTranscripts()
+        let pending = PendingTranscripts(dependencies.onTheirWay)
+        wordsStart = WordsStart()
         let transcriptTask = Task { [weak self] in
             defer { pending.markStreamFinished() }
             do {
@@ -706,9 +729,8 @@ public actor VoicePipeline {
         }
         defer {
             transcriptTask.cancel()
-            for transcript in pending.drain() {
-                eventsContinuation.yield(.transcript(transcript))
-            }
+            for transcript in pending.drain() { hand(transcript) }
+            pending.areHandedOn()
         }
 
         do {
@@ -731,6 +753,7 @@ public actor VoicePipeline {
                     if !manualEndpointing, words.hasWords { announceSpeech() }
                     publish(transcript)
                 }
+                pending.areHandedOn()
                 let level = ChunkRMSLevel.level(of: chunk)
                 levelContinuation.yield(level)
                 if manualEndpointing { heldVoice.hear(level, for: ReplyHeldAudio.duration(of: chunk)) }
@@ -762,6 +785,7 @@ public actor VoicePipeline {
     private func forward(
         _ chunk: AudioChunk, session: any SpeechToTextSession, pending: PendingTranscripts, generation: UInt64
     ) async -> Bool {
+        wordsStart.hear(chunk)
         var activity = detector.ingest(chunk)
         let wordsEnded = words.ends(after: ReplyHeldAudio.duration(of: chunk), in: detector.background)
         if case .endpointReached? = activity, !manualEndpointing, words.areStillComing() {
@@ -770,7 +794,11 @@ public actor VoicePipeline {
         } else if activity == nil, wordsEnded, !manualEndpointing {
             activity = .endpointReached(hostTimeNanos: chunk.hostTimeNanos)
         }
-        if case .userSpeechStarted? = activity { announceSpeech() }
+        if case let .userSpeechStarted(onset)? = activity {
+            // With words written already, they were too low for the detector, and this is a later one.
+            if !words.hasWords { wordsStart.voiceBegan(in: onset, lasting: ReplyHeldAudio.duration(of: chunk)) }
+            announceSpeech()
+        }
         // The release ends it, and nothing else does.
         let isHeld = manualEndpointing || finishingGeneration == generation
         do {
@@ -784,7 +812,7 @@ public actor VoicePipeline {
             let goingOn = atThePause.hear(chunk, from: session, speaking: speechAnnounced || words.hasWords) { [weak self] in
                 await self?.pauseWasRead($0, $1)
             }
-            if let goingOn { eventsContinuation.yield(.transcript(goingOn)) }
+            if let goingOn { hand(goingOn) }
         }
         if case .endpointReached? = activity, isHeld {
             // Held to talk: a pause is not the end. The person's release is.
@@ -792,6 +820,8 @@ public actor VoicePipeline {
             speechAnnounced = false
         } else if case .endpointReached? = activity {
             atThePause.stopReading()
+            wordsStart.nothingCame()
+            wordsStart.cut(at: chunk.hostTimeNanos)
             do {
                 try await session.finishInput()
             } catch {
@@ -806,6 +836,7 @@ public actor VoicePipeline {
             // or after `finalDrainTimeout` if none arrives (B3).
             await pending.waitForFinal(timeout: configuration.finalDrainTimeout)
             for transcript in pending.drainAndResetFinal() { publish(transcript) }
+            pending.areHandedOn()
             detector.reset()
             words.reset()
             atThePause.reset()
@@ -818,12 +849,22 @@ public actor VoicePipeline {
     /// The recognizer's own words, but for the late ones that say less than what was read at the pause.
     private func publish(_ transcript: Transcript) {
         guard transcript.isFinal || atThePause.isNews(transcript) else { return }
+        hand(transcript)
+    }
+
+    /// A final may come long after its speech was cut, with the next one under way: each has its own start.
+    private func hand(_ transcript: Transcript) {
+        var transcript = transcript
+        transcript.heardSince = transcript.heardSince ?? wordsStart.earliest
+        transcript.voiceSince = transcript.voiceSince ?? wordsStart.voice
+        dependencies.onTheirWay?.came(transcript)
         eventsContinuation.yield(.transcript(transcript))
+        if transcript.isFinal { wordsStart.end() }
     }
 
     private func pauseWasRead(_ words: Transcript, _ reading: UUID) {
         guard let words = atThePause.accept(words, of: reading) else { return }
-        eventsContinuation.yield(.transcript(words))
+        hand(words)
     }
 
     private func announceSpeech() {
@@ -853,6 +894,7 @@ public actor VoicePipeline {
             }
             publish(transcript)
         }
+        pending.areHandedOn()
         // A stop() that crossed the wait already tore listening down and emits nothing more.
         guard listenGeneration == generation, isListening else { return }
         endRelease()

@@ -10,6 +10,7 @@ private struct FixedPlayback: MediaPlaybackProbing {
     let playing: Bool?
     func isAudioPlaying() async -> Bool? { playing }
     func isAnySoundPlaying() async -> Bool? { await isAudioPlaying() }
+    func isInACall() async -> Bool? { false }
 }
 
 enum Screens {

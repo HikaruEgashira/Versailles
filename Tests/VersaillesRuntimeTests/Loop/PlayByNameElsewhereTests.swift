@@ -89,6 +89,7 @@ private actor Speakers: MediaPlaybackProbing {
         return waiting == 0
     }
     func isAnySoundPlaying() async -> Bool? { await isAudioPlaying() }
+    func isInACall() async -> Bool? { false }
 }
 
 /// The real router with no model, counting what it would have asked of one.

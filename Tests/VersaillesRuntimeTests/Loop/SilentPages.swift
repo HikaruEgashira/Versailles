@@ -208,6 +208,7 @@ extension SilentPages {
         init(_ answer: Bool?) { self.answer = answer }
         func isAudioPlaying() async -> Bool? { answer }
         func isAnySoundPlaying() async -> Bool? { answer }
+        func isInACall() async -> Bool? { false }
     }
 
     private final class Notes: @unchecked Sendable {

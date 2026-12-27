@@ -395,7 +395,7 @@ struct SafetyStepGateTests {
             }
             #expect(voiceAllowed == byVoice, "\(event)")
             #expect(evaluation?.requiresPhysicalConfirmation == !byVoice)
-            #expect(evaluation?.voiceApproval == (byVoice ? .alone : .byHand))
+            #expect(evaluation?.voiceConfirmationAllowed == byVoice)
         }
     }
 
@@ -550,7 +550,7 @@ struct SafetyStepGateTests {
             Issue.record("expected confirm, got \(decision)")
             return
         }
-        #expect(voiceAllowed && evaluation?.voiceApproval == .alone)
+        #expect(voiceAllowed && evaluation?.voiceConfirmationAllowed == true)
         guard case let .contaminated(_, reasons) = await tracker.state() else {
             Issue.record("tracker must be persistently contaminated")
             return
@@ -640,7 +640,7 @@ struct SafetyStepGateTests {
             Issue.record("screen-derived step must require confirmation, got \(decision)")
             return
         }
-        #expect(voiceAllowed && evaluation?.voiceApproval == .withTheShortcut, "it deletes")
+        #expect(voiceAllowed && evaluation?.voiceConfirmationAllowed == true)
         #expect(await tracker.state() == .clean)
     }
 
@@ -678,7 +678,7 @@ struct SafetyStepGateTests {
             Issue.record("ActionStep.provenance.textFromScreen must require confirmation, got \(decision)")
             return
         }
-        #expect(voiceAllowed && evaluation?.voiceApproval == .withTheShortcut, "it deletes")
+        #expect(voiceAllowed && evaluation?.voiceConfirmationAllowed == true)
         #expect(await tracker.state() == .clean)
     }
 

@@ -27,6 +27,8 @@ final class FakeMusicMac: @unchecked Sendable {
     let signal = Locked<(@Sendable (Int) -> (Float, Float))?>(nil)
     /// Something plays that the capture may not hear.
     let unheard = Locked<String?>(nil)
+    /// Something plays on another output, where the microphone may hear it.
+    let playsElsewhere = Locked(false)
     let log = Locked<[String]>([])
     let soundReadings = Locked(0)
     let opened = Locked(0)
@@ -41,7 +43,8 @@ final class FakeMusicMac: @unchecked Sendable {
 
     var isWatched: Bool { watching.value != nil }
 
-    func environment(cleansAtRest: Bool = false, makeCanceller: (@Sendable () -> any EchoCancelling)? = nil)
+    /// `hearsEveryOutput`: the capture is of all that plays, as on a Mac, or of the usual output alone, as on Windows.
+    func environment(cleansAtRest: Bool = false, hearsEveryOutput: Bool = true, makeCanceller: (@Sendable () -> any EchoCancelling)? = nil)
         -> MusicFilter.Environment {
         .init(
             now: { self.time.value },
@@ -73,6 +76,7 @@ final class FakeMusicMac: @unchecked Sendable {
                 self.timers.update { $0.append((self.time.value + seconds, queue, work)) }
             },
             interval: nil, cleansAtRest: cleansAtRest, unheard: { _ in self.unheard.value },
+            playsElsewhere: { self.playsElsewhere.value }, hearsEveryOutput: hearsEveryOutput,
             log: { line, _ in self.log.update { $0.append(line) } })
     }
 

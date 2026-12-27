@@ -229,44 +229,6 @@ struct DraftReviewTests {
         await session.coordinator.stop()
     }
 
-    // MARK: 3. Privacy
-
-    /// The tree is read first and the picture taken after it. A password manager that comes to the front in between is
-    /// in the picture, and nothing in the tree says so.
-    @Test func aPictureTakenAfterAPasswordManagerCameForwardIsNotSent() async throws {
-        let safari = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 10)
-        let vault = AppRef(bundleID: "com.1password.1password", name: "1Password", pid: 11)
-        let page = AccessibilitySnapshot(app: safari, windowTitle: "Agenda", elements: [
-            ScreenElement(id: ElementID(rawValue: "e1"), role: .button, rawRole: "AXButton", label: "Organizar",
-                          frame: Rect(x: 0, y: 0, width: 80, height: 30), app: safari),
-        ], capturedAt: Date())
-        let reader = FakeAccessibilityReader(snapshots: [page], frontmost: safari)
-        let picture = ImagePayload(data: Data("1password-vault".utf8), mimeType: "image/png", pixelWidth: 10, pixelHeight: 10)
-        let (captured, capture) = AsyncStream.makeStream(of: Void.self)
-        let source = ReviewScreen(frame: ScreenFrame(
-            id: 1, display: DisplayID(rawValue: 1), capturedAt: Date(), frameInPoints: Rect(x: 0, y: 0, width: 10, height: 10),
-            scale: 1, image: picture)) {
-                reader.setSnapshots([page], frontmost: vault)
-                capture.yield()
-            }
-        let observer = ScreenObserver(accessibilityReader: reader, screenSource: source, configuration: .init(ownProcessID: 1))
-        let generator = ReviewPlanner([.never])
-        let engine = TurnRouterEngine(generator: generator, plannerSpeculationEnabled: true)
-        let coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
-            router: engine, gate: FakeStepGate(), executor: FakeStepExecutor(), observer: observer,
-            voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
-        await coordinator.beginPanelSpeech(handsOverPartials: true)
-        await coordinator.speculate(partial: spoken())
-        // Waits for both facts, on no clock. Only the suite's time limit ends a wait for one that never comes.
-        for await _ in captured { break }
-        for await _ in generator.started { break }
-        let front = try await reader.frontmostApplication()
-        #expect(front == vault && generator.starts == 1,
-                "the draft never left with the password manager in front")
-        #expect(!generator.images.contains(picture), "the picture of the password manager left the Mac during the speech")
-        await coordinator.stop()
-    }
-
     // MARK: 4. The same words
 
     /// A comma the recognizer drops at the end turns the order into its opposite, and the draft of the order still runs.
@@ -354,17 +316,6 @@ struct DraftReviewTests {
         #expect(await waitUntil { generator.ends == 1 })
         #expect(held == nil)
     }
-}
-
-/// Takes the picture after `onCapture`: what is in front may have changed since the tree was read.
-final class ReviewScreen: ScreenSource, @unchecked Sendable {
-    private let frame: ScreenFrame
-    private let onCapture: @Sendable () -> Void
-    init(frame: ScreenFrame, onCapture: @escaping @Sendable () -> Void) { self.frame = frame; self.onCapture = onCapture }
-    func displays() async throws -> [DisplayInfo] { [] }
-    func capture(_ config: CaptureConfiguration) async throws -> ScreenFrame { onCapture(); return frame }
-    func frames(_ config: CaptureConfiguration) -> AsyncThrowingStream<ScreenFrame, Error> { AsyncThrowingStream { _ in } }
-    func setActivity(_ level: CaptureActivity) async {}
 }
 
 final class ReviewPlanner: GeneratorProvider, @unchecked Sendable {

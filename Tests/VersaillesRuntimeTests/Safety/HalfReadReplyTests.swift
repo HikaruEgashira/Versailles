@@ -51,6 +51,7 @@ private actor CutPage: Observer {
 private struct Quiet: MediaPlaybackProbing {
     func isAudioPlaying() async -> Bool? { false }
     func isAnySoundPlaying() async -> Bool? { false }
+    func isInACall() async -> Bool? { false }
 }
 
 /// Passes the loop's short waits at once, so that no test waits on the real clock.

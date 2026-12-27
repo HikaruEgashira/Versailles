@@ -156,7 +156,7 @@ extension WindowsSessionAssembly {
         return await InvocationVoiceAdapter(pipeline: VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
             speechToText: HeardSinceTheLock(base: ParakeetOnlyHere(hear: engine.read), presence: { [voiceSession] in voiceSession.presence }),
-            hostTime: { WindowsAudioInput.hostTimeNanos() }, releasedAt: { [tail] in tail.releasedAt })))
+            hostTime: { WindowsAudioInput.hostTimeNanos() }, releasedAt: { [tail] in tail.releasedAt }, onTheirWay: onTheirWay)))
     }
 
     /// Words said to a question with the shortcut held, and that are a request already. Not after the screen locked meanwhile.

@@ -12,6 +12,7 @@ private actor SoundOfAClick: MediaPlaybackProbing {
     func start() { isPlaying = true }
     func isAudioPlaying() async -> Bool? { isPlaying }
     func isAnySoundPlaying() async -> Bool? { isPlaying }
+    func isInACall() async -> Bool? { false }
 }
 
 /// Runs the test's time while `body` runs: the loop's polls sleep on it.

@@ -1030,8 +1030,9 @@ struct HeldSpeechTests {
         #expect(await isKept(until: 100))
         #expect(!shared.theHoldIsLate(at: moment(90_000)))
         release(at: 1_000)
-        #expect(!shared.theHoldIsLate(at: moment(31_000)))
-        #expect(shared.theHoldIsLate(at: moment(31_300)))
+        // 30 s after the last syllable, which has 250 ms more.
+        #expect(!shared.theHoldIsLate(at: moment(31_250)))
+        #expect(shared.theHoldIsLate(at: moment(31_250) + 1))
         await press(at: 40_000, follows: true)
         #expect(!shared.theHoldIsLate(at: moment(90_000)))
     }

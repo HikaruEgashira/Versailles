@@ -164,25 +164,73 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     }
 
     public func isAnySoundPlaying() async -> Bool? { Self.anotherProcessIsAudible() }
+    public func isInACall() async -> Bool? { Self.isInACall() }
+
+    /// One stream that another process has running, and the output it comes out of.
+    struct PlayedStream: Equatable {
+        var pid: Int32
+        /// It sends nothing that anyone can hear just now.
+        var isQuiet = false
+        var isHeadphones = false
+        /// Its output is muted, or has the volume at zero.
+        var isMuted = false
+        /// Its output is the one a program plays on when it chooses none, which is also the one the loopback hears.
+        var isUsual = true
+        /// It stands for a whole output that did not say what plays on it, nor how loud.
+        var isUnreadable = false
+
+        /// Headphones and a muted output are no sound: the microphone does not hear them.
+        var reachesTheRoom: Bool { !isHeadphones && !isMuted }
+    }
 
     /// Discord and live wallpapers keep a stream open that sends nothing anyone can hear: that is no sound.
-    /// Headphones and a muted output are no sound either: the microphone does not hear them.
-    public static func anotherProcessIsAudible() -> Bool? {
-        isAudible(anotherProcessIsPlaying(), output: WindowsSystemOutput.current())
-    }
+    /// Every output counts, and not the usual one alone: a call may go on in another.
+    public static func anotherProcessIsAudible() -> Bool? { isAudible(playedStreams()) }
 
     /// Whether another process is sending sound out, wherever it comes out.
     public static func anotherProcessIsPlaying() -> Bool? {
         processes(capturing: false, audibleOnly: true).map { !$0.isEmpty }
     }
 
-    /// `output`: nil when there is none. Headphones and mute are silence for the microphone.
-    static func isAudible(_ playing: Bool?, output: SystemOutput?) -> Bool? {
-        guard playing == true else { return playing }
-        guard let output else { return playing }
-        if output.isHeadphones || output.gain == 0 { return false }
-        return true
+    /// `streams`: nil when the system does not say what plays. An output that could not be read may be playing, whatever the others say.
+    static func isAudible(_ streams: [PlayedStream]?) -> Bool? {
+        guard let heard = streams?.filter({ $0.reachesTheRoom && !$0.isQuiet }) else { return nil }
+        return heard.contains { !$0.isUnreadable } ? true : heard.isEmpty ? false : nil
     }
+
+    /// Whether the microphone may hear what the loopback does not: a stream runs on another output. Quiet or not, for it may have spoken
+    /// a moment ago. When nobody can tell, it may.
+    static func playsElsewhere(_ streams: [PlayedStream]?) -> Bool { streams?.contains { $0.reachesTheRoom && !$0.isUsual } ?? true }
+    static func playsElsewhere() -> Bool { playsElsewhere(playedStreams()) }
+
+    private static func playedStreams() -> [PlayedStream]? {
+        var streams = [versailles_win_played_stream](repeating: versailles_win_played_stream(), count: 128)
+        let count = versailles_win_played_streams(&streams, Int32(streams.count))
+        guard count >= 0 else { return nil }
+        return streams.prefix(Int(count)).map {
+            PlayedStream(pid: Int32(bitPattern: $0.pid), isQuiet: $0.quiet != 0, isHeadphones: $0.headphones != 0, isMuted: $0.muted != 0,
+                         isUsual: $0.usual != 0, isUnreadable: $0.unreadable != 0)
+        }.filter { $0.pid != ProcessInfo.processInfo.processIdentifier }
+    }
+
+    /// Whether what plays is somebody on a call. Nil when the system cannot say, as of a browser that may be in one.
+    public static func isInACall() -> Bool? {
+        guard let open = processes(capturing: false), let playing = processes(capturing: false, audibleOnly: true),
+              let capturing = processes(capturing: true) else { return nil }
+        // Who hears the microphone and has an output open is on a call, also while the other side says nothing.
+        if !open.isDisjoint(with: capturing) { return true }
+        return isInACall(playing: playing.map { processExecutablePath(pid: $0) }, isAudible: { anotherProcessIsAudible() })
+    }
+
+    /// `playing`: the programs that play, none of which hears the microphone. A page may be in a call with it closed, and Windows says only
+    /// to an administrator which program is connected to somebody. Of one that may be, only what the microphone hears could answer here.
+    static func isInACall(playing: [String?], isAudible: () -> Bool?) -> Bool? {
+        if playing.contains(where: isACallApp) { return true }
+        let mayBe = playing.contains { $0.map { KnownApplications.browserExecutableNames.contains(executableStem(ofPath: $0.lowercased())) } ?? false }
+        return mayBe && isAudible() != false ? nil : false
+    }
+
+    private static func isACallApp(path: String?) -> Bool { path.map { callApps.contains(executableStem(ofPath: $0.lowercased())) } ?? false }
 
     /// Whether another process currently has an active audio capture stream.
     public static func anotherProcessUsesInput() -> Bool? { processes(capturing: true).map { !$0.isEmpty } }
@@ -194,7 +242,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     /// Whether the sound of a process is something to play or pause: not a call and not a game.
     static func countsAsMedia(path: String?) -> Bool {
         guard let path = path?.lowercased() else { return true }
-        return !callApps.contains(executableStem(ofPath: path)) && !path.contains("\\steamapps\\")
+        return !isACallApp(path: path) && !path.contains("\\steamapps\\")
     }
 
     private static func processes(capturing: Bool, audibleOnly: Bool = false) -> Set<Int32>? {

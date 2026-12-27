@@ -394,7 +394,7 @@ import WinSDK
         bench.shortcut(.pressed, at: 200)
         #expect(!bench.hold.endsCalledOff(), "it still opens, for this one")
         bench.microphone.theHoldIsNext()
-        bench.hold.opened()
+        #expect(bench.hold.opened(), "with no microphone opened for it either")
         bench.shortcut(.released, at: 1_200)
         #expect(bench.acted() == [.openInstead, .reopen, .end(.talk)])
 

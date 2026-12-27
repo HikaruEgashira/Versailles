@@ -17,6 +17,7 @@ private actor Sound: MediaPlaybackProbing {
     }
     func isAudioPlaying() async -> Bool? { plays }
     func isAnySoundPlaying() async -> Bool? { plays }
+    func isInACall() async -> Bool? { false }
 }
 
 /// A player with a bar, its time and one button, which says what a press on it would do.

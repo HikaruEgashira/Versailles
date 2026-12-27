@@ -12,7 +12,7 @@ A política está em [`../../seguranca/politica-safetygate.md`](../../seguranca/
 - **Fatos de hit-test** (ponto sobre campo seguro ou sobre a interface de confirmação do próprio app) valem para clique, rolagem e as duas pontas de um arraste.
 - **Diálogo de segurança:** bundle exatamente `com.apple.securityagent`, qualquer que seja o nome exibido.
 - **Colar** é reconhecido por Command+V (com outros modificadores), pelas ações `AXPaste` e pelo item de menu Colar/Paste.
-- **Voz:** em risco alto, um "sim" genérico não aprova; em sessão contaminada, voz nunca aprova.
+- **Voz:** quem decide se uma resposta aprova é o `AnswerGate` (política, 6.3), igual para todo risco e também em sessão contaminada.
 - **Logs e resumos** descrevem a ação e o alvo sem copiar texto digitado, valor, comando ou URL completa.
 
 Riscos residuais aceitos: o gate não consulta o bit de execução de um `file://` sem extensão, e não detecta exfiltração fatiada em muitos pedaços pequenos.

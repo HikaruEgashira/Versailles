@@ -46,6 +46,25 @@ typedef struct {
 
 int versailles_win_output_current(versailles_win_output* out);
 
+// One stream that a program has running, on any active output. System sounds are left out.
+typedef struct {
+    // 0 when it is of no process alone.
+    uint32_t pid;
+    // Under what anyone can hear just now.
+    int quiet;
+    // Its output is worn on the ears.
+    int headphones;
+    // Its output is muted, or has the volume at zero.
+    int muted;
+    // Its output is the default one.
+    int usual;
+    // It stands for a whole output that did not say what plays on it, nor how loud.
+    int unreadable;
+} versailles_win_played_stream;
+
+// How many there are. An output that does not list its streams is one, of no process, as loud as all that comes out of it. -1 = unknown.
+int versailles_win_played_streams(versailles_win_played_stream* streams, int capacity);
+
 #ifdef __cplusplus
 }
 #endif

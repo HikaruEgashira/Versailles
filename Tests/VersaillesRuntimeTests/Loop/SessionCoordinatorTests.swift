@@ -349,7 +349,7 @@ struct SessionCoordinatorTests {
         }
         let router = FakeTurnRouter { _, _ in .local(steps: [step]) }
         let overlay = LoopFakeOverlay(confirmationBehavior: .hang)
-        let harness = LoopTestHarness(router: router, gate: gate, overlay: overlay)
+        let harness = LoopTestHarness(router: router, gate: gate, overlay: overlay, mediaPlayback: FakeMediaPlayback())
         let collector = await EventCollector(bus: harness.eventBus)
 
         let turnTask = Task {
@@ -359,9 +359,7 @@ struct SessionCoordinatorTests {
         let awaiting = await waitUntil { await harness.coordinator.hasPendingConfirmation }
         #expect(awaiting)
 
-        var yes = LoopTestFixtures.transcript("sim")
-        yes.origin = .shortcut
-        await harness.coordinator.handleTranscript(yes)
+        await harness.answer("sim")
         await turnTask.value
         _ = await waitUntil(timeout: .seconds(10).ceilingOnCI) {
             await collector.stateChanges() == [.thinking, .awaitingConfirmation, .acting, .idle]

@@ -61,7 +61,7 @@ struct FieldTypingSuspiciousPageTests {
                 gate: SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .approve()),
                 journal: ActionJournal(), eventBus: EventBus(), diagnostics: { lines.add($0) }),
-            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20)))
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20)), timeSource: ManualTimeSource().source)
         await coordinator.runTurn(transcript: LoopTestFixtures.transcript("escreve João Teste no campo Nome"))
         _ = await waitUntil { let state = await coordinator.state; return state == .idle || state == .interrupted }
         let typed = await executor.executedSteps.map(\.action)

@@ -97,7 +97,8 @@ struct WordsAsSaidTests {
         #expect(await waitUntil { await harness.coordinator.hasPendingConfirmation })
         await harness.coordinator.runTurn(transcript: Self.said(text, origin: .wakePhrase))
         await turn.value
-        #expect(await !harness.coordinator.hasPendingConfirmation)
+        // A turn that was stopped is left to put its own things away.
+        #expect(await waitUntil { await !harness.coordinator.hasPendingConfirmation })
         #expect(await harness.router.routedTranscripts.map(\.text) == ["resolve isso"], "no turn of its own")
         #expect(await harness.executor.executedSteps.isEmpty)
         await harness.coordinator.stop()

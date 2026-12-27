@@ -32,6 +32,8 @@ extension InvokedRouter: InvocationFastPathProviding {
 
 public protocol InvocationTurnCoordinating: Sendable {
     func runTurn(transcript: Transcript) async
+    /// `transcript` was sent, and runs once the panel lets go of the keyboard. By default nobody waits for it.
+    func isComing(_ transcript: Transcript)
     /// Runs a clause said while the shortcut was held, as a turn of its own, and says whether the session ignored it.
     /// By default it runs `runTurn` and the clause counts as handled.
     func runClauseTurn(transcript: Transcript) async -> InvocationClauseEnding
@@ -91,6 +93,8 @@ extension InvocationTurnCoordinating {
         await interrupt()
     }
 
+    public func isComing(_ transcript: Transcript) {}
+
     public func runClauseTurn(transcript: Transcript) async -> InvocationClauseEnding {
         await runTurn(transcript: transcript)
         return .handled
@@ -123,6 +127,8 @@ public struct InvocationCoordinatorAdapter: InvocationTurnCoordinating {
     let session: SessionCoordinator
 
     public init(session: SessionCoordinator) { self.session = session }
+
+    public func isComing(_ transcript: Transcript) { session.isComing(transcript) }
 
     public var isAsking: Bool { get async { await session.isAsking } }
     public var stoppedAt: Date? { get async { await session.stoppedAt } }
@@ -222,12 +228,20 @@ public struct HeldSpeechOverlay: Overlay {
         await base.requestConfirmation(request)
     }
 
+    public func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
+        await base.requestConfirmation(request, onScreen: onScreen)
+    }
+
     public func showConfirmationHint(_ text: String) async {
         await base.showConfirmationHint(text)
     }
 
     public func inviteSpokenAnswer(_ text: String?, to question: UUID) async {
         await base.inviteSpokenAnswer(text, to: question)
+    }
+
+    public func giveMoreTime(to question: UUID, until deadline: Date) async {
+        await base.giveMoreTime(to: question, until: deadline)
     }
 
     /// Held, the listening pill stays the only one: it shows the answer whole, as any other words of the session.

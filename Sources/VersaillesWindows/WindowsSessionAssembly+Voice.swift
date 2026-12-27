@@ -124,6 +124,8 @@ extension WindowsSessionAssembly {
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         let test = stateLock.withLock { self.test }
         dependencies.mediaPlayback = test.playback ?? CoreAudioPlaybackProbe()
+        // A run of a test touches no volume.
+        dependencies.soundSilencer = test.playback == nil ? voice.volume : nil
         dependencies.sound = voice.volume
         dependencies.voiceFailureMessage = { [weak self] error in
             guard let self else { return nil }
@@ -135,6 +137,7 @@ extension WindowsSessionAssembly {
             self.lastVoiceTrouble.keep(trouble)
             return trouble.why
         }
+        dependencies.hostTime = { WindowsAudioInput.hostTimeNanos() }
         dependencies.measureVoice = { words, times in
             if let measured = test.measured { return measured }
             return await VoiceInTheRoom.measure(words, at: times)
@@ -150,7 +153,7 @@ extension WindowsSessionAssembly {
                 audioInput: listening.commands, recognizer: recognizer,
                 mayOpenMicrophone: { !realMicrophone || !WindowsPermissionsProvider.isMicrophoneConsentDenied() },
                 names: { WakePhraseDetector(settings: .load()) }, diagnostics: { WindowsTrace.log($0) },
-                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
+                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() }, onTheirWay: onTheirWay)
         }
         // PORT: `mayTakeWordsInDoubt` is passed per judged session in `WindowsSessionAssembly+Wake.swift`.
     }
@@ -240,7 +243,8 @@ extension WindowsSessionAssembly {
                 // A recording says nothing of the microphone of this computer.
                 guard self?.voice.microphone is AgentTestAudioInput == false else { return }
                 memory.learn(level)
-            }
+            },
+            onTheirWay: onTheirWay
         )), soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() != false },
             isRequest: { [weak self, accessibility] words, soundPlaying in
                 if self?.isForTheConversation(words, soundPlaying: soundPlaying) == true { return true }
@@ -265,7 +269,7 @@ extension WindowsSessionAssembly {
                                              shortcut: WindowsSoundHint.shortcutName(), lastActionLine: self.recentRequest.line())
             }, showSoundHint: { [weak self] hint in
                 _ = self?.uiOverlay?.showNotice("", hint)
-            })
+            }, onTheirWay: onTheirWay)
         if install {
             stateLock.withLock {
                 voiceState.called = called
@@ -406,13 +410,16 @@ extension WindowsSessionAssembly {
         let (before, called) = stateLock.withLock { (voiceState.hearing, voiceState.called) }
         before?.cancel()
         guard let called else { return }
-        called.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) }))
+        called.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) },
+                              heard: { await coordinator.heard($0) }))
         let hearing = Task { [weak self] in
             for await event in called.events {
                 if case let .transcript(words) = event, words.isFinal, called.isConversing, StopPhrases.endsTheConversation(words.text) {
                     await self?.endConversation(by: .voice)
                 } else if case let .transcript(words) = event, words.isFinal, called.wasTaken(words) {
-                    // It ran while it was said (`WindowsLiveSpeech`).
+                    // It ran while it was said (`WindowsLiveSpeech`). What was written of it before is here only now, and a yes
+                    // said next would seem to have begun with it, before the question.
+                    if await called.live?.lastThatRan == words.id { await coordinator.endUtterance() }
                 } else if case let .transcript(words) = event, words.isFinal, let question = called.question(of: words) {
                     // The question may be gone when they get here: an answer is then nobody's, and no request.
                     await coordinator.handleAnswer(words, to: question)
@@ -648,7 +655,7 @@ extension WindowsSessionAssembly {
         guard let recognizer = answersRecognizer() else { throw VersaillesError.unsupported("no recognizer on this computer") }
         return await InvocationVoiceAdapter(pipeline: VoicePipeline(dependencies: .init(
             audioInput: listening.requests, speechToText: recognizer, hostTime: { WindowsAudioInput.hostTimeNanos() },
-            releasedAt: { [tail] in tail.releasedAt })))
+            releasedAt: { [tail] in tail.releasedAt }, onTheirWay: onTheirWay)))
     }
 
     func settlesTheAnswer(_ settle: @escaping @Sendable () async -> Void) { stateLock.withLock { voiceState.settlesTheAnswer = settle } }

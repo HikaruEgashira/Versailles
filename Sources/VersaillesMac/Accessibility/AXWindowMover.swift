@@ -98,6 +98,16 @@ enum AXWindowMover {
         return false
     }
 
+    /// Sees to `moved`, the window that was put in a place: the one that left it goes there by the item of the menu, once. The menu is of whatever is in
+    /// front, which may be a dialog that came meanwhile: then nothing is pressed, and nothing else is moved instead. `settle`: whether it got there.
+    static func hold<Window: MovableWindow>(
+        _ moved: Window?, front: () -> Window?, leaves: (Window) async -> Bool, mayPress: () -> Bool, press: () async -> Bool, settle: (Window) async -> Bool
+    ) async -> Bool {
+        guard let moved, await leaves(moved), mayPress() else { return true }
+        guard let front = front(), front.isSame(as: moved), await press() else { return false }
+        return await settle(moved)
+    }
+
     /// In seconds: how long a window has to get to its place by itself before the menu is asked, and how long it is looked at once there.
     static let holdTime = 0.3
 
@@ -237,11 +247,13 @@ protocol MovableWindow {
     var frame: Rect? { get }
     /// Not hidden, in the Dock or in a screen of its own.
     var isShown: Bool { get }
+    func isSame(as other: Self) -> Bool
     func move(to origin: Point)
     func resize(to size: Size)
 }
 
-struct AXMovableWindow: MovableWindow {
+/// Only the name of a window, which any thread may ask about: nothing in it changes.
+struct AXMovableWindow: MovableWindow, @unchecked Sendable {
     let element: AXUIElement
     /// No splash screen, sheet or panel.
     let isOrdinary: Bool
@@ -265,6 +277,8 @@ struct AXMovableWindow: MovableWindow {
     /// In the Dock, or in a screen of its own.
     private var isElsewhere: Bool { ["AXFullScreen", kAXMinimizedAttribute as String].contains { Self.value($0, of: element) as? Bool == true } }
     var isShown: Bool { !isElsewhere && Self.value(kAXHiddenAttribute as String, of: application) as? Bool != true }
+
+    func isSame(as other: Self) -> Bool { CFEqual(element, other.element) }
 
     private static let answerLimit: Float = 0.25
 
@@ -321,24 +335,34 @@ extension AXMenuCommand {
 
     /// One that was open before and does not stay where it was put goes there by the item of the menu, once.
     private func hold(_ app: AppRef, at place: WindowPlace) async -> Bool {
-        let screens = await Self.screens(), pid = app.pid, isCancelled = OSAllocatedUnfairLock(initialState: false)
-        let hands = WindowsOnTheirWay.shared.request(pid).hands
-        let leaves = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    guard let window = AXMovableWindow(inFrontOf: pid), let area = window.frame.flatMap({ AXWindowMover.area(for: $0, screens: screens) }) else {
-                        continuation.resume(returning: false)
-                        return
+        let screens = await Self.screens(), pid = app.pid, request = WindowsOnTheirWay.shared.request(pid)
+        return await AXWindowMover.hold(
+            request.moved.withLock { $0 }, front: { AXMovableWindow(inFrontOf: pid) },
+            leaves: { window in
+                let isCancelled = OSAllocatedUnfairLock(initialState: false)
+                return await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation in
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            guard let area = window.frame.flatMap({ AXWindowMover.area(for: $0, screens: screens) }) else {
+                                continuation.resume(returning: false)
+                                return
+                            }
+                            let watch = WindowWatch(hands: request.hands, isCancelled: { isCancelled.withLock { $0 } })
+                            continuation.resume(returning: AXWindowMover.leaves(window, place, in: area, watch: watch, pause: { usleep(20_000) }))
+                        }
                     }
-                    let watch = WindowWatch(hands: hands, isCancelled: { isCancelled.withLock { $0 } })
-                    continuation.resume(returning: AXWindowMover.leaves(window, place, in: area, watch: watch, pause: { usleep(20_000) }))
-                }
-            }
-        } onCancel: { isCancelled.withLock { $0 = true } }
-        guard leaves, !Task.isCancelled, !SystemQuestion.isInFront(of: pid) else { return true }
-        ShortcutTrace.log("window left place=\(place.rawValue): the menu puts it back")
-        guard await place.press(app, by: self) else { return false }
-        return Task.isCancelled ? true : await place.check(app, by: self) ?? true
+                } onCancel: { isCancelled.withLock { $0 = true } }
+            },
+            mayPress: { !Task.isCancelled && !SystemQuestion.isInFront(of: pid) },
+            press: {
+                ShortcutTrace.log("window left place=\(place.rawValue): the menu puts it back")
+                return await place.press(app, by: self)
+            },
+            // As `WindowPlace.check`, of this window.
+            settle: { window in
+                guard !Task.isCancelled, await rests(window, at: place, of: app) == false, !Task.isCancelled else { return true }
+                return await move(window, of: app, to: place) ?? true
+            })
     }
 
     private static func hasJustOpened(_ app: AppRef) -> Bool {
@@ -385,14 +409,17 @@ extension AXMenuCommand {
     }
 
     /// Beside the queue of the menus: the next request presses its item meanwhile.
-    public func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? {
+    public func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { await rests(nil, at: place, of: app) }
+
+    /// `window`: nil for the one in front.
+    private func rests(_ window: AXMovableWindow?, at place: WindowPlace, of app: AppRef) async -> Bool? {
         guard app.pid > 0, AXIsProcessTrusted() else { return nil }
         let screens = await Self.screens(), pid = app.pid, isCancelled = OSAllocatedUnfairLock(initialState: false)
         let hands = WindowsOnTheirWay.shared.request(pid).hands, hasStageManager = AXWindowMover.hasStageManager(written: Self.windowSettings())
         let isThere: Bool? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    guard let window = AXMovableWindow(inFrontOf: pid), let area = window.frame.flatMap({ AXWindowMover.area(for: $0, screens: screens) }) else {
+                    guard let window = window ?? AXMovableWindow(inFrontOf: pid), let area = window.frame.flatMap({ AXWindowMover.area(for: $0, screens: screens) }) else {
                         continuation.resume(returning: nil)
                         return
                     }
@@ -422,19 +449,24 @@ extension AXMenuCommand {
     }
 
     /// As soon as the window is there. One that stopped somewhere else is given up after `holdTime`, and one still on its way after a second.
-    public func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? {
+    public func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? { await move(nil, of: app, to: place) }
+
+    /// `window`: nil for the one in front.
+    private func move(_ window: AXMovableWindow?, of app: AppRef, to place: WindowPlace) async -> Bool? {
         guard app.pid > 0, AXIsProcessTrusted(), !SystemQuestion.forbidsMoving(app) else { return false }
         let screens = await Self.screens()
-        let pid = app.pid, started = ContinuousClock.now, isCancelled = OSAllocatedUnfairLock(initialState: false), hands = WindowsOnTheirWay.shared.request(pid).hands
+        let pid = app.pid, started = ContinuousClock.now, isCancelled = OSAllocatedUnfairLock(initialState: false), request = WindowsOnTheirWay.shared.request(pid)
         let isThere: Bool? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 Self.queue.async {
-                    guard let window = AXMovableWindow(inFrontOf: pid), let area = window.frame.flatMap({ AXWindowMover.area(for: $0, screens: screens) }) else {
+                    guard let window = window ?? AXMovableWindow(inFrontOf: pid), let area = window.frame.flatMap({ AXWindowMover.area(for: $0, screens: screens) }) else {
                         continuation.resume(returning: false)
                         return
                     }
-                    let watch = WindowWatch(hands: hands, isCancelled: { isCancelled.withLock { $0 } })
-                    continuation.resume(returning: AXWindowMover.move(window, to: place, in: area, watch: watch, pause: { usleep(10_000) }))
+                    let watch = WindowWatch(hands: request.hands, isCancelled: { isCancelled.withLock { $0 } })
+                    let isThere = AXWindowMover.move(window, to: place, in: area, watch: watch, pause: { usleep(10_000) })
+                    if isThere == true { request.moved.withLock { $0 = window } }
+                    continuation.resume(returning: isThere)
                 }
             }
         } onCancel: { isCancelled.withLock { $0 = true } }

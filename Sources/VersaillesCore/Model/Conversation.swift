@@ -53,6 +53,13 @@ public struct Transcript: Hashable, Codable, Sendable {
     /// recognizer does not say. A word's time may have the pause before it. Only good while the audio is fresh: never
     /// written down.
     public var wordTimes: [UInt64]?
+    /// The earliest the first of these words may have been said, by the microphone and not by the recognizer: when it heard the
+    /// voice begin or, for one too low to be told from the room, when it began to hear for these words. On the clock of
+    /// `wordTimes`, and never written down either; nil when nobody says.
+    public var heardSince: UInt64?
+    /// When the microphone heard the voice of these words begin, on the clock of `wordTimes`; nil when it told none from the room.
+    /// Never written down.
+    public var voiceSince: UInt64?
     /// Set only by who measured these words, and never written down. Of somebody near this Mac
     /// (`MeasuredVoice.isSomebodyNear`), they are read as words said in silence, by whoever decides whether they are for the
     /// assistant and by the safety gate. Nil: nobody can tell.
@@ -94,6 +101,25 @@ public struct Transcript: Hashable, Codable, Sendable {
         self.isJudgedRequest = isJudgedRequest
         self.wordTimes = wordTimes
     }
+
+    /// When the first word began, at the earliest, by all that is known (`earliestStart(of:voice:)`), or else since when the microphone
+    /// listened for it. Nil when nobody knows.
+    public var earliestStart: UInt64? {
+        guard let times = wordTimes, !times.isEmpty else { return voiceSince ?? heardSince }
+        return Self.earliestStart(of: times, voice: voiceSince)
+    }
+
+    /// The sooner of when the first word is said to have begun and when the microphone heard a voice. The time of a word may have the
+    /// pause before it: only a voice heard to begin inside the first one, with room to say it before the second, tells that it did.
+    /// Nil when the times go backwards, for then they tell nothing.
+    public static func earliestStart(of times: [UInt64], voice: UInt64?) -> UInt64? {
+        guard let first = times.first, zip(times, times.dropFirst()).allSatisfy({ $0 <= $1 }) else { return nil }
+        guard let voice else { return first }
+        return voice > first && times.count > 1 && voice + shortestWord <= times[1] ? voice : min(first, voice)
+    }
+
+    /// Nothing that answers a question is said in less.
+    private static let shortestWord: UInt64 = 150_000_000
 
     /// The person called the assistant for these words, so they are a request whatever their first word: a deliberate
     /// origin, or a conversation the person opened, with nothing else on this Mac to be heard. Words already judged count too.

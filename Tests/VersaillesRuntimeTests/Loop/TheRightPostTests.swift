@@ -488,7 +488,13 @@ struct TheRightPostTests {
         await session.microphone.give(SpokenAnswer(words: talk, isByName: true, began: session.waits.time))
         try #require(await waitUntil { session.microphone.lines.value.contains { $0.contains("reason=noAnswer") } })
         #expect(await session.coordinator.hasPendingConfirmation)
-        try await session.answerWithTheShortcut("confirmar")
+        // Its first word is a no all the same: the first yes after it has the question asked again, and the next one counts.
+        for _ in 1...2 {
+            session.waits.pass(.milliseconds(500))
+            #expect(await session.reposted == [false, false, false])
+            try await session.answerWithTheShortcut("confirmar")
+            #expect(await session.overlay.hints.count == 1)
+        }
         await turn.value
         #expect(await session.reposted == [false, true, false])
     }

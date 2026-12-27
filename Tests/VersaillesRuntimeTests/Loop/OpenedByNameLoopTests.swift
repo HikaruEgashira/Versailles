@@ -40,7 +40,7 @@ struct OpenedByNameLoopTests {
                     router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
                     executor: executor, observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay,
                     journal: journal, eventBus: EventBus()),
-                applicationResolver: catalog, system: .mac)
+                applicationResolver: catalog, system: .mac, timeSource: ManualTimeSource().source)
         }
 
         func run(_ request: String = "abre aquele programa de notas") async {

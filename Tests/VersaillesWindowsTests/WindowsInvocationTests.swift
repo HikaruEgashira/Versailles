@@ -4,7 +4,7 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
-import VersaillesRuntime
+@testable import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesWindows
 import WinSDK
@@ -145,6 +145,8 @@ private final class SlowVoice: AudioInput, SpeechToTextProvider {
         hooks.recognizer = answer.map { words in WindowsParakeetProvider(hear: { _ in words }, reserve: nil) }
         hooks.stopRecognizer = answer.map { WindowsOnDeviceParakeetProvider(inference: HearsOnly(text: $0)) }
         hooks.playback = SoundPlaying(playing)
+        // Nothing here is proved to be in the room, whatever this computer plays beside the test.
+        hooks.measured = playing ? .silence : nil
         hooks.silent = !fails
         if fails { (hooks.router, hooks.executor, hooks.textToSpeech) = (CannotDoIt(), CannotDoIt(), ReadsWithoutEnd()) }
         if let saying { (hooks.recognizer, hooks.router, hooks.executor) = (saying.speech, saying.to, saying.to) }
@@ -173,15 +175,16 @@ private final class SlowVoice: AudioInput, SpeechToTextProvider {
         return session
     }
 
-    /// Holds the shortcut, says what is in the recording and lets go.
+    /// Holds the shortcut, says what is in the recording, in its own time, and lets go.
     func answerWithTheShortcut() async {
+        // So long after the question came that no word of it may have begun before.
+        try? await Task.sleep(for: .milliseconds(500))
         host.onShortcut?(.pressed, WindowsAudioInput.hostTimeNanos())
-        await until { self.assembly.uiOverlay?.presentedHint == HeldAnswer.speakNow }
+        await until { self.assembly.uiOverlay?.presentedHint == HeldAnswer.speakNow && self.recording.playedByNowMs >= 1_000 }
         clock.goOn(until: .milliseconds(1_000))
         // The voice ends at 800 ms.
         await until { self.recording.positionMs >= 900 }
-        // In the time of the recording, which went by in a moment.
-        host.onShortcut?(.released, WindowsAudioInput.hostTimeNanos() + 1_000_000_000)
+        host.onShortcut?(.released, WindowsAudioInput.hostTimeNanos())
     }
 
     /// Only the time limit of the test ends a wait for what never comes.
@@ -223,8 +226,9 @@ extension WindowsPillTests {
     }
 
     /// The question came from a typed request, so no microphone was open. Holding the shortcut opens one for the answer alone.
-    @Test(.timeLimit(.minutes(1))) @MainActor func confirmingWithTheShortcutHeldApprovesTheQuestion() async throws {
-        let bench = try AnswerBench(answer: "confirmar", playing: true)
+    @Test(.timeLimit(.minutes(1)), arguments: ["confirmar", "sim"])
+    @MainActor func confirmingWithTheShortcutHeldApprovesTheQuestion(_ answer: String) async throws {
+        let bench = try AnswerBench(answer: answer)
         let session = try await bench.ask()
         #expect(await bench.hands.steps == 0)
         #expect(!bench.recording.hasStarted, "whoever typed is not listened to")
@@ -274,12 +278,15 @@ extension WindowsPillTests {
         await bench.end()
     }
 
-    /// A word people say to each other approves nothing, not even so: the pill says what does.
-    @Test(.timeLimit(.minutes(1))) @MainActor func aBareYesTeachesWhatToSay() async throws {
-        let bench = try AnswerBench(answer: "sim")
+    /// The microphone of the shortcut hears what plays as well: a yes over sound is no proof of who said it. Nor is a word that is no
+    /// whole yes. The pill says what to do.
+    @Test(.timeLimit(.minutes(1)), arguments: [("confirmar", true, AnswerSetAside.mayBeTheComputer), ("ok", false, .notTheWords)])
+    @MainActor func whatIsNoProvenYesTeachesWhatToDo(answer: String, playing: Bool, reason: AnswerSetAside) async throws {
+        let bench = try AnswerBench(answer: answer, playing: playing)
         let session = try await bench.ask()
         await bench.answerWithTheShortcut()
-        await bench.until { bench.assembly.uiOverlay?.presentedHint == SpokenMessages.howToConfirm(shortcut: nil, saying: nil) }
+        let line = reason.line(saying: AnswerGate.words(portuguese: SpokenMessages.isPortuguese()))
+        await bench.until { bench.assembly.uiOverlay?.presentedHint == line }
         #expect(await session.hasPendingConfirmation)
         #expect(await bench.hands.steps == 0)
         await bench.end()

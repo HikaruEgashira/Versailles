@@ -13,6 +13,7 @@ struct QuestionOnThePillTests {
     private struct SilentMac: MediaPlaybackProbing {
         func isAudioPlaying() async -> Bool? { false }
         func isAnySoundPlaying() async -> Bool? { false }
+        func isInACall() async -> Bool? { false }
     }
 
     private struct Enrichment: StepGateContextEnrichmentProvider {
@@ -40,13 +41,14 @@ struct QuestionOnThePillTests {
             voice = FakeVoiceIO(speakDelay: .seconds(30), waitClock: time.source)
             events = await EventCollector(bus: bus)
             observer = FakeObserver(snapshot: snapshot, reobserveHandler: { _, _ in read })
-            listener = StopOnlyListener(audioInput: audio, recognizer: recognizer, names: { WakePhraseDetector(phrases: ["Versailles"]) }, clock: time.source)
+            listener = StopOnlyListener(audioInput: audio, recognizer: recognizer, names: { WakePhraseDetector(phrases: ["Versailles"]) }, clock: time.source,
+                                        hostTime: { [time] in time.host })
             coordinator = SessionCoordinator(
                 dependencies: .init(
                     router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream(actions.map { .action(LoopTestFixtures.step($0)) } + [.control(.done)])) },
                     gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: screen.system), executor: executor, observer: observer, voice: voice,
                     overlay: overlay, journal: journal, eventBus: bus, gateContextEnrichmentProvider: Enrichment(flows: screen.flows, again: screen.again),
-                    stopListener: listener, mediaPlayback: SilentMac()),
+                    stopListener: listener, mediaPlayback: SilentMac(), hostTime: { [time] in time.host }),
                 configuration: SessionCoordinatorConfiguration(speakReplies: true), timeSource: time.source)
         }
 
@@ -72,7 +74,7 @@ struct QuestionOnThePillTests {
             time.advance(by: .seconds(2))
             guard let session = await recognizer.sessions.last else { Issue.record("nobody listens"); return }
             let before = await listener.weighedForTesting
-            session.say(words, wordTimes: nil)
+            session.say(words, wordTimes: Array(repeating: time.host, count: WakeText.tokens(in: words).count + 1))
             #expect(await waitUntil { await listener.weighedForTesting > before })
             time.advance(by: StopOnlyListener.unfinishedStopDelay)
             await audio.goOn(until: listener, reading: session)
@@ -203,14 +205,14 @@ struct SameAnswersTests {
                 func judge() -> (evaluation: SafetyEvaluation, terms: [String]) {
                     let evaluation = SafetyGate().evaluate(step: step, context: plain, taint: .clean, asksBefore: Set(ConfirmationCategory.allCases), speaker: speaker)
                     let request = ConfirmationRequestFactory(timeout: .seconds(15)).makeRequest(step: step, evaluation: evaluation, now: .now)
-                    return (evaluation, SpokenApproval.terms(for: request, evaluation: evaluation, given: SafetyStepGate.derivedConfirmationTerms(for: evaluation)))
+                    return (evaluation, AnswerGate.terms(for: request, evaluation: evaluation, given: SafetyStepGate.derivedConfirmationTerms(for: evaluation)))
                 }
                 let before = judge()
                 change(&plain.target.surroundings)
                 let after = judge()
                 #expect(before.terms == after.terms, "\(before.evaluation.summary) \(after.evaluation.summary)")
                 #expect(before.evaluation.verdict == after.evaluation.verdict && before.evaluation.risk == after.evaluation.risk)
-                #expect(before.evaluation.reasons == after.evaluation.reasons && before.evaluation.voiceApproval == after.evaluation.voiceApproval)
+                #expect(before.evaluation.reasons == after.evaluation.reasons && before.evaluation.voiceConfirmationAllowed == after.evaluation.voiceConfirmationAllowed)
                 #expect(before.evaluation.voiceConfirmationAllowed == after.evaluation.voiceConfirmationAllowed)
                 #expect(before.evaluation.requiresPhysicalConfirmation == after.evaluation.requiresPhysicalConfirmation)
             }

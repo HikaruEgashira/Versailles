@@ -67,7 +67,7 @@ struct WrittenSpeech: SpeechToTextProvider {
 
 /// The gate of the app, which may also take its time, or ask about everything.
 private actor SlowGate: StepGate {
-    enum Way { case judges, holds, asks }
+    enum Way { case judges, holds, asks, asksLate }
     private let way: Way
     private let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
     private let (held, release) = AsyncStream<Void>.makeStream()
@@ -88,12 +88,13 @@ private actor SlowGate: StepGate {
             // Until the request is stopped, or the test lets it go.
             for await _ in held {}
             return .allow
-        case .asks:
+        case .asks, .asksLate:
+            if way == .asksLate { for await _ in held {} }
             return .confirm(request: ConfirmationRequest(id: UUID(), summary: "Abrir o programa?", risk: .medium, step: step,
                                                          expiresAt: Date().addingTimeInterval(3600)),
                             evaluation: SafetyEvaluation(verdict: .confirm, risk: .medium, reasons: [], summary: "Abrir o programa?",
                                                          requiresPhysicalConfirmation: false, voiceConfirmationAllowed: true,
-                                                         sessionRememberAllowed: false, voiceApproval: .alone))
+                                                         sessionRememberAllowed: false))
         }
     }
 }
@@ -134,7 +135,7 @@ private struct Programs: ApplicationController {
 /// Keeps what is shown. Its buttons are pressed by nobody.
 private final class Pill: Overlay, @unchecked Sendable {
     private let lock = NSLock()
-    private var states: [(state: AgentState, detail: String?)] = [], questions = 0
+    private var states: [(state: AgentState, detail: String?)] = [], questions = 0, said: [String] = []
     private let (stopSeen, seeStop) = AsyncStream<Void>.makeStream()
     /// Showing that it was stopped takes until `letGo`: what the session does after that waits.
     let isSlowToStop: Bool
@@ -143,6 +144,9 @@ private final class Pill: Overlay, @unchecked Sendable {
 
     var shown: [(state: AgentState, detail: String?)] { lock.withLock { states } }
     var asked: Int { lock.withLock { questions } }
+    /// Why an answer did not count.
+    var hints: [String] { lock.withLock { said } }
+    func showConfirmationHint(_ text: String) async { lock.withLock { said.append(text) } }
     func letGo() { seeStop.finish() }
     func show(state: AgentState, detail: String?) async {
         lock.withLock { states.append((state, detail)) }
@@ -156,6 +160,24 @@ private final class Pill: Overlay, @unchecked Sendable {
         return false
     }
     func hide() async {}
+}
+
+/// Tells whether a question looked for sound since it came: what it did not look at, nobody knows.
+private final class WatchedPlayback: MediaPlaybackProbing, @unchecked Sendable {
+    private let lock = NSLock(), playing: Bool
+    private var askedOfACall = false, looked = false
+    init(_ playing: Bool) { self.playing = playing }
+    var wasLookedAt: Bool { lock.withLock { looked } }
+    func isAudioPlaying() async -> Bool? { playing }
+    func isInACall() async -> Bool? {
+        lock.withLock { askedOfACall = true }
+        return false
+    }
+    func isAnySoundPlaying() async -> Bool? {
+        // Only a question asks of a call, and of sound right after.
+        lock.withLock { looked = askedOfACall }
+        return playing
+    }
 }
 
 /// A recorded sentence, the recognizer's partials and its final, through the microphone, the voice, the session and the pill of the
@@ -174,6 +196,7 @@ struct WindowsLiveSpeechTests {
         /// What reached the router, with something `takenForTalk`.
         let said = OSAllocatedUnfairLock(initialState: [String]())
         let pill: Pill
+        let playback: WatchedPlayback
         let gate: SlowGate
         let recording: AgentTestAudioInput
         let voice: CalledVoiceIO
@@ -184,8 +207,10 @@ struct WindowsLiveSpeechTests {
         init(_ partials: [(at: Double, text: String)], finals: [String], tail: String? = nil, gate way: SlowGate.Way = .judges, soundPlaying: Bool = false,
              isSlowToStop: Bool = false, takenForTalk: String? = nil) async throws {
             pill = Pill(isSlowToStop: isSlowToStop)
+            playback = WatchedPlayback(soundPlaying)
+            let began = WindowsAudioInput.hostTimeNanos()
             let tone = (0..<112_000).map { (8_000..<40_000).contains($0) || (80_000..<96_000).contains($0) ? Int16(8_000 * sin(Double($0) * 2 * .pi * 440 / 16_000)) : 0 }
-            recording = AgentTestAudioInput(room: AgentTestRoom(recording: AgentTestWAV(samples: tone), clock: clock, hostTime: WindowsAudioInput.hostTimeNanos))
+            recording = AgentTestAudioInput(room: AgentTestRoom(recording: AgentTestWAV(samples: tone), clock: clock, hostTime: { began }))
             assembly = WindowsSessionAssembly(overlay: pill, secrets: InMemorySecretStore(),
                                               configurationStore: ConfigurationStore(fileURL: folder.appendingPathComponent("providers.json")), microphone: recording, voicesFolder: folderWithNoVoices())
             voice = CalledVoiceIO(VoicePipeline(dependencies: .init(
@@ -210,10 +235,12 @@ struct WindowsLiveSpeechTests {
                 executor: ActionExecutor(input: FakeInputDriver(), applications: programs, accessibility: screen, eventBus: assembly.eventBus, applicationResolver: catalog),
                 observer: ScreenObserver(accessibilityReader: screen, screenSource: FakeScreenSource()),
                 voice: voice, overlay: assembly.overlayWhileSpeaking(), journal: ActionJournal(), eventBus: assembly.eventBus,
-                diagnostics: { WindowsTrace.log($0) }, mediaPlayback: FakeMediaPlayback(playing: soundPlaying), recentRequest: assembly.recentRequest
+                diagnostics: { WindowsTrace.log($0) }, mediaPlayback: playback, recentRequest: assembly.recentRequest,
+                hostTime: { [clock] in began + UInt64(clock.now / .nanoseconds(1)) }
             ), configuration: .init(confirmationTimeout: .seconds(3600), silentMode: true), applicationResolver: catalog, timeSource: .init(
                 now: { [later] in .now + later.withLock { $0 } },
-                sleep: { [later] deadline in try await Task.sleep(until: deadline - later.withLock { $0 }, clock: .continuous) }
+                sleep: { [later] deadline in try await Task.sleep(until: deadline - later.withLock { $0 }, clock: .continuous) },
+                leaps: true
             ))
             await assembly.follow(session)
             assembly.hear(session)
@@ -224,6 +251,12 @@ struct WindowsLiveSpeechTests {
             await assembly.requests.begins(opensMicrophone: true)
             voice.press(held: held, conversation: conversation)
             await session.beginListening()
+        }
+
+        /// The question is there, it listens for sound, and `time` goes by for the session: as much as the recording is about to, at least.
+        func isAsked(for time: Duration) async {
+            await pollWhile { await !session.hasPendingConfirmation || !playback.wasLookedAt }
+            later.withLock { $0 = time }
         }
 
         /// What never opens fails the test there: its next waits would each take their whole time too, and the suite ran out of its own
@@ -416,10 +449,56 @@ struct WindowsLiveSpeechTests {
         await pollWhile { await bench.voice.live?.live.utteranceEnded != true }
         #expect(await bench.session.hasPendingConfirmation)
         #expect(bench.opened == [])
-        bench.later.withLock { $0 = .seconds(3) }
+        await bench.isAsked(for: .seconds(3))
         bench.clock.goOn(until: .seconds(7))
         try await bench.opens(1)
         #expect(bench.opened == [Self.notepad])
+        try await bench.end()
+    }
+
+    /// What was written of the sentence just before its end reaches the session after the sentence was told to be over, and the
+    /// question comes later still.
+    private func askedAfterTheSentence() async throws -> (bench: Bench, voices: OSAllocatedUnfairLock<Int>) {
+        let bench = try await Bench([(1.5, "abre o bloco de notas e")], finals: ["Abre o bloco de notas.", "Confirmar."],
+                                    tail: "abre o bloco de notas", gate: .asksLate)
+        let finals = OSAllocatedUnfairLock(initialState: 0), voices = OSAllocatedUnfairLock(initialState: 0)
+        // Told once the session has each event.
+        bench.assembly.hearsForTheBar { event in
+            if case let .transcript(words) = event, words.isFinal { finals.withLock { $0 += 1 } }
+            if case .userSpeechStarted = event { voices.withLock { $0 += 1 } }
+        }
+        await bench.press()
+        await pollWhile { await bench.gate.seen < 1 }
+        bench.clock.goOn(until: .seconds(4.5))
+        await pollWhile { finals.withLock { $0 } < 1 }
+        #expect(await !bench.session.hasPendingConfirmation)
+        return (bench, voices)
+    }
+
+    @Test("a yes to a question of a sentence that ran while it was said counts, however soon it comes", arguments: [2.5, 10])
+    func aYesSoonAfterTheSentence(seconds: Double) async throws {
+        let (bench, _) = try await askedAfterTheSentence()
+        bench.gate.letGo()
+        await bench.isAsked(for: .seconds(seconds))
+        bench.clock.goOn(until: .seconds(7))
+        try await bench.opens(1)
+        #expect(bench.opened == [Self.notepad])
+        try await bench.end()
+    }
+
+    @Test func aYesThatBeganBeforeTheQuestionDoesNot() async throws {
+        let (bench, voices) = try await askedAfterTheSentence()
+        // The second sentence is being said when the question comes.
+        let before = voices.withLock { $0 }
+        bench.clock.goOn(until: .seconds(5.6))
+        await pollWhile { voices.withLock { $0 } == before }
+        bench.gate.letGo()
+        await pollWhile { await !bench.session.hasPendingConfirmation }
+        bench.clock.goOn(until: .seconds(7))
+        await pollWhile { bench.pill.hints.isEmpty }
+        #expect(bench.pill.hints.count == 1)
+        #expect(await bench.session.hasPendingConfirmation)
+        #expect(bench.opened == [])
         try await bench.end()
     }
 

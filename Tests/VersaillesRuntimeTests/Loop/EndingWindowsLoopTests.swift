@@ -37,7 +37,7 @@ struct EndingWindowsLoopTests {
                 gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .windows),
                 executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 recentRequest: RecentRequest()),
-            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)))
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)), timeSource: ManualTimeSource().source)
         await coordinator.runTurn(transcript: LoopTestFixtures.asked(said))
         let outcome = (await executor.executedSteps.map(\.action), await overlay.confirmationRequests.map(\.onScreen))
         await coordinator.stop()

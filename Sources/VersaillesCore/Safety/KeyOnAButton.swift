@@ -102,7 +102,6 @@ public enum KeyOnAButton {
         // A yes has to be enough for both.
         question.requiresPhysicalConfirmation = key.requiresPhysicalConfirmation || click.requiresPhysicalConfirmation
         question.voiceConfirmationAllowed = key.voiceConfirmationAllowed && click.voiceConfirmationAllowed
-        question.voiceApproval = min(key.voiceApproval, click.voiceApproval)
         question.sessionRememberAllowed = key.sessionRememberAllowed && click.sessionRememberAllowed
         return question
     }

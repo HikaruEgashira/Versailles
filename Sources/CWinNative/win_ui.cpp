@@ -3399,6 +3399,16 @@ int versailles_win_ui_overlay_notice(void* handle, const char* title_utf8, const
     return answer.wait_for(std::chrono::seconds(1)) == std::future_status::ready ? answer.get() : 0;
 }
 
+void versailles_win_ui_overlay_confirm_more_time(void* handle, int seconds) {
+    UiEngine* e = static_cast<UiEngine*>(handle);
+    if (!e) return;
+    postCommand(e, [e, seconds] {
+        if (e->pillState != 4 || !e->pillVisible.load() || seconds <= 0) return;
+        e->confirmDeadline = dobra::seconds() + seconds;
+        showPill(e);
+    });
+}
+
 void versailles_win_ui_overlay_confirm_hint(void* handle, const char* hint_utf8) {
     UiEngine* e = static_cast<UiEngine*>(handle);
     if (!e) return;

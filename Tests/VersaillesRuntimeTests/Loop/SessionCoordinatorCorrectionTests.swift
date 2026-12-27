@@ -360,9 +360,9 @@ struct SessionCoordinatorCorrectionTests {
 
     @Test("Confirmation matcher accepts only exact short yes/no phrases")
     func confirmationMatcherExactPhrases() {
-        #expect(ConfirmationMatcher.classify("sim", evaluation: nil, voiceAllowed: true, expectedTerms: []) == .approve)
-        #expect(ConfirmationMatcher.classify("Sim!", evaluation: nil, voiceAllowed: true, expectedTerms: []) == .approve)
-        #expect(ConfirmationMatcher.classify("não", evaluation: nil, voiceAllowed: true, expectedTerms: []) == .reject)
+        #expect(ConfirmationMatcher.classify("sim", expectedTerms: []) == .approve)
+        #expect(ConfirmationMatcher.classify("Sim!", expectedTerms: []) == .approve)
+        #expect(ConfirmationMatcher.classify("não", expectedTerms: []) == .reject)
 
         for phrase in [
             "pode apagar tudo",
@@ -372,30 +372,12 @@ struct SessionCoordinatorCorrectionTests {
             "não vou confirmar isso",
             "confirmar para apagar",
         ] {
-            #expect(ConfirmationMatcher.classify(phrase, evaluation: nil, voiceAllowed: true, expectedTerms: []) == .bargeIn)
+            #expect(ConfirmationMatcher.classify(phrase, expectedTerms: []) == .bargeIn)
         }
 
-        let highRisk = SafetyEvaluation(
-            verdict: .confirm,
-            risk: .high,
-            reasons: [],
-            summary: "Confirma apagar tudo?",
-            requiresPhysicalConfirmation: false,
-            voiceConfirmationAllowed: true,
-            sessionRememberAllowed: false
-        )
-        #expect(ConfirmationMatcher.classify(
-            "sim apagar tudo",
-            evaluation: highRisk,
-            voiceAllowed: true,
-            expectedTerms: ["apagar", "tudo"]
-        ) == .approve)
-        #expect(ConfirmationMatcher.classify(
-            "sim",
-            evaluation: highRisk,
-            voiceAllowed: true,
-            expectedTerms: ["apagar", "tudo"]
-        ) == .nonAuthorizingAffirmative)
+        for phrase in ["sim apagar tudo", "sim"] {
+            #expect(ConfirmationMatcher.classify(phrase, expectedTerms: ["apagar", "tudo"]) == .approve)
+        }
     }
 
     @Test("Compound confirmation sentence declines pending action and becomes a new turn")

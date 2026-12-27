@@ -1,7 +1,7 @@
 import Foundation
 
-/// When the words being heard began to be said, told by the voice events of whoever holds the microphone. A yes that began
-/// before a question was on the screen answers something else.
+/// By when the words being heard had begun to be said, told by the voice events of whoever holds the microphone. A yes that began
+/// before a question was on the screen answers something else. It may have begun sooner: `Transcript.earliestStart` says when.
 struct SpeechStart {
     typealias Instant = ContinuousClock.Instant
     /// A voice is only told apart from a noise after it has lasted a little.

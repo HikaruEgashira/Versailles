@@ -77,12 +77,20 @@ public struct HumanOverlay: Overlay {
         await base.requestConfirmation(request)
     }
 
+    public func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
+        await base.requestConfirmation(request, onScreen: onScreen)
+    }
+
     public func showConfirmationHint(_ text: String) async {
         await base.showConfirmationHint(text)
     }
 
     public func inviteSpokenAnswer(_ text: String?, to question: UUID) async {
         await base.inviteSpokenAnswer(text, to: question)
+    }
+
+    public func giveMoreTime(to question: UUID, until deadline: Date) async {
+        await base.giveMoreTime(to: question, until: deadline)
     }
 
     public func showAnswer(_ text: String, isComplete: Bool) async {

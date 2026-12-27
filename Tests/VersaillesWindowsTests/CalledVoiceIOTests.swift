@@ -178,6 +178,11 @@ struct CalledVoiceIOTests {
         #expect(voice.question(of: first) == nil, "asked once")
         playing.value = true
         source.say("o segundo")
+        let before = await next()
+        #expect(before?.text == "o segundo" && before?.soundWhileSaid == nil && before?.measured == nil, "it plays only now that they were said")
+        source.input.yield(.userSpeechStarted)
+        _ = await next()
+        source.say("o segundo")
         let second = await next()
         #expect(second?.soundWhileSaid == true && second?.measured == .room)
     }

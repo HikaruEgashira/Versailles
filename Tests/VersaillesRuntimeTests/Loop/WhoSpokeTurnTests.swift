@@ -12,6 +12,7 @@ private final class CountingPlayback: MediaPlaybackProbing, @unchecked Sendable 
     var reads: Int { lock.withLock { count } }
     func isAudioPlaying() async -> Bool? { false }
     func isAnySoundPlaying() async -> Bool? { lock.withLock { count += 1; return playing } }
+    func isInACall() async -> Bool? { false }
 }
 
 /// Where a request came from, from its arrival to the gate, the answer and the stop.
@@ -19,15 +20,17 @@ private final class CountingPlayback: MediaPlaybackProbing, @unchecked Sendable 
 struct WhoSpokeTurnTests {
     private struct Bench {
         let coordinator: SessionCoordinator
-        let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang), listener = FakeStopListener()
+        let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang), listener: FakeStopListener
         let playback: CountingPlayback
         let hold = LoopLatch()
         /// It passes only when the test moves it: on a slow machine a question does not end before its answer.
-        let time = ManualTimeSource()
+        let time: ManualTimeSource
 
         /// The model answers with a click on "Enviar"; `slow` keeps it thinking until the latch opens. The real gate
         /// takes no spoken yes for a send; `voiceMayAnswer` puts one in its place whose question does.
         init(playing: Bool?, slow: Bool = false, voiceMayAnswer: Bool = false, scrolls: Bool = false) {
+            let time = ManualTimeSource()
+            (self.time, listener) = (time, FakeStopListener(now: time.source.now))
             playback = CountingPlayback(playing)
             let send = LoopTestFixtures.step(scrolls ? Action(line: "press page-down")!
                 : .click(target: .element(LoopTestFixtures.buttonE1.id), button: .left, count: 1), origin: .planner)
@@ -44,7 +47,7 @@ struct WhoSpokeTurnTests {
             coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
                 router: router, gate: gate,
                 executor: executor, observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay,
-                journal: ActionJournal(), eventBus: EventBus(), stopListener: listener, mediaPlayback: playback),
+                journal: ActionJournal(), eventBus: EventBus(), stopListener: listener, mediaPlayback: playback, hostTime: { time.host }),
                 configuration: SessionCoordinatorConfiguration(), timeSource: time.source)
         }
 
@@ -60,10 +63,13 @@ struct WhoSpokeTurnTests {
             try? await Task.sleep(for: WhoSpokeTurnTests.answerTime)
         }
 
+        /// Said a second after whatever was there before.
         func said(_ text: String, _ origin: RequestOrigin, conversation: ConversationSound? = nil) -> Transcript {
+            time.advance(by: .seconds(1))
             var transcript = LoopTestFixtures.transcript(text)
             transcript.origin = origin
             transcript.conversation = conversation
+            transcript.heardSince = time.host
             return transcript
         }
 
@@ -135,14 +141,15 @@ struct WhoSpokeTurnTests {
         let turn = Task { await bench.coordinator.runTurn(transcript: bench.said("manda oi pra Ana", origin)) }
         #expect(await waitUntil { await !bench.overlay.confirmationRequests.isEmpty })
         #expect(await bench.listens(), "it listens while it asks")
+        bench.time.advance(by: .seconds(1))
         await bench.listener.hearAnswer(words)
         await turn.value
         #expect(await bench.executor.executedSteps.count == steps)
         await bench.coordinator.stop()
     }
 
-    @Test("in a conversation, 'sim' answers only with the name and in silence", arguments: [
-        (true, ConversationSound.silence, true), (true, .playing, false), (false, .silence, false), (false, .playing, false),
+    @Test("in a conversation, 'sim' answers in silence, and not even the name does over sound", arguments: [
+        (true, ConversationSound.silence, true), (true, .playing, false), (false, .silence, true), (false, .playing, false),
     ])
     func whoAnswersInAConversation(named: Bool, sound: ConversationSound, confirms: Bool) async {
         let bench = Bench(playing: sound == .playing, voiceMayAnswer: true)
@@ -165,7 +172,7 @@ struct WhoSpokeTurnTests {
     }
 
     @Test("the session's own microphone hears the name with the answer", arguments: [
-        ("Versailles, sim", false, true), ("Versailles sim", false, true), ("sim", false, false), ("Versailles, sim", true, false),
+        ("Versailles, sim", false, true), ("Versailles sim", false, true), ("sim", false, true), ("Versailles, sim", true, false), ("sim", true, false),
     ])
     func theNameInTheAnswer(words: String, playing: Bool, confirms: Bool) async {
         let bench = Bench(playing: playing, voiceMayAnswer: true)
@@ -177,17 +184,13 @@ struct WhoSpokeTurnTests {
         await turn.value
     }
 
-    @Test("an answer to a send says what it approves, in any form of the verb", arguments: [
-        ("pode mandar", true), ("pode enviar", true), ("sim, pode mandar", true), ("sim", false), ("pode apagar", false), ("manda", false),
+    @Test("an answer to a send that says what it approves says that, in any form of the verb", arguments: [
+        ("pode mandar", true), ("pode enviar", true), ("sim, pode mandar", true), ("sim", true), ("pode apagar", false), ("manda", false),
         ("pode mandar e apagar tudo", false),
     ])
     func namingWhatIsApproved(words: String, approves: Bool) {
-        let send = SafetyEvaluation(verdict: .confirm, risk: .high, reasons: [.send], summary: "Enviar?", requiresPhysicalConfirmation: false,
-                                    voiceConfirmationAllowed: true, sessionRememberAllowed: false)
-        let answer = ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: true, expectedTerms: ["enviar"])
+        let answer = ConfirmationMatcher.classify(words, expectedTerms: ["enviar"])
         #expect((answer == .approve) == approves)
-        // What was made of text on the screen still needs the button.
-        #expect(ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: false, expectedTerms: ["enviar"]) != .approve)
     }
 
     @Test("a conversation hears its own 'pare': its microphone is never closed for another")
@@ -217,9 +220,10 @@ struct WhoSpokeTurnTests {
     /// An accepted answer runs its step a moment after the words were handed over: long enough to see it run.
     fileprivate static let answerTime: Duration = .milliseconds(150)
 
-    @Test("a 'sim' without the name, or with it while the Mac plays, answers nothing; the button does", arguments: [
-        (RequestOrigin.openMicrophone, true as Bool?, false), (.openMicrophone, nil, false), (.openMicrophone, false, false),
-        (.shortcut, true, true), (.wakePhrase, true, false), (.wakePhrase, nil, false), (.wakePhrase, false, true),
+    /// The Mac itself may have said it: over sound, not even the shortcut held answers.
+    @Test("a 'sim' while the Mac plays, or when nobody can tell, answers nothing; the button does", arguments: [
+        (RequestOrigin.openMicrophone, true as Bool?, false), (.openMicrophone, nil, false), (.openMicrophone, false, true),
+        (.shortcut, true, false), (.shortcut, false, true), (.wakePhrase, true, false), (.wakePhrase, nil, false), (.wakePhrase, false, true),
     ])
     func whoMayAnswerTheQuestion(origin: RequestOrigin, playing: Bool?, confirms: Bool) async throws {
         let bench = Bench(playing: playing, voiceMayAnswer: true)

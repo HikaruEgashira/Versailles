@@ -157,7 +157,8 @@ final class AppComposition {
         acceptsInput: { [weak overlay] event, point in
             overlay?.shouldInterrupt(for: event, mouseDown: point) ?? true
         },
-        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), sound: listeningVolume)
+        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), soundSilencer: listeningVolume,
+        sound: listeningVolume)
 
     private func systemControls() -> SystemControls {
         var controls = SystemControls.mac(volume: listeningVolume)
@@ -733,7 +734,8 @@ final class AppComposition {
                     let called = CalledVoice(await InvocationVoiceAdapter(pipeline: pipeline), origin: origin,
                                              soundPlaying: activation == nil ? nil : { @Sendable in CoreAudioPlaybackProbe.anotherProcessIsAudible() },
                                              soundBefore: activation?.soundWhileSaid, measure: { await VoiceInTheRoom.measure($0) },
-                                             call: call, isJudged: isByTheSound, isItsTargetHere: isItsTargetHere)
+                                             call: call, isJudged: isByTheSound, isItsTargetHere: isItsTargetHere,
+                                             onTheirWay: assembly.onTheirWay, heard: { [current] in await current.heard($0) })
                     secondHearing.follow(called)
                     voice = called
                 }

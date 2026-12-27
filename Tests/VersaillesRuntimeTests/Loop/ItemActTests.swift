@@ -14,31 +14,30 @@ struct ItemActTests {
         return nil
     }
 
-    private static func evaluation(_ approval: VoiceApproval, _ risk: RiskLevel = .medium, reasons: [SafetyReason] = [.send], byVoice: Bool = true) -> SafetyEvaluation {
-        SafetyEvaluation(verdict: .confirm, risk: risk, reasons: reasons, summary: "?", requiresPhysicalConfirmation: !byVoice,
-                         voiceConfirmationAllowed: byVoice, sessionRememberAllowed: false, voiceApproval: approval)
+    private static func read(_ text: String, _ act: ItemAct?, terms: [String] = []) -> ConfirmationUtteranceClassification {
+        ConfirmationMatcher.classify(text, to: act, expectedTerms: terms)
     }
 
-    private static func read(_ text: String, _ act: ItemAct?, _ evaluation: SafetyEvaluation = evaluation(.alone), terms: [String] = []) -> ConfirmationUtteranceClassification {
-        ConfirmationMatcher.classify(text, to: act, evaluation: evaluation, voiceAllowed: evaluation.voiceConfirmationAllowed, expectedTerms: terms)
+    /// Whether `words`, said to a question that was there already, approve it.
+    private static func approves(_ words: String, _ act: ItemAct?, _ origin: RequestOrigin, _ voice: MeasuredVoice? = nil, sound: AnswerGate.Sign = .no,
+                                 terms: [String] = [], takesTyping: Bool = true) -> Bool {
+        let shown = ContinuousClock.now, answer = AnswerGate.Answer(
+            words: words, origin: origin, span: SpeechSpan(began: shown + .seconds(1), end: shown + .seconds(2)), sound: sound, call: .no, voice: voice)
+        return AnswerGate.decide(answer, to: .init(terms: terms, act: act, shownAt: shown, takesTyping: takesTyping)) == .approves
     }
 
     /// Whoever could approve with the word on the button still can, and nobody else.
     @Test(arguments: [("Dá RT no post do Davi", "dá RT"), ("Dá RT no post do Davi", "Pode repostar."), ("Dá RT no post do Davi", "retweet it")])
     func fromTheSameVoiceAsBefore(_ request: String, _ answer: String) throws {
         let act = try #require(Self.act(request))
-        for approval in [VoiceApproval.byHand, .withTheShortcut, .byName, .alone] {
-            for (risk, terms) in [(RiskLevel.medium, []), (.medium, ["enviar"]), (.high, ["enviar"])] {
-                let evaluation = Self.evaluation(approval, risk, byVoice: approval != .byHand)
-                for origin in [RequestOrigin.typed, .shortcut, .wakePhrase, .openMicrophone] {
-                    for (isSilent, isInTheRoom) in [(true, false), (false, true), (false, false)] {
-                        for speaker in [RequestSpeaker.person, .caller, .anyone, .loudspeaker] {
-                            func approves(_ words: String, _ act: ItemAct?) -> Bool {
-                                Self.read(words, act, evaluation, terms: terms) == .approve && SpokenApproval.counts(
-                                    origin, inSilence: isSilent, inTheRoom: isInTheRoom, requestedBy: speaker, evaluation: evaluation, words: words, act: act)
-                            }
-                            #expect(approves(answer, act) == approves("confirmar", nil), "\(approval) \(risk) \(origin) \(isSilent) \(isInTheRoom) \(speaker)")
+        for origin in [RequestOrigin.typed, .shortcut, .wakePhrase, .openMicrophone] {
+            for measured in [MeasuredVoice.silence, .room, .partly, .mixed, .loudspeaker, nil] {
+                for (sound, takesTyping) in [(AnswerGate.Sign.no, true), (.yes, true), (.unknown, true), (.no, false)] {
+                    for terms in [[], ["enviar"]] {
+                        func approves(_ words: String, _ act: ItemAct?) -> Bool {
+                            Self.approves(words, act, origin, measured, sound: sound, terms: terms, takesTyping: takesTyping)
                         }
+                        #expect(approves(answer, act) == approves("confirmar", nil), "\(origin) \(measured?.rawValue ?? "-") \(sound)")
                     }
                 }
             }
@@ -52,13 +51,10 @@ struct ItemActTests {
                       ("Responde o post do Davi: que lindo", "pode responder"), ("Responde o post do Davi: que lindo", "yes, reply"),
                       ("Comenta no post do Davi: que lindo", "pode comentar")])
     func whatNeedsTheNameOrTheShortcut(_ request: String, _ answer: String) throws {
-        let act = try #require(Self.act(request)), evaluation = Self.evaluation(.alone)
-        #expect(Self.read(answer, act) == .approve)
-        // It says what it approves, which a "sim" does not: at high risk that one is not enough.
-        #expect(Self.read(answer, act, Self.evaluation(.alone, .high), terms: ["enviar"]) == .approve)
-        #expect(Self.read("sim", act, Self.evaluation(.alone, .high), terms: ["enviar"]) == .nonAuthorizingAffirmative)
+        let act = try #require(Self.act(request))
+        for terms in [[], ["enviar"]] { for words in [answer, "sim"] { #expect(Self.read(words, act, terms: terms) == .approve, "\(words)") } }
         for (origin, counts) in [(RequestOrigin.shortcut, true), (.wakePhrase, true), (.openMicrophone, false)] {
-            #expect(SpokenApproval.counts(origin, inSilence: true, requestedBy: .person, evaluation: evaluation, words: answer, act: act) == counts, "\(origin)")
+            #expect(Self.approves(answer, act, origin, .silence) == counts, "\(origin)")
         }
     }
 
@@ -78,12 +74,19 @@ struct ItemActTests {
         #expect(Self.read(answer, nil) == .bargeIn)
     }
 
-    @Test(arguments: ["reposta o post do Caio", "repost the post by Caio", "reposta o segundo post", "curte esse post", "não reposta", "don't retweet it", "abre o Mail"])
+    @Test(arguments: ["reposta o post do Caio", "repost the post by Caio", "reposta o segundo post", "curte esse post", "abre o Mail"])
     func whatIsAboutSomethingElseIsWhatItWas(_ answer: String) throws {
         let act = try #require(Self.act("Dá RT no post do Davi"))
         #expect(Self.read(answer, act) == Self.read(answer, nil))
         #expect(Self.read(answer, act) == .bargeIn)
         #expect(!ConfirmationMatcher.isAnswer(answer, to: act))
+    }
+
+    /// The act with a "não" is a no, whatever the question asks to do.
+    @Test(arguments: ["não reposta", "don't retweet it", "não dá RT", "não reposta isso não"])
+    func theActRefused(_ answer: String) throws {
+        let act = try #require(Self.act("Dá RT no post do Davi"))
+        #expect(Self.read(answer, act) != .approve && act.isRefused(by: answer) || Self.read(answer, act) == .reject)
     }
 
     @Test func whatRefusesStillDoes() throws {
@@ -98,12 +101,12 @@ struct ItemActTests {
 
     /// "Assinar por R$ 20?": to follow is not to pay. What already approved it still does.
     @Test func theActIsNoYesToAnotherQuestion() throws {
-        let act = try #require(Self.act("Se inscreve nesse canal", isAsked: false)), paying = Self.evaluation(.byName, reasons: [.payment])
+        let act = try #require(Self.act("Se inscreve nesse canal", isAsked: false))
         for words in ["pode seguir", "yes, follow", "segue"] {
-            #expect(Self.read(words, act, paying, terms: ["pagar"]) == .nonAuthorizingAffirmative, "\(words)")
+            #expect(Self.read(words, act, terms: ["pagar"]) == .nonAuthorizingAffirmative, "\(words)")
             #expect(!ConfirmationMatcher.isAnswerAlone(words, to: act), "\(words)")
         }
-        for words in ["pode assinar", "confirmar", "yes, subscribe"] { #expect(Self.read(words, act, paying, terms: ["pagar"]) == .approve, "\(words)") }
+        for words in ["pode assinar", "confirmar", "yes, subscribe"] { #expect(Self.read(words, act, terms: ["pagar"]) == .approve, "\(words)") }
     }
 
     /// "Clicar em “Repostar”?", as of the choice in a menu: nobody knows of which item, so the act keeps the question and begins nothing.
@@ -121,16 +124,8 @@ struct ItemActTests {
             #expect(Self.read(words, nil) == .bargeIn, "\(words)")
             #expect(ConfirmationMatcher.isAnswerAlone(words, to: act) == ConfirmationMatcher.isAnswerAlone(words, to: nil), "\(words)")
         }
-        for words in ["reposta o do Davi", "curte esse post", "não reposta", "abre o Mail"] { #expect(Self.read(words, act) == .bargeIn, "\(words)") }
+        for words in ["reposta o do Davi", "curte esse post", "abre o Mail"] { #expect(Self.read(words, act) == .bargeIn, "\(words)") }
         #expect(named("Enviar") == nil)
-    }
-
-    /// Whatever the words, a hand has to do it.
-    @Test func whereNoVoiceCountsTheQuestionStays() throws {
-        let act = try #require(Self.act("Dá RT no post do Davi"))
-        for words in ["dá RT", "pode repostar", "reposta esse post"] {
-            #expect(Self.read(words, act, Self.evaluation(.byHand, byVoice: false)) == .nonAuthorizingAffirmative, "\(words)")
-        }
     }
 
     // MARK: - The microphone that only hears a stop

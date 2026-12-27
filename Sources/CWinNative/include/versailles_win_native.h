@@ -304,6 +304,8 @@ void versailles_win_ui_overlay_pointer_intent(void* handle, double x, double y);
 // mode: 0=hidden, 1=moving, 2=clicking, 3=typing; settled starts the idle float.
 void versailles_win_ui_pointer_update(void* handle, double x, double y, int mode, double angle, int settled);
 void versailles_win_ui_overlay_confirm(void* handle, const char* request_id_utf8, const char* summary_utf8, const char* risk_utf8, int timeout_seconds);
+// The question on the screen waits this long from now; does nothing without one.
+void versailles_win_ui_overlay_confirm_more_time(void* handle, int seconds);
 // One line under the question on the screen; does nothing without one.
 void versailles_win_ui_overlay_confirm_hint(void* handle, const char* hint_utf8);
 // Invitation under the question saying how to answer by voice; hint takes precedence, NULL/empty clears it.

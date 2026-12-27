@@ -202,6 +202,36 @@ struct InvocationQuestionTests {
         await f.session.stop()
     }
 
+    /// Whoever comes back to this Mac may be somebody else: the question is not theirs to answer.
+    @Test("with nobody at the Mac the question goes, and so does what was being written to it", arguments: ["", "a Teste"])
+    func theQuestionGoesWithThePerson(written: String) async {
+        let f = await fixture()
+        f.controller.open(voiceSkippedInOnboarding: true)
+        f.model.draft = "apaga a nota"
+        f.model.submit()
+        await waitUntil { f.controller.pendingQuestionForTesting != nil }
+        f.model.draft = written
+
+        f.controller.personLeft()
+        #expect(f.model.phase == .hidden && f.model.question == nil && f.model.draft.isEmpty)
+        #expect(f.controller.pendingQuestionForTesting == nil)
+        #expect(f.calls.dismissed == 1)
+        #expect(await f.router.continuedRequests.isEmpty)
+        await f.session.stop()
+    }
+
+    @Test func aRequestBeingWrittenStaysWithNobodyAtTheMac() async {
+        let f = await fixture()
+        f.controller.open(voiceSkippedInOnboarding: true)
+        f.model.draft = "apaga a no"
+
+        f.controller.personLeft()
+        #expect(f.model.phase == .typing && f.model.draft == "apaga a no")
+        #expect(f.calls.dismissed == 0)
+        f.controller.cancel()
+        await f.session.stop()
+    }
+
     @Test func theQuestionWaitsLongerThanTheIdleTimeout() async throws {
         let f = await fixture(idleTimeout: .milliseconds(50))
         f.controller.open(voiceSkippedInOnboarding: true)

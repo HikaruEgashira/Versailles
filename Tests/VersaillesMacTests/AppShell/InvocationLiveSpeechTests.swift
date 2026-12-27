@@ -271,6 +271,28 @@ struct InvocationLiveSpeechTests {
         #expect(await bench.session.turns == ["abre as notas", "rola pra cima"])
     }
 
+    /// "Para, rola pra cima", written in one go: it is what the stop was said with, not before.
+    @Test func whatIsWrittenWithTheStopRuns() async {
+        let bench = Bench()
+        bench.live.enqueue([stop(at: 10)])
+        var said = words("rola pra cima", at: 10)
+        said.startedAt = t0
+        bench.live.enqueue([LiveSpeechRequest(kind: .finalTurn(said), detail: "")])
+        await bench.settle()
+        #expect(await bench.session.turns == ["rola pra cima"])
+    }
+
+    @Test func aStopByTheHandReachesWhatWasSaidUpToThatInstant() async {
+        let bench = Bench(holdingTheFirst: true)
+        bench.live.enqueue([request("abre as notas", at: 0)])
+        await bench.session.reached(1)
+        bench.live.enqueue([request("rola pra baixo", at: 10), request("rola pra cima", at: 10.001)])
+        bench.live.dropWhatWaits(saidUntil: t0 + 10)
+        await bench.session.letGo()
+        await bench.settle()
+        #expect(await bench.session.turns == ["abre as notas", "rola pra cima"])
+    }
+
     /// "Para de seguir a Ana" takes back that one thing only.
     @Test func aStopOfOneThingLeavesWhatWasSaidBefore() async {
         let bench = Bench()

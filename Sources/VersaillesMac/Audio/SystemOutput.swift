@@ -78,11 +78,9 @@ extension SystemOutput {
         transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
     }
 
-    /// Whether this Mac's sound comes out in the person's ears, for whoever takes that for silence: only when the output
-    /// says so. A Bluetooth one that says nothing may be a loudspeaker across the room.
-    static func isInTheEars() -> Bool {
-        device(kAudioHardwarePropertyDefaultOutputDevice).map { isHeadphones($0, evenIfNotSaid: false) } == true
-    }
+    /// Whether what an output plays is in the person's ears, for whoever takes that for silence: only when it says so. A Bluetooth one
+    /// that says nothing may be a loudspeaker across the room.
+    static func isInTheEars(_ device: AudioObjectID) -> Bool { isHeadphones(device, evenIfNotSaid: false) }
 
     private static func isHeadphones(_ device: AudioObjectID, evenIfNotSaid: Bool = true) -> Bool {
         let output = kAudioObjectPropertyScopeOutput
@@ -107,9 +105,10 @@ extension SystemOutput {
         return number(device, kAudioDevicePropertyVolumeDecibels, output, Float32(0)).map { pow(10, $0 / 20) }
     }
 
-    /// Whether nothing comes out of the default output, by its own word.
-    static func isSilent() -> Bool { device(kAudioHardwarePropertyDefaultOutputDevice).map(isSilent) == true }
+    /// The output a program plays on when it chooses none.
+    static func usual() -> AudioObjectID? { device(kAudioHardwarePropertyDefaultOutputDevice) }
 
+    /// Whether nothing comes out of an output, by its own word.
     static func isSilent(_ device: AudioObjectID) -> Bool {
         let output = kAudioObjectPropertyScopeOutput
         return isSilent(isMuted: number(device, kAudioDevicePropertyMute, output, UInt32(0)) == 1,

@@ -9,6 +9,7 @@ private struct Playing: MediaPlaybackProbing {
     let playing: Bool?
     func isAudioPlaying() async -> Bool? { playing }
     func isAnySoundPlaying() async -> Bool? { playing }
+    func isInACall() async -> Bool? { false }
 }
 
 private struct Catalog: FastPathApplicationResolving {

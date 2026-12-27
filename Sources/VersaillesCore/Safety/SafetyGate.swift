@@ -273,8 +273,7 @@ public struct SafetyGate: Sendable {
             summary: summary,
             requiresPhysicalConfirmation: requiresPhysicalConfirmation,
             voiceConfirmationAllowed: voiceConfirmationAllowed,
-            sessionRememberAllowed: sessionRememberAllowed,
-            voiceApproval: .needed(for: step, risk: risk, reasons: reasons, context: context, bundleIdentifier: bundleIdentifier)
+            sessionRememberAllowed: sessionRememberAllowed
         )
         if verdict == .confirm {
             evaluation.shown = ConfirmationQuestion.shown(for: step.typed, replacing: step.replacement, context: context, reasons: reasons)

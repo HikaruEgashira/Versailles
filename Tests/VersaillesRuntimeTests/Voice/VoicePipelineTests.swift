@@ -1716,7 +1716,7 @@ struct VoicePipelineTests {
         #expect(await pipeline.isListeningNow)
         #expect(input.stopCount() == 0)
         let sessions = await stt.createdSessions()
-        #expect(sessions.count == 2)
+        try #require(sessions.count == 2)
         #expect(sessions[0].wasCancelled() == true)
         #expect(sessions[1].wasCancelled() == false)
 
@@ -1813,7 +1813,7 @@ struct VoicePipelineTests {
         // Mutation M2 (dropping `startingListenToken == nil`) fails right here.
         #expect(input.stopCount() == 0)
         let sessionsMid = await stt.createdSessions()
-        #expect(sessionsMid.count == 2)
+        try #require(sessionsMid.count == 2)
         #expect(sessionsMid[0].wasCancelled() == true)
         #expect(sessionsMid[1].wasCancelled() == false)
 
