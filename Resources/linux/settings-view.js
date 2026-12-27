@@ -174,7 +174,7 @@ const CONTROLS = {
         if (id === 'voice.credit' || look === 'quiet') control.add_css_class('underlined');
         if (id === 'provider.back') {
             const inside = new Gtk.Box({spacing: 8, halign: Gtk.Align.CENTER});
-            inside.append(mark('left', 20));
+            inside.append(mark('left', 20, 1.4, true));
             inside.append(new Gtk.Label({label: title}));
             draws(control, title, inside);
         }
