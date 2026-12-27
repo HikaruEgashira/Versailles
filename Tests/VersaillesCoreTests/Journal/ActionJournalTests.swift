@@ -210,6 +210,40 @@ struct ActionJournalTests {
         #expect(await journal.popUndo() == nil)
     }
 
+    /// The line of every kind of step, and why it failed, are written as the reports write them.
+    @Test func everyKindOfStepIsWrittenAsTheReportsWriteIt() async throws {
+        let number = "4111 1111 1111 1111"
+        func search(_ words: String) throws -> Action { .openURL(try #require(URL(string: "https://www.google.com/search?q=\(words)&hl=pt"))) }
+        let actions: [Action] = [
+            .openApplication(name: number), .activate(AppRef(bundleID: "com.example.notes", name: number, pid: 7)),
+            .performElementAction(ElementID(rawValue: "e1"), name: number),
+            try search("4111111111111111"), try search("4111+1111+1111+1111"), try search("4111%201111%201111%201111"),
+            try search("4111-1111-1111-1111"), try search("caf%E9+4111%201111%201111%201111"),
+            .typeText(text: number, into: nil), .setValue(ElementID(rawValue: "e1"), value: number),
+        ]
+        for action in actions {
+            let entry = await ActionJournal().record(
+                step: makeJournalStep(action), outcome: .failed(reason: "nothing called \(number)"), duration: .zero)
+            var dumped = ""
+            dump(entry, to: &dumped)
+            let json = String(decoding: try JSONEncoder().encode(entry), as: UTF8.self)
+            for surface in [try #require(entry.redactedLine), entry.redactedSummary, dumped, json] {
+                #expect(!surface.contains("1111"), "\(surface)")
+            }
+            #expect(entry.outcome == .failed(reason: "nothing called <redacted:credit-card>"))
+        }
+    }
+
+    /// What has nothing to hide is written whole: the next request goes on from it.
+    @Test func aLineWithNothingToHideIsWrittenWhole() throws {
+        for address in ["https://www.google.com/search?q=Cambar%C3%A1+do+Sul", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1200s"] {
+            #expect(ActionJournal.sanitizedActionLine(for: .openURL(try #require(URL(string: address)))) == "open-url \(address)")
+        }
+        #expect(ActionJournal.sanitizedActionLine(for: .openApplication(name: "Notas")) == #"open "Notas""#)
+        #expect(ActionJournal.sanitizedActionLine(for: .click(target: .point(Point(x: 26.18181818181818, y: 700)), button: .left, count: 1))?
+            .contains("redacted") == false)
+    }
+
     @Test func maxEntriesDropsOldestRecords() async {
         let journal = ActionJournal(maxEntries: 2)
         let first = await journal.record(

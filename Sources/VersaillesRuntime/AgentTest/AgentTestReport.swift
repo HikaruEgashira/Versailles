@@ -170,11 +170,7 @@ extension JSONDecoder {
 }
 
 enum AgentTestRedaction {
-    private static let privacy = PrivacyRedactor()
-
-    static func clean(_ text: String) -> String {
-        privacy.redactText(Redactor.redact(text)).text
-    }
+    static func clean(_ text: String) -> String { PrivacyRedactor.recorded(text) }
 }
 
 /// Collects one run's events and builds its report. Events after `finish` are ignored.

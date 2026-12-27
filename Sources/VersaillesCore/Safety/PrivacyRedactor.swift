@@ -206,6 +206,11 @@ public struct PrivacyRedactor: Sendable {
         }
     }
 
+    private static let forRecords = PrivacyRedactor()
+
+    /// `text` as anything the app keeps about a step writes it: the journal and the reports made from it.
+    public static func recorded(_ text: String) -> String { forRecords.redactText(Redactor.redact(text)).text }
+
     /// Redacts sensitive shapes from free text. The result is suitable for provider evidence, not for logs by itself.
     public func redactText(_ text: String) -> RedactedText {
         // Cheap shortcut: patterns are only attempted when the text carries a

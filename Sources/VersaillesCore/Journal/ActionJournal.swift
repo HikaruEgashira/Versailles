@@ -107,10 +107,10 @@ public struct JournalEntry: Identifiable, Hashable, Codable, Sendable, CustomStr
         case .success:
             outcomeLabel = "success"
         case let .failed(reason):
-            let safeReason = Redactor.redact(reason)
+            let safeReason = PrivacyRedactor.recorded(reason)
             outcomeLabel = effectApplied ? "applied-then-failed(\(safeReason))" : "failed(\(safeReason))"
         case let .skipped(reason):
-            outcomeLabel = "skipped(\(Redactor.redact(reason)))"
+            outcomeLabel = "skipped(\(PrivacyRedactor.recorded(reason)))"
         case .cancelled:
             if effectApplied {
                 outcomeLabel = interruptSource
@@ -259,7 +259,7 @@ public actor ActionJournal {
         let didApply = effectApplied ?? (outcome == .success)
         let strategy = Self.determineUndoStrategy(
             for: step.action,
-            outcome: outcome,
+            outcome: Self.cleaned(outcome),
             effectApplied: didApply,
             previousValue: previousValue,
             maxPreviousValueBytes: maxPreviousValueBytes
@@ -271,7 +271,7 @@ public actor ActionJournal {
             origin: step.origin,
             risk: step.risk,
             redactedLine: Self.sanitizedActionLine(for: step.action),
-            outcome: outcome,
+            outcome: Self.cleaned(outcome),
             effectApplied: didApply,
             duration: duration,
             recordedAt: recordedAt,
@@ -371,6 +371,10 @@ public actor ActionJournal {
     /// Produces a safe action line that never includes user text from `typeText` or `setValue`.
     public static func sanitizedActionLine(for action: Action) -> String? {
         switch action {
+        case .openApplication, .openURL, .activate, .performElementAction:
+            // The ones that carry words. The others have only keys, places and numbers.
+            return (try? action.line).map(cleanLine)
+
         case let .typeText(text, target):
             let suffix = target.map { " \(formatTarget($0))" } ?? ""
             return "type (\(text.count) chars)\(suffix)"
@@ -380,6 +384,38 @@ public actor ActionJournal {
 
         default:
             return (try? action.line).map { Redactor.redact($0) }
+        }
+    }
+
+    /// An address is read as it was typed too: what was searched for is written "4111+1111" or "4111%201111" in it.
+    private static func cleanLine(_ line: String) -> String {
+        let line = PrivacyRedactor.recorded(line)
+        guard line.hasPrefix("open-url ") else { return line }
+        let read = asTyped(line)
+        let clean = PrivacyRedactor.recorded(read)
+        return clean == read ? line : clean.components(separatedBy: .newlines).joined(separator: " ")
+    }
+
+    /// Old pages write "é" as "%E9", which is no UTF-8: that letter alone is lost, not the reading.
+    private static func asTyped(_ address: String) -> String {
+        var bytes: [UInt8] = [], rest = Substring(address)
+        while let next = rest.first {
+            if next == "%", rest.count > 2, let byte = UInt8(rest.dropFirst().prefix(2), radix: 16) {
+                bytes.append(byte)
+                rest = rest.dropFirst(3)
+            } else {
+                bytes += next == "+" ? [0x20] : Array(next.utf8)
+                rest = rest.dropFirst()
+            }
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    private static func cleaned(_ outcome: ActionOutcome) -> ActionOutcome {
+        switch outcome {
+        case let .failed(reason): .failed(reason: PrivacyRedactor.recorded(reason))
+        case let .skipped(reason): .skipped(reason: PrivacyRedactor.recorded(reason))
+        case .success, .cancelled: outcome
         }
     }
 
