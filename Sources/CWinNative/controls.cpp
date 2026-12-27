@@ -1,4 +1,4 @@
-// Brightness and the light or dark theme. Neither asks for an administrator.
+// Brightness, the light or dark theme and the Wi-Fi radio. None of them asks for an administrator.
 
 #include "versailles_win_native.h"
 #include "com_ptr.h"
@@ -7,6 +7,8 @@
 #include <wbemidl.h>
 #include <physicalmonitorenumerationapi.h>
 #include <highlevelmonitorconfigurationapi.h>
+#include <shellapi.h>
+#include <wlanapi.h>
 
 #include <algorithm>
 #include <vector>
@@ -141,6 +143,37 @@ int isDarkTheme(const wchar_t* value) {
     return readLight(value) == 0 ? 1 : 0;
 }
 
+// --- Wi-Fi -------------------------------------------------------------------
+
+struct Wlan {
+    HANDLE client = nullptr;
+    PWLAN_INTERFACE_INFO_LIST adapters = nullptr;
+    Wlan() {
+        DWORD version = 0;
+        if (WlanOpenHandle(2, nullptr, &version, &client) != ERROR_SUCCESS) client = nullptr;
+        if (client && WlanEnumInterfaces(client, nullptr, &adapters) != ERROR_SUCCESS) adapters = nullptr;
+    }
+    Wlan(const Wlan&) = delete;
+    ~Wlan() {
+        if (adapters) WlanFreeMemory(adapters);
+        if (client) WlanCloseHandle(client, nullptr);
+    }
+    DWORD count() const { return adapters ? adapters->dwNumberOfItems : 0; }
+
+    // The radios of one adapter; false when it does not say.
+    bool radios(const GUID& adapter, WLAN_RADIO_STATE& state) const {
+        DWORD size = 0;
+        PVOID data = nullptr;
+        if (WlanQueryInterface(client, &adapter, wlan_intf_opcode_radio_state, nullptr, &size, &data, nullptr) != ERROR_SUCCESS || !data) {
+            return false;
+        }
+        const bool whole = size >= sizeof(WLAN_RADIO_STATE);
+        if (whole) state = *static_cast<WLAN_RADIO_STATE*>(data);
+        WlanFreeMemory(data);
+        return whole;
+    }
+};
+
 } // namespace
 
 float versailles_win_brightness(void) {
@@ -198,4 +231,44 @@ int versailles_win_set_dark_mode(int dark) {
     SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"),
                         SMTO_ABORTIFHUNG, 200, &ignored);
     return apps && system ? 1 : 0;
+}
+
+int versailles_win_wifi_on(void) {
+    const Wlan wlan;
+    int found = -1;
+    for (DWORD i = 0; i < wlan.count(); ++i) {
+        WLAN_RADIO_STATE state{};
+        if (!wlan.radios(wlan.adapters->InterfaceInfo[i].InterfaceGuid, state)) continue;
+        if (found < 0) found = 0;
+        for (DWORD radio = 0; radio < state.dwNumberOfPhys; ++radio) {
+            if (state.PhyRadioState[radio].dot11SoftwareRadioState == dot11_radio_state_on
+                && state.PhyRadioState[radio].dot11HardwareRadioState == dot11_radio_state_on) {
+                return 1;
+            }
+        }
+    }
+    return found;
+}
+
+int versailles_win_set_wifi(int on) {
+    const Wlan wlan;
+    bool changed = false;
+    for (DWORD i = 0; i < wlan.count(); ++i) {
+        const GUID& adapter = wlan.adapters->InterfaceInfo[i].InterfaceGuid;
+        WLAN_RADIO_STATE state{};
+        if (!wlan.radios(adapter, state)) continue;
+        for (DWORD radio = 0; radio < state.dwNumberOfPhys; ++radio) {
+            WLAN_PHY_RADIO_STATE wanted = state.PhyRadioState[radio];
+            wanted.dot11SoftwareRadioState = on ? dot11_radio_state_on : dot11_radio_state_off;
+            if (WlanSetInterface(wlan.client, &adapter, wlan_intf_opcode_radio_state, sizeof(wanted), &wanted, nullptr)
+                == ERROR_SUCCESS) {
+                changed = true;
+            }
+        }
+    }
+    return changed ? 1 : 0;
+}
+
+int versailles_win_show_wifi_settings(void) {
+    return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", L"ms-settings:network-wifi", nullptr, nullptr, SW_SHOWNORMAL)) > 32 ? 1 : 0;
 }

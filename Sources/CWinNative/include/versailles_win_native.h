@@ -358,6 +358,11 @@ int versailles_win_brightness_levels(float *levels, int capacity);
 // Light or dark: 1 dark, 0 light, 2 when the apps and the system differ.
 int versailles_win_dark_mode(void);
 int versailles_win_set_dark_mode(int dark);
+// 1 on, 0 off, -1 with no Wi-Fi adapter.
+int versailles_win_wifi_on(void);
+int versailles_win_set_wifi(int on);
+// The Wi-Fi page of Settings, for what needs the person.
+int versailles_win_show_wifi_settings(void);
 
 #ifdef __cplusplus
 }

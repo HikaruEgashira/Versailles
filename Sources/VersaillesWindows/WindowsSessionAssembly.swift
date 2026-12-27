@@ -313,9 +313,11 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         }
         let executor: any StepExecutor = hooks.executor ?? makeExecutor()
         let called = await makeVoice(registry: registry, install: install)
+        var controls = SystemControls.windows(volume: voice.volume)
+        controls.hearsWithoutNetwork = { [weak self] in self?.onDeviceSpeechToText() != nil }
         var dependencies = SessionCoordinator.Dependencies(
             router: router,
-            controls: .windows(volume: voice.volume),
+            controls: controls,
             gate: makeGate(),
             executor: executor,
             observer: hooks.observer ?? detailedObserver,

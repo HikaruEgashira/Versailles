@@ -1,4 +1,6 @@
+import AppKit
 import CoreGraphics
+import CoreWLAN
 import Foundation
 import VersaillesCore
 import VersaillesPlatform
@@ -6,7 +8,7 @@ import VersaillesPlatform
 extension SystemSettingKind {
     /// What this macOS still has the calls for. A request for the rest goes to the model, as before.
     public static var onThisMac: Set<SystemSettingKind> {
-        var kinds: Set<SystemSettingKind> = [.volume]
+        var kinds: Set<SystemSettingKind> = [.volume, .wifi]
         if MacScreen.canChange != nil, MacScreen.getBrightness != nil, MacScreen.setBrightness != nil { kinds.insert(.brightness) }
         if MacAppearance.isDark != nil, MacAppearance.setDark != nil { kinds.insert(.darkMode) }
         return kinds
@@ -38,6 +40,15 @@ extension SystemControls {
                 setDark($0.isDark)
                 MacAppearance.setAutomatic?($0.isAutomatic)
             })
+        }
+        controls.isWiFiOn = { CWWiFiClient.shared().interface()?.powerOn() }
+        controls.setWiFi = { on in
+            let wifi = CWWiFiClient.shared().interface()
+            return await SystemControls.settle({ $0 == on }, read: { wifi?.powerOn() }, write: { (try? wifi?.setPower(on)) != nil })
+        }
+        controls.showWiFiSettings = {
+            guard let page = URL(string: "x-apple.systempreferences:com.apple.wifi-settings-extension") else { return false }
+            return await MainActor.run { NSWorkspace.shared.open(page) }
         }
         return controls
     }

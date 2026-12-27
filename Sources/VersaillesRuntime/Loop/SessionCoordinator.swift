@@ -11129,6 +11129,7 @@ public actor SessionCoordinator {
         let start = ContinuousClock.now
         await dependencies.eventBus.publish(.stepProposed(step))
         let result: SettingResult
+        var openedSettings = false
         if step.origin == .fastPath, let transcript = turnRequest?.transcript,
            // Read as the router read it, with the same list of apps: the sentence may open one too.
            FastPathEngine(appResolver: applicationResolver).evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil)
@@ -11138,6 +11139,21 @@ public actor SessionCoordinator {
             case let .volume(percent): result = await dependencies.controls.setVolume(percent)
             case let .brightness(change): result = await dependencies.controls.setBrightness(change)
             case let .darkMode(on): result = await dependencies.controls.setDarkMode(on)
+            case let .wifi(on):
+                // Said before the network goes: the voice may itself come from the internet.
+                if !on, await dependencies.controls.isWiFiOn() == true {
+                    var warning = appText("Vou desligar o Wi-Fi. Sem internet, faço só os pedidos que não usam a IA.",
+                                          "I'm turning Wi-Fi off. Without internet, I can only do requests that don't use AI.")
+                    if await !dependencies.controls.hearsWithoutNetwork() {
+                        warning += " " + appText("Para ligar de volta, use o menu do Wi-Fi: sem internet não consigo ouvir.",
+                                                 "To turn it back on, use the Wi-Fi menu: without internet I can't hear you.")
+                    }
+                    await presentNotice(warning, generation: generation)
+                }
+                // A stop said over the warning leaves it on.
+                result = canContinueGeneration(generation) ? await dependencies.controls.setWiFi(on) : .failed
+                // A system that wants an administrator: the person can still do it on its own page.
+                if result == .failed, canContinueGeneration(generation) { openedSettings = await dependencies.controls.showWiFiSettings() }
             }
         } else {
             result = .failed
@@ -11152,7 +11168,10 @@ public actor SessionCoordinator {
         case .changed: return .continueTurn
         case .already: await presentNotice(SpokenMessages.alreadySo(), generation: generation)
         case .unavailable: await presentFailure(Self.noControl(of: setting), generation: generation)
-        case .failed: await presentFailure(Self.couldNotChange(setting), generation: generation)
+        case .failed:
+            await presentFailure(openedSettings
+                ? appText("Não consegui mudar o Wi-Fi daqui. Abri os ajustes de Wi-Fi.", "I couldn't change Wi-Fi from here. I opened the Wi-Fi settings.")
+                : Self.couldNotChange(setting), generation: generation)
         }
         return .stopTurnCleanly
     }
@@ -11161,6 +11180,7 @@ public actor SessionCoordinator {
         switch setting {
         case .volume: appText("Essa saída não tem controle de volume.", "This output has no volume control.")
         case .brightness: appText("Essa tela não tem controle de brilho.", "This screen has no brightness control.")
+        case .wifi: appText("Este computador não tem Wi-Fi.", "This computer has no Wi-Fi.")
         case .darkMode: appText("Não dá para mudar a aparência neste computador.", "The appearance can't be changed on this computer.")
         }
     }
@@ -11170,6 +11190,8 @@ public actor SessionCoordinator {
         case .volume: appText("Não consegui ajustar o volume.", "I couldn't set the volume.")
         case .brightness: appText("Não consegui ajustar o brilho.", "I couldn't set the brightness.")
         case .darkMode: appText("Não consegui mudar a aparência.", "I couldn't change the appearance.")
+        case .wifi(true): appText("Não consegui ligar o Wi-Fi.", "I couldn't turn Wi-Fi on.")
+        case .wifi(false): appText("Não consegui desligar o Wi-Fi.", "I couldn't turn Wi-Fi off.")
         }
     }
 

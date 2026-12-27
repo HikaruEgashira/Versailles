@@ -32,7 +32,8 @@ private struct Fixture {
     init(granted: Bool = true, successfulDemo: Bool = true, approve: Bool = false,
          requestResults: [Permission: PermissionStatus] = [:],
          parakeetManager: ParakeetModelManager = .init(),
-         appleAssets: AppleSpeechAssets = FakeAppleAssets().assets) throws {
+         appleAssets: AppleSpeechAssets = FakeAppleAssets().assets,
+         hasNetwork: @escaping @Sendable () async -> Bool = { true }) throws {
         overlay = FakeOverlay(defaultConfirmationResponse: approve)
         permissions = FakePermissionsProvider(statuses: granted
             ? Dictionary(uniqueKeysWithValues: OnboardingFlow.minimumRequiredPermissions.map { ($0, .granted) })
@@ -50,7 +51,7 @@ private struct Fixture {
                 makeJev: { entry, _, _ in FakeDecisionProvider(id: entry.id) },
                 makeAppleSpeech: { entry in FakeSpeechToText(id: entry.id) }),
             shortcut: shortcut, store: store, progress: progress, defaults: defaults, parakeetManager: parakeetManager,
-            appleSpeechAssets: appleAssets,
+            appleSpeechAssets: appleAssets, hasNetwork: hasNetwork,
             runDemo: { command in
                 successfulDemo && command == appText("abre a Calculadora", "open Calculator") ? .succeeded : .actionFailed
             }, onMute: { _ in })
@@ -1713,6 +1714,31 @@ struct AppShellTests {
             try await fixture.model.choose(.appleSpeech)
             await #expect(throws: problem) { _ = try await fixture.model.voiceProviders() }
         }
+    }
+
+    /// Wi-Fi off takes the voice in the cloud with it, and asking for Wi-Fi back still has to be heard.
+    @Test(arguments: [AppleSpeechReadiness.ready, .requiresNewerMacOS])
+    func withNoNetworkTheCloudVoiceGivesWayToTheOneOnThisMac(_ onThisMac: AppleSpeechReadiness) async throws {
+        let empty = ParakeetModelManager(modelDirectory: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString), files: [ParakeetModelFile(path: "model.bin", size: 1, sha256: "")])
+        let fixture = try Fixture(parakeetManager: empty, appleAssets: FakeAppleAssets(onThisMac).assets, hasNetwork: { false })
+        defer { fixture.clean() }
+        try await fixture.reachProviders()
+        let cloud = ConfiguredProvider.openAISpeechToText(priority: 500, enabled: true)
+        try await fixture.model.save(cloud, key: Secret(UUID().uuidString))
+        try await fixture.model.choose(.cloudBYOK)
+
+        let (speech, synthesis) = try await fixture.model.voiceProviders()
+        let hears = await fixture.model.hearsWithoutNetwork()
+        if onThisMac == .ready {
+            #expect(speech.id.rawValue == "apple-speech")
+            #expect(synthesis == nil)
+            #expect(hears)
+        } else {
+            #expect(speech.id == cloud.id)
+            #expect(!hears)
+        }
+        #expect(fixture.transport.recordedRequests().isEmpty)
     }
 
     @Test func noVoiceChosenIsNamed() async throws {

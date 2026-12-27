@@ -36,6 +36,7 @@ public final class ShellModel {
     private let appleSpeechAssets: AppleSpeechAssets
     /// Set once the Apple model for the voice language was seen installed, so the shortcut does not ask the system every time.
     private var appleModelVerified = false
+    private let hasNetwork: @Sendable () async -> Bool
     /// The language the recognizer is asked for (the same one `prewarmVoice` and the invocation use).
     private var voiceLanguage: String { speechLanguage.locale() }
     private(set) var speechLanguage: SpeechLanguage
@@ -94,6 +95,7 @@ public final class ShellModel {
                 store: ConfigurationStore = .init(), progress: OnboardingStateStore? = .init(),
                 defaults: UserDefaults = .standard, parakeetManager: ParakeetModelManager = .init(),
                 appleSpeechAssets: AppleSpeechAssets = .system,
+                hasNetwork: (@Sendable () async -> Bool)? = nil,
                 reopen: (@MainActor () -> Bool)? = nil,
                 runDemo: @escaping @MainActor (String) async -> CalculatorDemoResult,
                 onMute: @escaping @MainActor (Bool) -> Void) {
@@ -109,6 +111,7 @@ public final class ShellModel {
         self.runDemo = runDemo
         self.onMute = onMute
         self.appleSpeechAssets = appleSpeechAssets
+        self.hasNetwork = hasNetwork ?? { await NetworkPath.isUp() }
         // Not `bool(forKey:)`: whoever never chose hears no spoken replies.
         silent = defaults.object(forKey: "Versailles.silent") as? Bool ?? true
         lowersSoundChoice = ListeningVolume.choice(in: defaults)
@@ -691,6 +694,10 @@ public final class ShellModel {
         guard let selected = state.selectedSpeechEngine, !state.skippedSteps.contains(.voice) else {
             throw VoiceProblem.noVoiceChosen
         }
+        // A voice in the cloud is deaf and mute with no network, and "liga o Wi-Fi" is said right then.
+        if selected == .cloudBYOK, !(await hasNetwork()), let here = await recognizerOnThisMac() {
+            return (here, nil)
+        }
         var entries = configuration.providers.filter {
             if $0.effectiveKind == .speechToText {
                 return selected != .parakeetLocal && $0.type == (selected == .appleSpeech ? .apple : .openAISpeech)
@@ -718,6 +725,18 @@ public final class ShellModel {
             throw cloudProblem(for: selected, entries: entries, build: build)
         }
         return (speech, await registry.textToSpeechProvider())
+    }
+
+    /// What can hear on this Mac in place of a voice in the cloud. Nil: none is ready, and nothing is downloaded now.
+    private func recognizerOnThisMac() async -> (any SpeechToTextProvider)? {
+        if await appleSpeechAssets.readiness(voiceLanguage) == .ready { return AppleSpeechProvider() }
+        return await parakeet.service.readyProvider()
+    }
+
+    /// Whether what is said is still heard once the network is gone.
+    public func hearsWithoutNetwork() async -> Bool {
+        if state.selectedSpeechEngine != .cloudBYOK { return true }
+        return await recognizerOnThisMac() != nil
     }
 
     private func requireAppleModel() async throws {

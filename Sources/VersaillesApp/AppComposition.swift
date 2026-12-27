@@ -148,12 +148,18 @@ final class AppComposition {
         microphone: microphone, speakers: EngineAudioOutput(), overlay: HumanOverlay(base: HeldSpeechOverlay(base: overlay,
             answerTakesThePlace: { [weak self] in self?.invocation?.answerTakesThePlace() ?? false },
             absorb: { [weak self] state, detail in self?.invocation?.absorbSessionState(state, detail: detail) ?? false })),
-        controls: .mac(volume: listeningVolume),
+        controls: systemControls(),
         installedApplications: installedApplications,
         acceptsInput: { [weak overlay] event, point in
             overlay?.shouldInterrupt(for: event, mouseDown: point) ?? true
         },
         mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone))
+
+    private func systemControls() -> SystemControls {
+        var controls = SystemControls.mac(volume: listeningVolume)
+        controls.hearsWithoutNetwork = { [weak self] in await self?.model.hearsWithoutNetwork() ?? true }
+        return controls
+    }
 
     /// A recording needs no permission for the stop-only microphone; the device asks the system as usual.
     private static func stopMicrophoneRule(recorded: Bool) -> (@Sendable () -> Bool)? {

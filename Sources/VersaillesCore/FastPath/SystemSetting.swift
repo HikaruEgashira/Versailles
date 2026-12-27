@@ -9,7 +9,7 @@ public enum BrightnessChange: Sendable, Equatable {
 
 /// What of the computer an app can change by itself: what it has a control for.
 public enum SystemSettingKind: CaseIterable, Sendable, Hashable, Codable {
-    case volume, brightness, darkMode
+    case volume, brightness, darkMode, wifi
 }
 
 /// Named system commands, like WindowsCommand. Only a whole local request may execute one.
@@ -17,12 +17,14 @@ package enum SystemSetting: Sendable, Equatable {
     case volume(Int)
     case brightness(BrightnessChange)
     case darkMode(Bool)
+    case wifi(Bool)
 
     var kind: SystemSettingKind {
         switch self {
         case .volume: .volume
         case .brightness: .brightness
         case .darkMode: .darkMode
+        case .wifi: .wifi
         }
     }
 
@@ -32,12 +34,13 @@ package enum SystemSetting: Sendable, Equatable {
         case .brightness(.up): "brightness-up"
         case .brightness(.down): "brightness-down"
         case let .brightness(.percent(value)): "brightness-\(value)"
+        case let .wifi(on): on ? "wifi-on" : "wifi-off"
         case let .darkMode(on): on ? "dark-mode-on" : "dark-mode-off"
         }
     }
 
     init?(key: String) {
-        let named: [Self] = [.brightness(.up), .brightness(.down), .darkMode(true), .darkMode(false)]
+        let named: [Self] = [.brightness(.up), .brightness(.down), .darkMode(true), .darkMode(false), .wifi(true), .wifi(false)]
         if let setting = named.first(where: { $0.key == key }) {
             self = setting
             return
@@ -57,25 +60,28 @@ package enum SystemSetting: Sendable, Equatable {
         var rest = words[...]
         if rest.suffix(2) == ["por", "favor"] { rest = rest.dropLast(2) }
         if rest.last == "please" { rest = rest.dropLast() }
-        return appearance(rest) ?? level(rest, original: original)
+        return toggle(rest) ?? level(rest, original: original)
     }
 
-    // MARK: - Light and dark
+    // MARK: - On and off
 
     private static let onVerbs = [["liga"], ["ligue"], ["ativa"], ["ative"], ["turn", "on"], ["switch", "on"], ["enable"], ["activate"]]
     private static let offVerbs = [["desliga"], ["desligue"], ["desativa"], ["desative"], ["turn", "off"], ["switch", "off"],
                                    ["disable"], ["deactivate"]]
+    /// Verbs that only choose an appearance: nothing is "put to" a Wi-Fi.
     private static let chooseVerbs = [["coloca"], ["coloque"], ["poe"], ["ponha"], ["bota"], ["bote"], ["muda"], ["mude"], ["switch"], ["change"],
                                       ["set"], ["put"]]
+    /// "Tira o modo escuro": said of an appearance, not of a Wi-Fi.
     private static let removeVerbs = [["tira"], ["tire"]]
+    private static let wifiNames = [["wi", "fi"], ["wifi"]]
     private static let darkNames = [["modo", "escuro"], ["tema", "escuro"], ["dark", "mode"], ["dark", "theme"]]
     private static let lightNames = [["modo", "claro"], ["tema", "claro"], ["light", "mode"], ["light", "theme"]]
     /// What may follow without changing whose setting it is.
     private static let ofThisComputer: [[String]] = ["mac", "computador", "sistema", "windows", "pc"].flatMap { [["do", $0], ["no", $0]] }
         + ["mac", "computer", "system", "windows", "pc"].flatMap { [["on", $0], ["on", "my", $0], ["on", "the", $0]] }
 
-    private static func appearance(_ words: ArraySlice<String>) -> Self? {
-        // "turn dark mode off" is "turn off dark mode".
+    private static func toggle(_ words: ArraySlice<String>) -> Self? {
+        // "turn the Wi-Fi off" is "turn off the Wi-Fi".
         var words = words
         if ["turn", "switch"].contains(words.first), let way = words.last, ["on", "off"].contains(way), words.count > 2 {
             words = [words[words.startIndex], way] + words.dropFirst().dropLast()
@@ -90,6 +96,9 @@ package enum SystemSetting: Sendable, Equatable {
             names.contains { name in
                 rest.starts(with: name) && (rest.count == name.count || ofThisComputer.contains(Array(rest.dropFirst(name.count))))
             }
+        }
+        for (verbs, on) in [(onVerbs, true), (offVerbs, false)] {
+            if let rest = object(after: verbs), isNamed(rest, wifiNames) { return .wifi(on) }
         }
         for (verbs, on) in [(onVerbs, true), (offVerbs, false), (removeVerbs, false), (chooseVerbs, true)] {
             guard let rest = object(after: verbs) else { continue }
