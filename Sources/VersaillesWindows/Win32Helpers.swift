@@ -209,15 +209,25 @@ public func consoleHostPID() -> Int32? {
 
 /// Parent pid of a process, via the Toolhelp snapshot.
 public func parentPID(of pid: Int32) -> Int32? {
+    guard let entry = listedProcess(pid), entry.th32ParentProcessID > 0 else { return nil }
+    return Int32(entry.th32ParentProcessID)
+}
+
+/// Executable base name from the list of processes, which names those that cannot be opened too.
+func listedProcessName(pid: Int32) -> String? {
+    guard pid > 0, let entry = listedProcess(pid) else { return nil }
+    let name = withUnsafeBytes(of: entry.szExeFile) { String(decoding: $0.bindMemory(to: WCHAR.self).prefix { $0 != 0 }, as: UTF16.self) }
+    return name.isEmpty ? nil : executableStem(ofPath: name)
+}
+
+private func listedProcess(_ pid: Int32) -> PROCESSENTRY32W? {
     guard let snapshot = CreateToolhelp32Snapshot(DWORD(0x0000_0002), 0) else { return nil }
     defer { _ = CloseHandle(snapshot) }
     var entry = PROCESSENTRY32W()
     entry.dwSize = DWORD(MemoryLayout<PROCESSENTRY32W>.size)
     guard Process32FirstW(snapshot, &entry) else { return nil }
     while true {
-        if Int32(entry.th32ProcessID) == pid {
-            return entry.th32ParentProcessID > 0 ? Int32(entry.th32ParentProcessID) : nil
-        }
+        if Int32(bitPattern: entry.th32ProcessID) == pid { return entry }
         guard Process32NextW(snapshot, &entry) else { return nil }
     }
 }

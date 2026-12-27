@@ -198,24 +198,37 @@ extension ScreenOutOfReach {
     static let secureClasses: Set<String> = ["Credential Dialog Xaml Host", "$$$Secure UAP Background Window"]
 
     /// Asked of Windows, before every reading and picture: the session, the input desktop and the program in front.
+    /// A source that does not answer is not a free screen. All are asked once more a moment later before that is said, so
+    /// that a failure that passes, or the instant between one window in front and the next, stops no request.
     static func now(
-        lock: WindowsScreenLock.Report = WindowsScreenLock.decide(),
-        frontProgram: String? = GetForegroundWindow().flatMap(program(of:)),
-        frontClass: String? = GetForegroundWindow().map(windowClass),
-        desktop: String? = inputDesktop()
+        lock askLock: @autoclosure () -> WindowsScreenLock.Report = WindowsScreenLock.decide(),
+        frontProgram: @autoclosure () -> String? = GetForegroundWindow().flatMap(program(of:)),
+        frontClass: @autoclosure () -> String? = GetForegroundWindow().map(windowClass),
+        desktop: @autoclosure () -> String? = inputDesktop(),
+        pause: () -> Void = { Thread.sleep(forTimeInterval: 0.05) }
     ) -> ScreenOutOfReach? {
-        if lock.decision == .locked { return .locked }
-        if lock.decision == .unknown { return .unknownScreen }
-        return reason(desktop: desktop, frontProgram: frontProgram, frontClass: frontClass)
+        func ask() -> ScreenOutOfReach? {
+            let lock = askLock()
+            if lock.decision == .locked { return .locked }
+            if lock.decision == .unknown { return .unknownScreen }
+            return reason(desktop: desktop(), frontProgram: frontProgram(), frontClass: frontClass())
+                ?? (lock.session == .unknown ? .unknownScreen : nil)
+        }
+        let first = ask()
+        guard first == .unknownScreen else { return first }
+        pause()
+        return ask()
     }
 
     static func program(of window: HWND) -> String? {
         var pid: DWORD = 0
         _ = GetWindowThreadProcessId(window, &pid)
-        return processExecutableName(pid: Int32(bitPattern: pid))
+        // A program of the system or of another account cannot be opened, and the list of processes still names it.
+        return processExecutableName(pid: Int32(bitPattern: pid)) ?? listedProcessName(pid: Int32(bitPattern: pid))
     }
 
-    /// `desktop`: the one that has the keyboard and shows, nil when no program may open it. `frontClass`: the class of the window in front.
+    /// `desktop`: the one that has the keyboard and shows, nil when no program may open it and empty when Windows did not say.
+    /// `frontClass`: the class of the window in front.
     static func reason(
         desktop: String?,
         frontProgram: String? = nil,
@@ -226,12 +239,12 @@ extension ScreenOutOfReach {
         guard let desktop, desktop != "Winlogon" else { return .systemWindow }
         if frontProgram.map({ securePrograms.contains($0.lowercased()) }) == true
             || frontClass.map({ secureClasses.contains($0) }) == true { return .systemWindow }
-        return nil
+        return desktop.isEmpty || frontProgram == nil ? .unknownScreen : nil
     }
 
     private static func inputDesktop() -> String? {
         guard let desktop = OpenInputDesktop(0, false, DWORD(DESKTOP_READOBJECTS)) else {
-            // Any other refusal is of a process with no screen at all, a service.
+            // Any other refusal says nothing about the screen, as that of a process with none, a service.
             return GetLastError() == DWORD(ERROR_ACCESS_DENIED) ? nil : ""
         }
         defer { _ = CloseDesktop(desktop) }

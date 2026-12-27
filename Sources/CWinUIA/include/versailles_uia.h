@@ -2,6 +2,10 @@
 
 #include <stdint.h>
 
+// Asked by an action once its element was found, right before acting on it: the search takes long enough for the screen to
+// change. 0 leaves the element as it is, and the action answers 4. NULL asks nothing.
+typedef int (*versailles_uia_gate)(void* context);
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -83,7 +87,7 @@ char* versailles_uia_link_address(const char* runtime_id);
 // with the ends of lines as the program has them. NULL for a password.
 char* versailles_uia_writing(const char* runtime_id);
 // Selects from `start` to `end` in it. 0 the program took it, which may show only a moment later; 1 not known; 2 it cannot; 3 it failed.
-int versailles_uia_select_text(const char* runtime_id, int start, int end);
+int versailles_uia_select_text(const char* runtime_id, int start, int end, versailles_uia_gate may_act, void* context);
 // What is selected in a list, the ones out of sight too: {"count":int,"first":runtime-id|null}.
 char* versailles_uia_selected_items(const char* runtime_id);
 // These three as the JSON of a reading. Every field someone writes in, of the page that holds the element or else of its window, in
@@ -110,9 +114,9 @@ int versailles_uia_events_ready(void* handle);
 // The callback is never called after this returns.
 void versailles_uia_events_stop(void* handle);
 
-int versailles_uia_perform(const char* runtime_id, const char* action);
-int versailles_uia_set_value(const char* runtime_id, const char* value_utf8);
-int versailles_uia_set_focus(const char* runtime_id);
+int versailles_uia_perform(const char* runtime_id, const char* action, versailles_uia_gate may_act, void* context);
+int versailles_uia_set_value(const char* runtime_id, const char* value_utf8, versailles_uia_gate may_act, void* context);
+int versailles_uia_set_focus(const char* runtime_id, versailles_uia_gate may_act, void* context);
 // Tells the screen reader what changed in one of our windows, without moving focus.
 // 1 = sent, 0 = no window, no provider or no screen reader active.
 int versailles_uia_notify(uintptr_t hwnd, const char* text_utf8);

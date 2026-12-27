@@ -303,10 +303,11 @@ struct WindowsScreenSourceTests {
 
     @Test func whatIsOverTheScreen() {
         func reason(_ desktop: String? = "Default", front: String? = "Exemplo",
-                    program: String? = nil) -> ScreenOutOfReach? {
+                    program: String? = "Exemplo") -> ScreenOutOfReach? {
             .reason(desktop: desktop, frontProgram: program, frontClass: front)
         }
-        #expect(reason() == nil && reason(front: nil) == nil && reason("") == nil)
+        #expect(reason() == nil && reason(front: nil) == nil)
+        #expect(reason("") == .unknownScreen && reason(program: nil) == .unknownScreen)
         #expect(reason(nil) == .systemWindow && reason("Winlogon") == .systemWindow)
         #expect(reason("Screen-saver") == .locked)
         #expect(reason(front: "Credential Dialog Xaml Host") == .systemWindow)

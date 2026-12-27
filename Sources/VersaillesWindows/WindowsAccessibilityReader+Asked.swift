@@ -82,8 +82,7 @@ extension WindowsAccessibilityReader {
         let placed = TextPlacing(
             value: text, selected: { self.writing(in: element.id)?.selected }, selectedText: { self.writing(in: element.id)?.words },
             select: { range in
-                do { try self.checkReach() } catch { refused = error; return false }
-                return self.select(range, in: element.id)
+                do { return try self.select(range, in: element.id) } catch { refused = error; return false }
             }).put(placement)
         if let refused { throw refused }
         return placed
@@ -95,9 +94,10 @@ extension WindowsAccessibilityReader {
         return TextPlacing.selection(selected, holding: value) { writing.words }
     }
 
-    private func select(_ range: Range<Int>, in id: ElementID) -> Bool {
+    private func select(_ range: Range<Int>, in id: ElementID) throws -> Bool {
         guard let wanted = writing(in: id)?.lines.inProgram(range),
-              versailles_uia_select_text(id.rawValue, Int32(wanted.lowerBound), Int32(wanted.upperBound)) == 0 else { return false }
+              try inReach({ versailles_uia_select_text(id.rawValue, Int32(wanted.lowerBound), Int32(wanted.upperBound), $0, $1) }) == 0
+        else { return false }
         // A page takes it only a moment later.
         let until = ContinuousClock.now + .milliseconds(300)
         while writing(in: id)?.selected != range, ContinuousClock.now < until { Thread.sleep(forTimeInterval: 0.01) }

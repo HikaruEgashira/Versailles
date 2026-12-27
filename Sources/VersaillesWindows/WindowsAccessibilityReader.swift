@@ -393,9 +393,23 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
         throw ApprovedElementError.covered(approved.id)
     }
 
-    public func perform(_ actionName: String, on element: ElementID) async throws {
+    /// Runs a native action with the screen asked before the element is looked for, and again once it was found.
+    func inReach(_ act: (versailles_uia_gate, UnsafeMutableRawPointer) -> Int32) throws -> Int32 {
         try checkReach()
-        switch versailles_uia_perform(element.rawValue, actionName) {
+        var refused: (any Error)?
+        var mayAct: () -> Bool = { [checkReach] in
+            do { try checkReach() } catch { refused = error; return false }
+            return true
+        }
+        let answer = withUnsafeMutablePointer(to: &mayAct) { asked in
+            act({ context in context!.assumingMemoryBound(to: (() -> Bool).self).pointee() ? 1 : 0 }, UnsafeMutableRawPointer(asked))
+        }
+        if let refused { throw refused }
+        return answer
+    }
+
+    public func perform(_ actionName: String, on element: ElementID) async throws {
+        switch try inReach({ versailles_uia_perform(element.rawValue, actionName, $0, $1) }) {
         case 0:
             return
         case 3:
@@ -409,8 +423,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
         // The control of Windows itself ends its lines with two letters, and shows one alone as nothing.
         let isPlain = value.utf8.contains(0x0A) && Self.decode(versailles_uia_element_by_runtime_id(element.rawValue))?.className == "Edit"
         let value = isPlain ? ProgramLines.plain(value).replacingOccurrences(of: "\n", with: "\r\n") : value
-        try checkReach()
-        switch versailles_uia_set_value(element.rawValue, value) {
+        switch try inReach({ versailles_uia_set_value(element.rawValue, value, $0, $1) }) {
         case 0:
             return
         case 3:
@@ -421,8 +434,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
     }
 
     public func select(_ element: ElementID) async throws {
-        try checkReach()
-        switch versailles_uia_perform(element.rawValue, "AXSelect") {
+        switch try inReach({ versailles_uia_perform(element.rawValue, "AXSelect", $0, $1) }) {
         case 0: return
         case 3: throw AccessibilityActionError.unconfirmed(element, action: "AXSelect")
         default: throw VersaillesError.unsupported("This element cannot be selected")
@@ -497,8 +509,7 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
     public func observationInstallMilliseconds(of app: AppRef) -> Int? { watches.milliseconds(of: app.pid) }
 
     public func focus(_ element: ElementID) async throws {
-        try checkReach()
-        switch versailles_uia_set_focus(element.rawValue) {
+        switch try inReach({ versailles_uia_set_focus(element.rawValue, $0, $1) }) {
         case 0:
             return
         case 1:

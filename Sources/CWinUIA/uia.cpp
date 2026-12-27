@@ -1858,10 +1858,11 @@ static int chooseItem(IUIAutomationElement* element) {
     return SUCCEEDED(item->Select()) ? 0 : 3;
 }
 
-int versailles_uia_perform(const char* runtime_id, const char* action) {
+int versailles_uia_perform(const char* runtime_id, const char* action, versailles_uia_gate may_act, void* context) {
     try {
         ComPtr<IUIAutomationElement> element;
         if (!resolveElement(runtime_id ? runtime_id : "", element)) return 1;
+        if (may_act && !may_act(context)) return 4;
         std::string name = lowercased(action);
         if (name == "setfocus" || name == "focus" || name == "axfocus") {
             return SUCCEEDED(element->SetFocus()) ? 0 : 3;
@@ -1925,10 +1926,11 @@ int versailles_uia_perform(const char* runtime_id, const char* action) {
     }
 }
 
-int versailles_uia_set_value(const char* runtime_id, const char* value_utf8) {
+int versailles_uia_set_value(const char* runtime_id, const char* value_utf8, versailles_uia_gate may_act, void* context) {
     try {
         ComPtr<IUIAutomationElement> element;
         if (!resolveElement(runtime_id ? runtime_id : "", element)) return 1;
+        if (may_act && !may_act(context)) return 4;
         BSTR value = bstrFromUtf8(value_utf8 ? value_utf8 : "");
         int result = 2;
         ComPtr<IUIAutomationValuePattern> pattern;
@@ -1954,10 +1956,11 @@ int versailles_uia_set_value(const char* runtime_id, const char* value_utf8) {
     }
 }
 
-int versailles_uia_set_focus(const char* runtime_id) {
+int versailles_uia_set_focus(const char* runtime_id, versailles_uia_gate may_act, void* context) {
     try {
         ComPtr<IUIAutomationElement> element;
         if (!resolveElement(runtime_id ? runtime_id : "", element)) return 1;
+        if (may_act && !may_act(context)) return 4;
         return SUCCEEDED(element->SetFocus()) ? 0 : 3;
     } catch (...) {
         return 3;
@@ -2311,12 +2314,13 @@ char* versailles_uia_writing(const char* runtime_id) {
     }
 }
 
-int versailles_uia_select_text(const char* runtime_id, int start, int end) {
+int versailles_uia_select_text(const char* runtime_id, int start, int end, versailles_uia_gate may_act, void* context) {
     try {
         ComPtr<IUIAutomationElement> element;
         Writing writing;
         if (!resolveElement(runtime_id ? runtime_id : "", element, true) || !readWriting(element.get(), writing)) return 1;
         if (start < 0 || end < start || end > static_cast<int>(writing.text.size())) return 2;
+        if (may_act && !may_act(context)) return 4;
         if (writing.edit) {
             if (!ask(writing.edit, EM_SETSEL, static_cast<WPARAM>(start), static_cast<LPARAM>(end))) return 3;
             ask(writing.edit, EM_SCROLLCARET, 0, 0);

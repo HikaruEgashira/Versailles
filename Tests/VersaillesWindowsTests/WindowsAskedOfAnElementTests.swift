@@ -69,6 +69,44 @@ struct WindowsAskedOfAnElementTests {
         #expect(three == .items(3, first: "Nota 2"))
     }
 
+    // MARK: A screen that goes out of reach while the element is looked for
+
+    /// The element takes up to a second to be found: the screen is asked again once it is, and nothing is done to it.
+    @Test func whatWasFoundIsLeftAsItWasOnAScreenCoveredMeanwhile() async throws {
+        let stage = Stage {
+            let main = Stage.top()
+            return [main, Stage.child("EDIT", "antes", of: main, ES_MULTILINE),
+                    Stage.child("BUTTON", "Avisar", of: main, BS_AUTOCHECKBOX)]
+        }
+        let elements = try seen(stage.made[0])
+        let field = try #require(elements.first { $0.role == .textArea || $0.role == .textField })
+        let box = try #require(elements.first { $0.id != field.id && $0.title == "Avisar" })
+        SendMessageW(stage.made[1], UINT(EM_SETSEL), 0, 0)
+        // Free when the action starts, locked once the element was found.
+        func covered() -> WindowsAccessibilityReader {
+            let asked = OSAllocatedUnfairLock(initialState: 0)
+            return WindowsAccessibilityReader(checkReach: {
+                if asked.withLock({ $0 += 1; return $0 }) > 1 { throw ScreenOutOfReach.locked }
+            })
+        }
+        await #expect(throws: ScreenOutOfReach.locked) { try await covered().setValue("depois", on: field.id) }
+        await #expect(throws: ScreenOutOfReach.locked) { try await covered().perform("AXPress", on: box.id) }
+        await #expect(throws: ScreenOutOfReach.locked) { try await covered().select(box.id) }
+        await #expect(throws: ScreenOutOfReach.locked) { try await covered().focus(box.id) }
+        await #expect(throws: ScreenOutOfReach.locked) { _ = try await covered().place(.atEnd, in: field) }
+        var text = [WCHAR](repeating: 0, count: 16)
+        GetWindowTextW(stage.made[1], &text, 16)
+        #expect(String(decoding: text.prefix { $0 != 0 }, as: UTF16.self) == "antes")
+        #expect(SendMessageW(stage.made[2], UINT(BM_GETCHECK), 0, 0) == 0)
+        var start: DWORD = 9, end: DWORD = 9
+        _ = withUnsafeMutablePointer(to: &start) { from in
+            withUnsafeMutablePointer(to: &end) { to in
+                SendMessageW(stage.made[1], UINT(EM_GETSEL), WPARAM(UInt(bitPattern: from)), LPARAM(Int(bitPattern: to)))
+            }
+        }
+        #expect(start == 0 && end == 0)
+    }
+
     // MARK: The cursor
 
     /// "Troca uva por abacate": with no cursor to put anywhere, another word was typed over.
