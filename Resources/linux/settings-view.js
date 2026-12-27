@@ -1311,7 +1311,14 @@ export class Settings {
             control.valign = Gtk.Align.CENTER;
             front.append(control);
         }
-        front.append(this.words(row, 'detail', isHeard ? 4 : word ? 1 : 3, row.surface === 'said'));
+        const words = this.words(row, 'detail', isHeard ? 4 : word ? 1 : 3, row.surface === 'said');
+        // The sign is beside the first line, wherever the second one ends.
+        if (isHeard) {
+            front.valign = Gtk.Align.CENTER;
+            for (const control of lead) control.valign = Gtk.Align.START;
+            words.set({valign: Gtk.Align.START, margin_top: 4});
+        }
+        front.append(words);
         content.append(front);
         if (trail.length) {
             const end = new Gtk.Box({spacing: word ? 9 : isProvider ? 12 : 8, valign: Gtk.Align.CENTER});

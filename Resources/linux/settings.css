@@ -321,7 +321,8 @@
 /* 23 from one line to the next, as there: the face of the system has 19.4 by itself. */
 .story .intro, .story .body-copy { color: var(--strong); letter-spacing: -.5px; line-height: 1.188; font-size: 1.091rem; }
 .story .intro { font-size: 1.159rem; line-height: 1.166; }
-.story .hold { font-size: 1.364rem; font-weight: calc(550 + var(--heavier)); letter-spacing: -.4px; color: rgb(from var(--ink) r g b / 72%); }
+.story .hold { font-size: 1.364rem; font-weight: calc(550 + var(--heavier)); letter-spacing: -.4px; color: rgb(from var(--ink) r g b / 65%); }
+.versailles.night .story .hold { color: rgb(from var(--ink) r g b / 72%); }
 .story .to-say { font-size: 1.909rem; font-weight: calc(650 + var(--heavier)); letter-spacing: -.9px; color: var(--accent); }
 .story .it-was-you { font-size: 1.705rem; font-weight: calc(650 + var(--heavier)); letter-spacing: -.6px; }
 .story .it-opened { font-size: 1.023rem; line-height: 1.15; color: var(--strong); }
