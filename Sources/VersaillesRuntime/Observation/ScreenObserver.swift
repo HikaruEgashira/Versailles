@@ -1605,6 +1605,20 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         return !["search", "find", "filter", "pesquis", "busc", "procur", "filtr"].contains { hints.contains($0) }
     }
 
+    /// A picture that only fails is done without, and the tree goes on alone. A refused one is not: the screen is out of
+    /// reach, and the text read beside it must not go on either.
+    private static func pictureOrNone(
+        _ source: any ScreenSource, _ configuration: CaptureConfiguration
+    ) async throws -> ScreenFrame? {
+        do {
+            return try await source.capture(configuration)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {
+            return nil
+        }
+    }
+
     private func captureSnapshotBody(
         kind: ObservationMeasurementKind,
         operationStartedAt: ContinuousClock.Instant,
@@ -1634,7 +1648,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         let needsCapture = takesPicture && frameMonitorTask == nil
             && (latestFrame == nil || staleFrameSequence.map { $0 == latestFrameReceptionSequence } == true)
         let (screenSource, captureConfiguration) = (screenSource, configuration.captureConfiguration)
-        let picture = needsCapture ? Task { try? await screenSource.capture(captureConfiguration) } : nil
+        let picture = needsCapture ? Task { try await Self.pictureOrNone(screenSource, captureConfiguration) } : nil
         defer { picture?.cancel() }
         var query = query ?? configuration.snapshotQuery
         // A page is waited for in any case, and may be slow to read.
@@ -1668,10 +1682,10 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         if frame == nil, takesPicture, frameMonitorTask == nil {
             // What was in front when it was taken must be the application of the tree, as for a frame that arrived by
             // itself. Not known: it is taken again, now that the tree says whose it is.
-            if frontAtStart != .unknown, let taken = await picture?.value {
+            if frontAtStart != .unknown, let taken = try await picture?.value {
                 (frame, frameFront) = (taken, frontAtStart)
             } else {
-                frame = try? await screenSource.capture(configuration.captureConfiguration)
+                frame = try await Self.pictureOrNone(screenSource, configuration.captureConfiguration)
                 frameFront = nil
             }
         }

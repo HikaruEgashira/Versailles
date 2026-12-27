@@ -76,6 +76,7 @@ private final class ListWindow: Observer, MenuCommandPressing, @unchecked Sendab
     var chosenOutOfSight: Int?
     /// What happens in it while its menu is read.
     var duringTheMenu: ((ListWindow) -> Void)?
+    var menuRefusal: ScreenOutOfReach?
     /// As the Finder in a list: the name is in a field, which the reading hides, and the line is called after the date beside it.
     var namesAreFields = false
     /// As the Finder: every cell claims the focus, those of the places on the left first.
@@ -225,8 +226,9 @@ private final class ListWindow: Observer, MenuCommandPressing, @unchecked Sendab
         draw()
     }
 
-    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
-        lock.withLock {
+    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
+        if let reason = lock.withLock({ menuRefusal }) { throw reason }
+        return lock.withLock {
             duringTheMenu?(self)
             guard app == reader.app, let command = menu.first(where: { shown in titles.contains { ScreenIntentResolver.normalizedName($0) == ScreenIntentResolver.normalizedName(shown) } }) else {
                 return .notPressed
@@ -569,6 +571,16 @@ struct ItemDeletionTests {
             #expect(window.ways == ["menu \(menu)"], "\(said)")
             #expect(await session.questions == [])
         }
+    }
+
+    @Test("a menu refused for the screen ends the request for that reason", arguments: ScreenOutOfReach.allCases)
+    func theMenuIsRefusedForTheScreen(_ reason: ScreenOutOfReach) async {
+        let window = ListWindow(ListWindow.reminders, [.init(title: "Um"), .init(title: "Dois")], chosen: ["Dois"])
+        (window.menu, window.isInTheText, window.menuRefusal) = (["Apagar"], false, reason)
+        let session = Session(window)
+        await session.say("joga fora esse lembrete")
+        #expect(window.deleted == [] && window.ways == [])
+        #expect(await session.said == reason.message())
     }
 
     @Test("with the cursor in the text, a bare \"Apagar\" of the menu is about the text")

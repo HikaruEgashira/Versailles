@@ -64,6 +64,8 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
     private let environment: [String: String]
     private let workingDirectory: URL
     private let isRiskAccepted: @Sendable () -> Bool
+    /// Throws when nothing may be sent now. It is not sent by HTTP, so no transport can hold it back.
+    private let beforeRequest: @Sendable () throws -> Void
 
     /// `isRiskAccepted` is asked before every request and warm-up: without the person's acceptance nothing runs.
     public init(
@@ -72,7 +74,8 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
         pool: ClaudeCodeProcessPool = .shared,
         discovery: ClaudeCodeDiscovery = ClaudeCodeDiscovery(),
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        workingDirectory: URL = ClaudeCodeGenerator.defaultWorkingDirectory
+        workingDirectory: URL = ClaudeCodeGenerator.defaultWorkingDirectory,
+        beforeRequest: @escaping @Sendable () throws -> Void = {}
     ) {
         self.configuration = configuration
         self.isRiskAccepted = isRiskAccepted
@@ -80,6 +83,7 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
         self.discovery = discovery
         self.environment = environment
         self.workingDirectory = workingDirectory
+        self.beforeRequest = beforeRequest
     }
 
     /// An empty folder of the app's own, so no project file around the app is ever in reach of the child.
@@ -95,6 +99,8 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
         guard isRiskAccepted() else { return }
         let model = configuration.model
         let executable = configuration.executable
+        // A warm process is a process too.
+        guard (try? beforeRequest()) != nil else { return }
         await pool.prepareLast { launch in
             Self.model(of: launch) == model && (executable == nil || launch.executable == executable)
         }
@@ -107,9 +113,12 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
         let environment = environment
         let workingDirectory = workingDirectory
         let isRiskAccepted = isRiskAccepted
+        let beforeRequest = beforeRequest
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    // First of all: while it refuses nothing runs, the search for the program included.
+                    try beforeRequest()
                     guard isRiskAccepted() else { throw ClaudeCodeError.riskNotAccepted }
                     let model = request.modelOverride ?? configuration.model
                     guard Self.isValidModel(model) else { throw ClaudeCodeError.requestRejected }
@@ -124,7 +133,8 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
                         workingDirectory: workingDirectory
                     )
                     try Task.checkCancellation()
-                    let (handle, _) = try await pool.checkout(launch)
+                    // Asked again by the pool: finding the program takes a moment.
+                    let (handle, _) = try await pool.checkout(launch, mayLaunch: beforeRequest)
                     var reopen = true
                     do {
                         try await Self.run(
@@ -136,10 +146,11 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
                         if let error = error as? ClaudeCodeError, error == .signInRequired || error == .usageLimitReached {
                             reopen = false
                         }
-                        await pool.finished(handle, launch: launch, reopen: reopen && !Task.isCancelled)
+                        let mayReopen = reopen && !Task.isCancelled && (try? beforeRequest()) != nil
+                        await pool.finished(handle, launch: launch, reopen: mayReopen)
                         throw error
                     }
-                    await pool.finished(handle, launch: launch)
+                    await pool.finished(handle, launch: launch, reopen: (try? beforeRequest()) != nil)
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish(throwing: VersaillesError.cancelled)

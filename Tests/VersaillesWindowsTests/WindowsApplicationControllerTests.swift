@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesRuntime
+import WinSDK
 @testable import VersaillesWindows
 
 @Suite("WindowsApplicationController name validation")
@@ -44,6 +46,36 @@ struct WindowsApplicationURLOpenTests {
                 Issue.record("expected VersaillesError for \(raw), got \(error)")
             }
         }
+    }
+}
+
+@Suite("WindowsApplicationController with the screen out of reach")
+struct WindowsApplicationCoveredScreenTests {
+    @Test("nothing is opened, and the reason arrives", arguments: ScreenOutOfReach.allCases)
+    func nothingOpens(_ reason: ScreenOutOfReach) async {
+        let controller = WindowsApplicationController(checkScreen: { throw reason })
+        await #expect(throws: reason) { try await controller.open(url: URL(string: "https://example.com")!) }
+        await #expect(throws: reason) { _ = try await controller.open(application: "notepad") }
+    }
+}
+
+@Suite("Bringing a window forward while the screen goes out of reach")
+struct WindowsBringForwardCoveredScreenTests {
+    /// The first try does not get the window there and the screen is locked: there is no second one, whether Windows
+    /// took the first request, and it was waited for, or not.
+    @Test(arguments: [true, false])
+    func theSecondTryDoesNotGo(firstIsTaken: Bool) async throws {
+        let tries = Locked<[Bool]>([]), covered = Locked(false)
+        let window = try #require(HWND(bitPattern: 1))
+        let isThere = await WindowsApplicationController.bringForward(
+            window, isInReach: { !covered.value },
+            ask: { _, isSecondTry in
+                tries.update { $0.append(isSecondTry) }
+                covered.value = true
+                return firstIsTaken
+            },
+            hasTheKeys: { _ in false }, pause: {})
+        #expect(!isThere && tries.value == [false])
     }
 }
 

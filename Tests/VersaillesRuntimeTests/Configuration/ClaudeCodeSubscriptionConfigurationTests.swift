@@ -12,6 +12,7 @@ private final class ScriptedClaude: ClaudeCodeLauncher, ClaudeCodeCommandRunner,
     let loggedIn: Bool
     private let lock = NSLock()
     private(set) var launches = 0
+    var onLaunch: (@Sendable () -> Void)?
 
     init(lines: [String], loggedIn: Bool = true) {
         self.lines = lines
@@ -20,6 +21,7 @@ private final class ScriptedClaude: ClaudeCodeLauncher, ClaudeCodeCommandRunner,
 
     func launch(_ launch: ClaudeCodeLaunch) throws -> any ClaudeCodeProcessHandle {
         lock.withLock { launches += 1 }
+        onLaunch?()
         return Handle(lines: lines)
     }
 
@@ -52,6 +54,18 @@ private final class ScriptedClaude: ClaudeCodeLauncher, ClaudeCodeCommandRunner,
             lock.withLock { running = false }
             continuation.finish()
         }
+    }
+}
+
+private final class Held<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: Value
+
+    init(_ value: Value) { held = value }
+
+    var value: Value {
+        get { lock.withLock { held } }
+        set { lock.withLock { held = newValue } }
     }
 }
 
@@ -98,13 +112,17 @@ final class ClaudeCodeSubscriptionConfigurationTests {
         )
     }
 
-    private func claudeGenerator(_ claude: ScriptedClaude, accepted: Bool) -> ClaudeCodeGenerator {
+    private func claudeGenerator(
+        _ claude: ScriptedClaude, accepted: Bool, pool: ClaudeCodeProcessPool? = nil,
+        beforeRequest: @escaping @Sendable () throws -> Void = {}
+    ) -> ClaudeCodeGenerator {
         let consent = consent(accepted: accepted)
         return ClaudeCodeGenerator(
             configuration: .init(executable: URL(fileURLWithPath: Self.executable)),
             isRiskAccepted: { consent.isAccepted },
-            pool: ClaudeCodeProcessPool(launcher: claude, keepsWarm: false),
-            environment: ["PATH": "/usr/bin"]
+            pool: pool ?? ClaudeCodeProcessPool(launcher: claude, keepsWarm: false),
+            environment: ["PATH": "/usr/bin"],
+            beforeRequest: beforeRequest
         )
     }
 
@@ -189,6 +207,51 @@ final class ClaudeCodeSubscriptionConfigurationTests {
         let generator = try #require(await built.registry.generatorProvider())
         #expect(generator is ClaudeCodeGenerator)
         #expect(generator.displayName == appText("Claude (sua assinatura)", "Claude (your subscription)"))
+    }
+
+    @Test func nothingRunsWhileTheScreenIsOutOfReach() async throws {
+        let claude = ScriptedClaude(lines: Self.answer), lookups = Held(0)
+        let factory = ProviderFactory(
+            secretStore: InMemorySecretStore(), transport: MockHTTPTransport(),
+            claudeCodeConsent: consent(accepted: true),
+            claudeCodePool: ClaudeCodeProcessPool(launcher: claude, keepsWarm: false),
+            // The search for the program is the test's own, so that no machine decides the result.
+            claudeCodeDiscovery: ClaudeCodeDiscovery(environment: Self.home, runner: claude, isExecutable: { _ in
+                lookups.value += 1
+                return false
+            }),
+            screenOutOfReach: { .locked }
+        )
+        let built = await factory.build(configuration: ProvidersConfiguration(providers: [.claudeCodeSubscription()]))
+        let generator = try #require(await built.registry.generatorProvider())
+
+        await #expect(throws: ScreenOutOfReach.locked) { try await text(generator.generate(Self.request)) }
+        #expect(lookups.value == 0, "not even the program is looked for")
+        #expect(claude.launches == 0)
+    }
+
+    @Test func noProcessWaitsForARequestWhileTheScreenIsOutOfReach() async throws {
+        let claude = ScriptedClaude(lines: Self.answer), isLocked = Held(false)
+        let pool = ClaudeCodeProcessPool(launcher: claude)
+        let generator = claudeGenerator(claude, accepted: true, pool: pool) { if isLocked.value { throw ScreenOutOfReach.locked } }
+
+        #expect(try await text(generator.generate(Self.request)) != "")
+        #expect(claude.launches == 2, "the request's own and the one that waits for the next")
+        isLocked.value = true
+        await pool.closeAll()
+        await generator.warmUp()
+        #expect(claude.launches == 2)
+    }
+
+    @Test func aScreenThatLocksDuringARequestLeavesNoProcessWaiting() async throws {
+        let claude = ScriptedClaude(lines: Self.answer), isLocked = Held(false)
+        claude.onLaunch = { isLocked.value = true }
+        let generator = claudeGenerator(claude, accepted: true, pool: ClaudeCodeProcessPool(launcher: claude)) {
+            if isLocked.value { throw ScreenOutOfReach.locked }
+        }
+
+        _ = try await text(generator.generate(Self.request))
+        #expect(claude.launches == 1)
     }
 
     // MARK: - Retry on the next text model

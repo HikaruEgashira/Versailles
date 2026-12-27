@@ -59,11 +59,13 @@ public final class SessionPresence {
             return windows(session: locked, desktop: versailles_win_desktop_locked(), onScreen: onScreen != 0)
         }
 
-        /// Only a screen known to be locked is an absence, which nothing but the unlock takes back. When neither
-        /// source answers, the check before each click, key and picture refuses instead, and asks again every time.
+        /// Only a lock the session itself reports is an absence, which nothing but the unlock takes back. A separate
+        /// desktop that can be read (a screen saver, a password manager's own) is never announced as gone, so it only
+        /// bars acting: the check before each click, key and picture refuses while it is there, and asks again every
+        /// time, as it does when neither source answers.
         static func windows(session: Int32, desktop: Int32, onScreen: Bool) -> Facts {
             let lock = WindowsScreenLock.decide(session: { session }, desktop: { desktop })
-            return Facts(locked: lock.decision == .locked, onScreen: onScreen, displayAsleep: false)
+            return Facts(locked: lock.session == .locked, onScreen: onScreen, displayAsleep: false)
         }
         #endif
     }

@@ -66,8 +66,14 @@ private actor ChainScreens: Observer {
 
 /// The real router with no model; what is asked of one is kept.
 private actor Router: TurnRouter, ScreenlessRouting, LeftoverRouting {
-    private let engine = TurnRouterEngine()
+    private let engine: TurnRouterEngine
     private(set) var askedModel: [String] = []
+
+    init(menu: (any MenuCommandPressing)? = nil) {
+        var engine = TurnRouterEngine()
+        engine.menuCommand = menu
+        self.engine = engine
+    }
 
     nonisolated func screenNeed(_ transcript: Transcript, context: RoutingContext) -> ScreenNeed {
         engine.screenNeed(transcript, context: context)
@@ -84,6 +90,15 @@ private actor Router: TurnRouter, ScreenlessRouting, LeftoverRouting {
     ) async throws -> AsyncThrowingStream<PlannedStep, Error>? {
         askedModel.append(transcript.text)
         return makePlannedStream([.control(.cannot("nada"))])
+    }
+}
+
+/// A menu that cannot be pressed because of the screen.
+private struct CoveredMenu: MenuCommandPressing {
+    let reason: ScreenOutOfReach
+
+    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
+        throw reason
     }
 }
 
@@ -114,10 +129,12 @@ private final class ShortWaits: @unchecked Sendable {
 private struct Session {
     let coordinator: SessionCoordinator
     let observer: ChainScreens
-    let router = Router()
+    let router: Router
     let executor: FakeStepExecutor
 
-    init(_ screens: [AccessibilitySnapshot]) {
+    init(_ screens: [AccessibilitySnapshot], menu: (any MenuCommandPressing)? = nil) {
+        let router = Router(menu: menu)
+        self.router = router
         let observer = ChainScreens(screens)
         let executor = FakeStepExecutor(customHandler: { step in
             if case .openURL = step.action { await observer.open() }
@@ -197,6 +214,17 @@ struct SearchThenOrderTests {
 
         #expect(await session.done == [opening, "click a1", "key"])
         #expect(await session.router.askedModel == [])
+    }
+
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func aMenuRefusedForTheScreenInWhatIsLeftIsNotHandedToTheModel(_ reason: ScreenOutOfReach) async {
+        let session = Session([found], menu: CoveredMenu(reason: reason))
+
+        await session.say("entra no youtube, pesquisa gatos e coloca em tela cheia")
+
+        #expect(await session.done == [opening])
+        #expect(await session.router.askedModel == [])
+        #expect(await session.coordinator.state == .interrupted)
     }
 
     /// A fourth part, with no local way or not even read as an order, goes to the model: never into the search.

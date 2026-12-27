@@ -255,9 +255,9 @@ extension WindowPlace {
     /// keyboard's own arrows, and macOS may take them for Control and an arrow, which leave for another desktop. So the item of the Window menu is
     /// pressed, and where the application or this macOS has none, or it is greyed, the window itself is moved. False when that failed too.
     /// A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
-    func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
+    func place(_ app: AppRef, by menu: any MenuCommandPressing) async throws -> Bool {
         guard await menu.mayPlaceWindow(of: app) else { return false }
-        if await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
+        if try await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }

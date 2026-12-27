@@ -29,6 +29,7 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
         var snapshots: [AccessibilitySnapshot]
         var frontmost: AppRef?
         var actions: [RecordedAccessibilityAction] = []
+        var changeRefusal: (any Error)?
         var selectable: Set<ElementID> = []
         var queries: [AccessibilityQuery] = []
         var announcesChanges: Bool?
@@ -230,6 +231,11 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
         }
     }
 
+    /// Makes every change (press, value, selection, focus) throw `error`, with nothing changed or recorded.
+    public func refuseChanges(with error: any Error) {
+        state.withValue { $0.changeRefusal = error }
+    }
+
     public func perform(_ actionName: String, on element: ElementID) async throws {
         try record(.init(kind: .perform, element: element, value: actionName), element: element)
     }
@@ -246,6 +252,7 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
 
     /// Marks the element selected in every scripted snapshot, and its siblings not, as a single-selection list.
     public func select(_ element: ElementID) async throws {
+        if let refusal = state.withValue({ $0.changeRefusal }) { throw refusal }
         guard state.withValue({ $0.selectable.contains(element) }) else {
             throw VersaillesError.unsupported("Element \(element.rawValue) cannot be selected")
         }
@@ -296,6 +303,7 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
 
     private func record(_ action: RecordedAccessibilityAction, element: ElementID) throws {
         try state.withValue { value in
+            if let refusal = value.changeRefusal { throw refusal }
             var matchedElement: ScreenElement?
             for snapshot in value.snapshots {
                 if let match = snapshot.elements.first(where: { $0.id == element }) {

@@ -153,7 +153,7 @@ public struct TabSearch: Sendable {
         // Already open: pressing the item again would close it. What is typed there is replaced.
         let wasOpen = before.map(Self.isSearchField) ?? false
         if !wasOpen {
-            let pressed = await menu.pressMenuItem(titledAnyOf: Self.titles, in: app, timeout: Self.menuTimeout)
+            let pressed = try await menu.pressMenuItem(titledAnyOf: Self.titles, in: app, timeout: Self.menuTimeout)
             guard pressed != .notPressed else { return .noMenu }
         }
 

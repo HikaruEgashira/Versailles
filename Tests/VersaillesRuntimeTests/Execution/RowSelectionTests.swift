@@ -95,6 +95,21 @@ struct RowSelectionTests {
         #expect(live?.isSelected == true)
     }
 
+    /// The row is already selected and the screen is covered: what was there before is not the result of this click.
+    @Test func aSelectionRefusedForTheScreenIsNotTakenAsDone() async {
+        let reader = FakeAccessibilityReader(snapshots: [notesList()], frontmost: notes)
+        reader.refuseChanges(with: ScreenOutOfReach.locked)
+        let input = FakeInputDriver()
+        let selected = notesList().elements.first { $0.id == otherRowID }
+
+        let result = await executor(reader: reader, input: input, log: FakeLogSink()).executeStep(
+            step(.click(target: .element(otherRowID), button: .left, count: 1)), approvedTarget: selected
+        )
+
+        #expect(result.outOfReach == .locked && !result.effectApplied)
+        #expect(input.recordedPrimitives().isEmpty)
+    }
+
     /// The app lets nothing be selected: the real click goes to the centre of the row's own frame.
     @Test func aRowThatCannotBeSelectedIsClickedAtTheCentreOfItsFrame() async {
         let reader = FakeAccessibilityReader(snapshots: [notesList(texts: false)], frontmost: notes)
