@@ -6182,9 +6182,10 @@ public actor SessionCoordinator {
         // What the words ask, part by part, when the grammar reads all of it: seen done, no round is asked only to hear so.
         let parts = onlyAnswer == nil && soundBefore == nil ? (dependencies.router as? any RequestReading)?.seenDone(transcript) : nil
         // What the player in front is left at, held against it whoever pressed what.
-        let heardBefore = PlayerGoal.order(in: transcript) == nil ? nil : await dependencies.mediaPlayback?.isAudioPlaying()
+        let playerOrder = PlayerGoal.order(in: transcript)
+        let heardBefore = playerOrder == nil ? nil : await dependencies.mediaPlayback?.isAudioPlaying()
         var playerGoal = onlyAnswer == nil ? PlayerGoal(
-            transcript, on: currentObservation?.snapshot, heard: heardBefore, position: turnMediaPosition, at: timeSource.now()) : nil
+            transcript, order: playerOrder, on: currentObservation?.snapshot, heard: heardBefore, position: turnMediaPosition, at: timeSource.now()) : nil
         var pressesForNothing = 0
         // What was asked for was pressed, and the screen changed with it.
         var isOpen = turnPressOpened

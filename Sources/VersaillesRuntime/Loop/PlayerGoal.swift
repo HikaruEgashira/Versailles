@@ -47,7 +47,9 @@ struct PlayerGoal: Sendable {
     /// The button that `transcript`, a play, a pause or a full screen and nothing else, was answered with. Nil for any other step.
     init?(_ transcript: Transcript, pressed action: Action, on snapshot: AccessibilitySnapshot?, at now: ContinuousClock.Instant) {
         guard case let .performElementAction(id, _) = action, let button = snapshot?.elements.first(where: { $0.id == id }), let frame = button.frame else { return nil }
-        if case let .fullScreen(enter)? = Self.order(in: transcript)?.intent, VideosOnScreen.does(button, enter ? .fullScreen : .leavingFullScreen) {
+        // The words are read for it only on a button of full screen: the reading runs the whole grammar.
+        if VideosOnScreen.does(button, .fullScreen) || VideosOnScreen.does(button, .leavingFullScreen),
+           case let .fullScreen(enter)? = Self.order(in: transcript)?.intent, VideosOnScreen.does(button, enter ? .fullScreen : .leavingFullScreen) {
             (end, place, isPressed, since) = (.fullScreen(enter), frame, true, now)
             return
         }
@@ -59,9 +61,10 @@ struct PlayerGoal: Sendable {
 
     /// What the words leave the player in front at, or the last of their parts does ("abre o vídeo … e pausa"). Nil when they name what is heard, which may
     /// be no player of the screen, and for a bare "pausa" with nothing `heard`: whoever took it chose what to stop.
-    /// `position`: where the media is, when the bar is known to be behind.
-    init?(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, heard: Bool?, position: Int? = nil, at now: ContinuousClock.Instant) {
-        guard let order = Self.order(in: transcript) else { return nil }
+    /// `order`: what `order(in:)` read in `transcript`, read once by whoever asks. `position`: where the media is, when the bar is known to be behind.
+    init?(_ transcript: Transcript, order: (intent: ScreenIntent, isAll: Bool)?, on snapshot: AccessibilitySnapshot?, heard: Bool?, position: Int? = nil,
+          at now: ContinuousClock.Instant) {
+        guard let order else { return nil }
         (since, self.heard) = (now, heard)
         switch order.intent {
         case let .media(command) where command == .play || command == .pause:
