@@ -1,0 +1,106 @@
+diff --git a/Sources/VersaillesRuntime/Loop/SessionCoordinator.swift b/Sources/VersaillesRuntime/Loop/SessionCoordinator.swift
+index 900775d5..e8dad036 100644
+--- a/Sources/VersaillesRuntime/Loop/SessionCoordinator.swift
++++ b/Sources/VersaillesRuntime/Loop/SessionCoordinator.swift
+@@ -5958,21 +5958,23 @@ public actor SessionCoordinator {
+         observationLacksPicture = true
+     }
+ 
++    /// What was just read, taken as the screen in hand while the turn goes on.
++    private func keep(_ now: ObservationUpdate?, generation: UInt64) {
++        guard let now, canContinueGeneration(generation) else { return }
++        currentObservation = now
++        observationLacksPicture = true
++    }
++
+     /// Stops the player of the page that just opened, by its own button, brought up when it is away. Says so when it was stopped already. False
+     /// when the turn ended here.
+     private func pauses(
+         isPlaying: Bool, wasSilent: Bool, _ transcript: Transcript, turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
+     ) async -> Bool {
+-        func look(_ now: ObservationUpdate?) {
+-            guard let now, canContinueGeneration(generation) else { return }
+-            currentObservation = now
+-            observationLacksPicture = true
+-        }
+-        look(await treeAsItIs())
+-        var goal = PlayerGoal(.stopped, at: timeSource.now())
+-        if isPlaying, currentObservation.map({ goal.reading(on: $0.snapshot, at: timeSource.now()) }) == .so {
++        keep(await treeAsItIs(), generation: generation)
++        let goal = PlayerGoal(.stopped, at: timeSource.now())
++        if isPlaying, let held = currentObservation, goal.reading(on: held.snapshot, at: timeSource.now()) == .so {
+             // It started, and its button may be a moment late.
+-            look(try? await reobserveForLoop(after: .wait(milliseconds: 0), picture: false))
++            keep(try? await reobserveForLoop(after: .wait(milliseconds: 0), picture: false), generation: generation)
+         }
+         guard await isOnTheVideo(generation: generation) else { return false }
+         if let screen = currentObservation?.snapshot, goal.reading(on: screen, at: timeSource.now()) == .untold,
+@@ -5984,29 +5986,8 @@ public actor SessionCoordinator {
+         }
+         guard let screen = currentObservation?.snapshot else { return true }
+         if goal.reading(on: screen, at: timeSource.now()) == .notSo {
+-            // Its button may have one name for good: pressed with nothing else that says it plays, it would start it.
+-            let sound = await dependencies.mediaPlayback?.isAudioPlaying()
+-            if !wasSilent || sound != true {
+-                let started = await self.look(for: PlayerGoal(.playing, heard: sound, isNameProof: false, at: timeSource.now()), generation: generation)
+-                guard await isOnTheVideo(generation: generation) else { return false }
+-                guard started == .so else {
+-                    await tellMissed(goal, isKnown: false, generation: generation)
+-                    return false
+-                }
+-            }
+-            guard let screen = currentObservation?.snapshot, let action = goal.action(on: screen, at: timeSource.now()) else {
+-                await tellMissed(goal, isKnown: false, generation: generation)
+-                return false
+-            }
+-            goal.press(goal.button(on: screen), heard: await dependencies.mediaPlayback?.isAudioPlaying())
+-            var press = step(on: action, origin: .fastPath)
+-            press.movesThePlayer = ScreenIntentResolver.movesThePlayer(action, for: .media(.pause), on: screen)
+-            turnOpenedVideo?.isActedOn = true
+-            let pressed = await runSingleStep(
+-                press, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation, reobserveAfter: false, picture: false)
+-            guard await goesOn(after: pressed, generation: generation) else { return false }
+-            var asked: PlayerGoal? = goal
+-            return await sees(&asked, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) != nil
++            return await pressesItsButton(
++                goal, wasSilent: wasSilent, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
+         }
+         if isPlaying {
+             // It shows no button of its own. When it is all that is heard, the key reaches it. A button that still says it is stopped is in doubt:
+@@ -6034,6 +6015,36 @@ public actor SessionCoordinator {
+         return canContinueGeneration(generation)
+     }
+ 
++    /// The player stands as not stopped: its own button is pressed. False when the turn ended here.
++    private func pressesItsButton(
++        _ stopping: PlayerGoal, wasSilent: Bool, turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
++    ) async -> Bool {
++        var goal = stopping
++        // Its button may have one name for good: pressed with nothing else that says it plays, it would start it.
++        let sound = await dependencies.mediaPlayback?.isAudioPlaying()
++        if !wasSilent || sound != true {
++            let started = await self.look(for: PlayerGoal(.playing, heard: sound, isNameProof: false, at: timeSource.now()), generation: generation)
++            guard await isOnTheVideo(generation: generation) else { return false }
++            guard started == .so else {
++                await tellMissed(goal, isKnown: false, generation: generation)
++                return false
++            }
++        }
++        guard let screen = currentObservation?.snapshot, let action = goal.action(on: screen, at: timeSource.now()) else {
++            await tellMissed(goal, isKnown: false, generation: generation)
++            return false
++        }
++        goal.press(goal.button(on: screen), heard: await dependencies.mediaPlayback?.isAudioPlaying())
++        var press = step(on: action, origin: .fastPath)
++        press.movesThePlayer = ScreenIntentResolver.movesThePlayer(action, for: .media(.pause), on: screen)
++        turnOpenedVideo?.isActedOn = true
++        let pressed = await runSingleStep(
++            press, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation, reobserveAfter: false, picture: false)
++        guard await goesOn(after: pressed, generation: generation) else { return false }
++        var asked: PlayerGoal? = goal
++        return await sees(&asked, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) != nil
++    }
++
+     /// The router's own steps for words that need no model, on the screen in hand; nil when they do.
+     private func localSteps(for transcript: Transcript) async throws(ScreenOutOfReach) -> [ActionStep]? {
+         guard let local = dependencies.router as? any LeftoverRouting, local.hasLocalPath(transcript) else { return nil }

@@ -1,0 +1,70 @@
+name: CI
+# Proof only: which form of one function the release compiler of Windows accepts. Never merged.
+on:
+  push:
+    branches: ['proof/win2-release']
+permissions:
+  contents: read
+jobs:
+  release:
+    name: Release build ${{ matrix.v }}
+    runs-on: windows-2022
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [A, B, C, D, E]
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The variant
+        shell: bash
+        run: if [ -s proof/rel/${{ matrix.v }}.patch ]; then git apply -v proof/rel/${{ matrix.v }}.patch; git diff --stat; fi
+      - name: Install Swift 6.4.4
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\swift.exe"
+          curl.exe -sSfL --retry 3 -o $installer https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe
+          if ((Get-FileHash $installer).Hash -ne 'ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525') { throw 'This is not the Swift installer this job expects.' }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          exit (Start-Process $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru).ExitCode
+      - name: The target
+        run: scripts\build-windows.cmd build --build-system native -c release --target VersaillesRuntime ${{ matrix.v == 'E' && '-Xswiftc -gnone' || '' }}
+      - name: The product
+        run: scripts\build-windows.cmd build --build-system native -c release --product VersaillesWinApp -Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup ${{ matrix.v == 'E' && '-Xswiftc -gnone' || '' }}
+  pages:
+    name: Settings pages
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Swift 6.4.4
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\swift.exe"
+          curl.exe -sSfL --retry 3 -o $installer https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe
+          if ((Get-FileHash $installer).Hash -ne 'ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525') { throw 'This is not the Swift installer this job expects.' }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          exit (Start-Process $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru).ExitCode
+      - name: Build all targets
+        run: scripts\build-windows.cmd build --build-system native --build-tests -j 2
+      - name: Take them
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $env:VERSAILLES_PHOTOS = "$env:RUNNER_TEMP\photos"
+          New-Item -ItemType Directory $env:VERSAILLES_PHOTOS -Force | Out-Null
+          New-Item -ItemType File "$env:VERSAILLES_PHOTOS\fotografar" -Force | Out-Null
+          scripts\build-windows.cmd test --build-system native --skip-build --filter folhasPaginas
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pages
+          path: ${{ runner.temp }}\photos\folhas
+          retention-days: 3

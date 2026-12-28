@@ -605,9 +605,9 @@ import WinSDK
 
 /// Real-window tests for the seven-step welcome guide (must live in `WindowsPillTests` so only one `WindowsUIHost` runs at a time).
 extension WindowsPillTests {
-    private typealias WelcomeSnapshot = (name: String, lines: [SettingsLine])
+    typealias WelcomeSnapshot = (name: String, lines: [SettingsLine])
 
-    private func welcomeSnapshots(_ language: String) async throws -> [WelcomeSnapshot] {
+    func welcomeSnapshots(_ language: String) async throws -> [WelcomeSnapshot] {
         var result: [WelcomeSnapshot] = []
         let pc16 = HardwareInfo(chip: "Intel Core i5", architecture: "x86_64", physicalMemoryBytes: 16 * 1_073_741_824,
                                 hasNeuralEngine: false, osName: "Windows", osVersion: OSVersion(major: 10, minor: 0, patch: 26_100))

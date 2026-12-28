@@ -1,0 +1,35 @@
+diff --git a/Sources/VersaillesRuntime/Loop/SessionCoordinator.swift b/Sources/VersaillesRuntime/Loop/SessionCoordinator.swift
+index 900775d5..06e8d8f4 100644
+--- a/Sources/VersaillesRuntime/Loop/SessionCoordinator.swift
++++ b/Sources/VersaillesRuntime/Loop/SessionCoordinator.swift
+@@ -5958,21 +5958,23 @@ public actor SessionCoordinator {
+         observationLacksPicture = true
+     }
+ 
++    /// What was just read, taken as the screen in hand while the turn goes on.
++    private func keep(_ now: ObservationUpdate?, generation: UInt64) {
++        guard let now, canContinueGeneration(generation) else { return }
++        currentObservation = now
++        observationLacksPicture = true
++    }
++
+     /// Stops the player of the page that just opened, by its own button, brought up when it is away. Says so when it was stopped already. False
+     /// when the turn ended here.
+     private func pauses(
+         isPlaying: Bool, wasSilent: Bool, _ transcript: Transcript, turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
+     ) async -> Bool {
+-        func look(_ now: ObservationUpdate?) {
+-            guard let now, canContinueGeneration(generation) else { return }
+-            currentObservation = now
+-            observationLacksPicture = true
+-        }
+-        look(await treeAsItIs())
++        keep(await treeAsItIs(), generation: generation)
+         var goal = PlayerGoal(.stopped, at: timeSource.now())
+         if isPlaying, currentObservation.map({ goal.reading(on: $0.snapshot, at: timeSource.now()) }) == .so {
+             // It started, and its button may be a moment late.
+-            look(try? await reobserveForLoop(after: .wait(milliseconds: 0), picture: false))
++            keep(try? await reobserveForLoop(after: .wait(milliseconds: 0), picture: false), generation: generation)
+         }
+         guard await isOnTheVideo(generation: generation) else { return false }
+         if let screen = currentObservation?.snapshot, goal.reading(on: screen, at: timeSource.now()) == .untold,
