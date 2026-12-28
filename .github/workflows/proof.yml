@@ -1,0 +1,64 @@
+name: CI
+# Proof only: the Windows release, the way back from a broken version and the settings pages. Never merged.
+on:
+  push:
+    branches: ['proof/win2-frozen3']
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  back:
+    name: A broken version brings the old one back
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3]
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: proof
+      - run: Copy-Item proof\vigia.ps1 "$env:RUNNER_TEMP\vigia.ps1"
+        shell: pwsh
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Install Swift 6.4.4 and Inno Setup
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\swift.exe"
+          curl.exe -sSfL --retry 3 -o $installer https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe
+          if ((Get-FileHash $installer).Hash -ne 'ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525') { throw 'This is not the Swift installer this job expects.' }
+          $code = (Start-Process $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru).ExitCode
+          if ($code) { exit $code }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y | Select-Object -Last 3 }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Build the app
+        run: scripts\build-windows.cmd build --build-system native --product VersaillesWinApp -j 4
+      - name: Make the test installers
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\tests\installer-windows.ps1 -Prepare -Folder "$env:RUNNER_TEMP\proof"
+          exit $LASTEXITCODE
+      - name: Try them, with the broken one that has to bring the old one back
+        shell: powershell
+        timeout-minutes: 15
+        env:
+          STATUS_TOKEN: ${{ github.token }}
+          CONTEXT: frozen-${{ matrix.run }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\vigia.ps1" -Folder "$env:RUNNER_TEMP\proof"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-${{ matrix.run }}
+          path: |
+            ${{ runner.temp }}\proof\pictures
+            ${{ runner.temp }}\proof\*.log
+            ${{ runner.temp }}\proof\hang
+          retention-days: 3
