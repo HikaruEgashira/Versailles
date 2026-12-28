@@ -267,6 +267,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var executor: (any StepExecutor)?
         var applications: (any ApplicationController)?
         var gate: (any StepGate)?
+        /// How long a question waits, on a computer too busy for the app's own time.
+        var questionWaits: Duration?
         var controls: SystemControls?
         /// In front of the app's own.
         var router: (@Sendable (any TurnRouter) -> any TurnRouter)?
@@ -611,6 +613,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         // Only moving the mouse does not stop it: a click, a key and Esc twice still do.
         var configuration = SessionCoordinatorConfiguration(interruptOnMouseMove: false, defaultLocale: Self.speechLocale(), silentMode: silentMode)
         connectVoice(to: &configuration)
+        if let wait = test.questionWaits { configuration.confirmationTimeout = wait }
         return configuration
     }
 

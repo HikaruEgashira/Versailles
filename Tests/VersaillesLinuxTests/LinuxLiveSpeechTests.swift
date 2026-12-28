@@ -124,6 +124,8 @@ private final class UnansweredOverlay: Overlay {
             assembly.voiceSession.opensWithin(.seconds(60))
             assembly.voiceModels = bench.voice
             assembly.test = .init(observer: EditorInFront(), executor: hands, applications: programs, gate: asks.map { AsksFirst(limit: $0) }, recognizer: writer)
+            // For as long as asked: the app's own 15 s is the clock of this computer, and a busy one takes longer to feed the answer.
+            assembly.test.questionWaits = asks.map { .seconds($0) }
             if let takenForTalk { assembly.test.router = { [said] in HearsTalk(base: $0, talk: takenForTalk, said: said) } }
             await assembly.setSilentMode(true)
             await assembly.start()
