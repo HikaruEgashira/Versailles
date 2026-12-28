@@ -960,6 +960,11 @@ public final class WakeController {
     }
 
     func called(_ activation: WakeActivation) async {
+        // Not read in time, it is asked again only of who saw the pill: over a sound, a film may have said the name.
+        if activation.isNotUnderstood, !showsCall {
+            requestRunning = true
+            return finishRequest(madeRequest: false)
+        }
         if await !opens(activation) { notCalling() }
         showsCall = false
         // Of the name alone, and of a call that goes on, the microphone of the request hears the rest, and judges all of it.

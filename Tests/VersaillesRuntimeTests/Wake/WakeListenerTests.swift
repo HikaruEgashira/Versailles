@@ -102,6 +102,8 @@ final class FakeWakeSession: SpeechToTextSession, @unchecked Sendable {
     let cancelled = Box(false)
     /// It closes its input and goes away only when this is false.
     let isSlow = Box(false)
+    /// Its input is closed, and it has not read all of it while this is true.
+    let isReading = Box(false)
     let transcripts: AsyncThrowingStream<Transcript, Error>
     private let texts = WatchedStream<Transcript>()
 
@@ -111,6 +113,7 @@ final class FakeWakeSession: SpeechToTextSession, @unchecked Sendable {
     func finishInput() async throws {
         finished.value = true
         await untilItIsQuick()
+        if isReading.value { _ = await SignalWait.poll { !isReading.value } }
     }
     func cancel() async {
         cancelled.value = true
@@ -265,6 +268,33 @@ struct WakeListenerTests {
         session.say("Versailles, manda oi pra Ana", isFinal: true)
         #expect(await eventually { handler.activations.value.count == 1 })
         #expect(handler.activations.value.first?.soundWhileSaid == counts)
+        await listener.shutdown()
+    }
+
+    @Test("an end read late is waited for, and one not read in time is asked again", arguments: [true, false])
+    func aLateFinal(isRead: Bool) async throws {
+        let recognizer = FakeWakeRecognizer()
+        let listener = listener(recognizer: recognizer)
+        await listener.start()
+        #expect(await eventually { audio.isOpen })
+        let session = try #require(await speakUntilRecognizing(recognizer))
+        session.isReading.value = true
+        session.say("Versailles, abre", isFinal: false)
+        #expect(await eventually { handler.prepared.value.count == 1 })
+        #expect(await eventually { audio.send(level: 0.001); return session.finished.value })
+        clock.advance(by: .seconds(4))
+        await listener.tick()
+        #expect(handler.activations.value.isEmpty)
+        if isRead {
+            session.say("Versailles, abre a calculadora", isFinal: true)
+        } else {
+            clock.advance(by: .seconds(1))
+            await listener.tick()
+        }
+        #expect(await eventually { handler.activations.value.count == 1 })
+        #expect(handler.activations.value.first?.request == (isRead ? "abre a calculadora" : nil))
+        #expect(handler.activations.value.first?.isNotUnderstood == !isRead)
+        session.isReading.value = false
         await listener.shutdown()
     }
 

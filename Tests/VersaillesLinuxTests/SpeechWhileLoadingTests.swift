@@ -12,6 +12,8 @@ private final class SlowModel: @unchecked Sendable {
     static let voice: Int16 = 12_000, word = 6_400
     let gate = Gate()
     private let words: [String]
+    /// How long a reading takes, after the first ones that are quick: a busy computer, or a weak one.
+    let readingTakes = OSAllocatedUnfairLock(initialState: (quick: 0, each: Duration.zero))
     init(_ words: String = "Versailles abre a calculadora") { self.words = words.split(separator: " ").map(String.init) }
     private let state = OSAllocatedUnfairLock(initialState: (fails: false, loads: 0, unloads: 0))
     var loads: Int { state.withLock { $0.loads } }
@@ -20,13 +22,20 @@ private final class SlowModel: @unchecked Sendable {
 
     func engine(in folder: URL = URL(fileURLWithPath: "/nada"), keeps: Bool = true, idle: Duration = .seconds(60)) -> WindowsParakeet {
         let hooks = WindowsParakeet.Hooks(load: { [self] _, _, _ in
-            // Ten seconds each, for a computer that is busy with the other tests.
-            for _ in 0..<4 { gate.waits() }
+            // Ten seconds each, for a computer that is busy with the other tests. Longer than the test may take: loaded before the test
+            // lets it, what was asked would be done too soon.
+            for _ in 0..<9 { gate.waits() }
             return state.withLock {
                 $0.loads += 1
                 return $0.fails ? nil : UnsafeMutableRawPointer(bitPattern: 1)
             }
-        }, lastFault: { 0 }, unload: { [self] in if $0 != nil { state.withLock { $0.unloads += 1 } } }, read: { [words] _, samples, _ in
+        }, lastFault: { 0 }, unload: { [self] in if $0 != nil { state.withLock { $0.unloads += 1 } } }, read: { [words, readingTakes] _, samples, _ in
+            let takes = readingTakes.withLock {
+                guard $0.quick > 0 else { return $0.each }
+                $0.quick -= 1
+                return .zero
+            }
+            Thread.sleep(forTimeInterval: takes / .seconds(1))
             let said = samples.indices.filter { samples[$0] == Float(Self.voice) / 32_768 }
             let count = min(words.count, (said.count + Self.word / 2) / Self.word)
             guard count > 0, let last = said.last else { return .init(text: "", wordMarks: []) }
@@ -192,23 +201,28 @@ struct NameMicrophoneWhileLoadingTests {
                                               configurationStore: bench.store, microphone: WindowsAudioInput(device: request.device),
                                               soundPlaying: { false })
             assembly.voiceModels = bench.voice
+            // With the computer busy the microphone takes longer to open than the app waits for one that never answers.
+            assembly.voiceSession.opensWithin(.seconds(60))
             let (model, room, pieces) = (model, room, pieces)
             model.fails(fails)
             model.gate.shut()
             assembly.test = .init(observer: EditorInFront(), executor: hands, parakeet: { model.engine(in: $0, keeps: keeps, idle: idle) },
                                   nameMicrophone: room)
             sound = Task.detached {
+                // A tenth of a second at a time: a busy computer is late at each wake-up.
                 while !Task.isCancelled {
-                    let isVoice = pieces.withLock { pieces in
-                        guard pieces.voice > 0 else {
-                            pieces.quiet += 1
-                            return false
+                    for _ in 0..<10 {
+                        let isVoice = pieces.withLock { pieces in
+                            guard pieces.voice > 0 else {
+                                pieces.quiet += 1
+                                return false
+                            }
+                            pieces.voice -= 1
+                            return true
                         }
-                        pieces.voice -= 1
-                        return true
+                        room.hear(isVoice ? SlowModel.voice : 10)
                     }
-                    room.hear(isVoice ? SlowModel.voice : 10)
-                    try? await Task.sleep(for: .milliseconds(10))
+                    try? await Task.sleep(for: .milliseconds(100))
                 }
             }
             await assembly.setSilentMode(true)
@@ -217,7 +231,7 @@ struct NameMicrophoneWhileLoadingTests {
             await assembly.personReturned()
             assembly.applyWake(WakeSettings(isEnabled: name, phrases: ["Versailles"], followUpEnabled: false, preferredLanguages: ["pt-BR"]))
             if name {
-                try await eventually("it loads, and the microphone is open") { model.gate.isReached && room.isOpen }
+                try await comes("it loads, and the microphone is open") { model.gate.isReached && room.isOpen }
             } else {
                 // The app first listens as the settings saved in this computer say: until that is closed, its sound is what a press takes.
                 await assembly.voiceSession.wake?.controller?.settled()
@@ -232,16 +246,18 @@ struct NameMicrophoneWhileLoadingTests {
         func calls() async throws {
             // Counted in sound and not in time: with less than a short pause before it, it would be the end of another sentence.
             let quiet = pieces.withLock { $0.quiet }
-            try await eventually("a moment of quiet") { pieces.withLock { $0.quiet } >= quiet + 60 }
+            try await comes("a moment of quiet") { pieces.withLock { $0.quiet } >= quiet + 60 }
             pieces.withLock { $0.voice = 160 }
-            try await eventually("it is said") { pieces.withLock { $0.voice } == 0 }
-            try await Task.sleep(for: .seconds(4))
+            try await comes("it is said") { pieces.withLock { $0.voice } == 0 }
+            // Four seconds of it, counted in sound: in time, a busy computer would have more waiting than is kept.
+            let after = pieces.withLock { $0.quiet }
+            try await comes("four seconds of quiet") { pieces.withLock { $0.quiet } >= after + 400 }
         }
         /// The shortcut held while the words are said, and let go.
         func asksWithTheShortcut() async throws {
             let press = WindowsAudioInput.hostTimeNanos() - 5_000_000_000
             assembly.heard(.shortcut(.pressed, at: press))
-            try await eventually("it listens") { await assembly.currentSession()?.state == .listening && request.isOpen }
+            try await comes("it listens") { await assembly.currentSession()?.state == .listening && request.isOpen }
             request.hear([Int16](repeating: 10, count: 20) + [Int16](repeating: SlowModel.voice, count: 120) + [Int16](repeating: 10, count: 40),
                          from: press)
             assembly.heard(.shortcut(.released, at: press + 2_000_000_000))
@@ -288,8 +304,43 @@ struct NameMicrophoneWhileLoadingTests {
         try await app.calls()
         #expect(await app.hands.actions.isEmpty)
         app.model.gate.open()
-        try await eventually("something is done") { await !app.hands.actions.isEmpty }
+        try await comes("something is done") { await !app.hands.actions.isEmpty }
         try await Task.sleep(for: .seconds(2))
+        #expect(await app.hands.actions == [.openApplication(name: "Calculadora")])
+        await app.end()
+    }
+
+    /// Read in one go after the load, and slowly: the end comes later than the listening waits for one with nothing left to read.
+    @Test func aCallIsDoneWholeThoughItIsReadSlowly() async throws {
+        let app = try await App()
+        app.model.readingTakes.withLock { $0.each = .seconds(1) }
+        try await app.calls()
+        app.model.gate.open()
+        try await comes("something is done") { await !app.hands.actions.isEmpty }
+        #expect(await app.hands.actions == [.openApplication(name: "Calculadora")])
+        await app.end()
+    }
+
+    /// The name is read at once, and the rest takes longer than anything is waited for.
+    @Test func aCallNotReadInTimeIsAskedAgainAndNothingIsDone() async throws {
+        let app = try await App()
+        app.model.readingTakes.withLock { $0 = (quick: 1, each: .seconds(8)) }
+        app.model.gate.open()
+        try await app.calls()
+        // In the language of the computer the test runs on.
+        let again = appText("Não entendi o pedido. Repita só o pedido.", "I didn't catch that. Just say the request again.")
+        try await comes("asked again") { app.shell.everythingAsked.contains { $0.arguments.contains(again) } }
+        try await Task.sleep(for: .seconds(5))
+        #expect(await app.hands.actions.isEmpty)
+        await app.end()
+    }
+
+    @Test func aRequestWithTheShortcutIsDoneWholeThoughItIsReadSlowly() async throws {
+        let app = try await App(name: false, hears: "abre a calculadora")
+        app.model.gate.open()
+        app.model.readingTakes.withLock { $0.each = .seconds(2) }
+        try await app.asksWithTheShortcut()
+        try await comes("something is done") { await !app.hands.actions.isEmpty }
         #expect(await app.hands.actions == [.openApplication(name: "Calculadora")])
         await app.end()
     }
