@@ -9,11 +9,12 @@ if not defined VCVARS if exist "%ProgramFiles%\Microsoft Visual Studio\2022\Comm
 if not defined VCVARS if exist "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
 if not defined VCVARS if exist "%ProgramFiles%\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%ProgramFiles%\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat"
 if not defined VCVARS if exist "%ProgramFiles%\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%ProgramFiles%\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+if not defined VCVARS if exist "%ProgramFiles%\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%ProgramFiles%\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
 if not defined VCVARS (
   echo vcvars64.bat not found - install Visual Studio 2022 Build Tools ^(C++ workload^).
   exit /b 1
 )
-call "%VCVARS%" >nul
+call "%VCVARS%" %VCVARS_ARGS% >nul
 rem Discover the installed Swift toolchain/SDK instead of hardcoding a version.
 rem (for /d only expands a wildcard in the final component, so iterate the
 rem version level and append the rest.)
