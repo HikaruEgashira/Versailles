@@ -72,6 +72,7 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
                 case .key: continuation.yield((.keyPressed, nil))
                 case .click: continuation.yield((.mouseClicked, place))
                 case .move: continuation.yield((.mouseMoved, place))
+                case .scroll: continuation.yield((.scrollWheel, place))
                 }
             }
             Self.watch { $0.streams += 1 }
@@ -125,6 +126,12 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
             try await shell.call("Scroll", mouse)
         case let .press(combo):
             if combo.key.hasPrefix("volume-") { await beforeVolumeKey() }
+            if combo.key == "q", combo.modifiers == [.command] {
+                let state = try await shell.state()
+                guard let front = state.front else { throw VersaillesError.invalidInput("No application window in front to close") }
+                try await LinuxApplicationController.closeAllWindows(of: front.appRef, in: state, shell: shell)
+                return
+            }
             let front = Self.isNumberOfTab(combo) ? try await shell.state().front?.appRef.bundleID : nil
             try await shell.call("Keys", Keys(symbols: Self.symbols(for: Self.combo(combo, in: front))))
         case let .typeText(text):

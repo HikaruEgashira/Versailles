@@ -65,6 +65,37 @@ extension CommandGrammar {
     ]
     private static let tabWords: Set<String> = ["aba", "guia", "tab"]
     private static let windowWords: Set<String> = ["janela", "window"]
+    private static let appWords: Set<String> = ["app", "aplicativo", "programa", "application", "program"]
+
+    private var closeWindowAction: Action? {
+        (system == .mac ? try? KeyCombo(key: "w", modifiers: [.command]) : KeyCombo(.closeWindow)).map(Action.press)
+    }
+
+    private var quitAppAction: Action? {
+        (system == .mac ? try? KeyCombo(key: "q", modifiers: [.command]) : KeyCombo(.quitApp)).map(Action.press)
+    }
+
+    private func isFront(_ app: FastPathApplication, snapshot: AccessibilitySnapshot?) -> Bool {
+        guard let front = snapshot?.app.bundleID else { return false }
+        return front.caseInsensitiveCompare(app.bundleID) == .orderedSame
+    }
+
+    private static func windowOfTarget(_ rest: [String]) -> [String]? {
+        var target: [String]
+        if rest.count >= 3, rest[0] == "janela", ["do", "da", "de"].contains(rest[1]) {
+            target = Array(rest.dropFirst(2))
+        } else if rest.count >= 3, rest[0] == "window", rest[1] == "of" {
+            target = Array(rest.dropFirst(2))
+        } else if rest.count >= 2, rest.last == "window" {
+            target = Array(rest.dropLast())
+        } else {
+            return nil
+        }
+        while let first = target.first, determiners.contains(first), target.count > 1 { target.removeFirst() }
+        if let first = target.first, appWords.contains(first), target.count > 1 { target.removeFirst() }
+        if let last = target.last, appWords.contains(last), target.count > 1 { target.removeLast() }
+        return target.isEmpty ? nil : target
+    }
     /// Things of the screen a person closes. With one of them first, the request is about the screen, never an app.
     private static let screenThings: Set<String> = [
         "aviso", "avisos", "alerta", "alertas", "mensagem", "menu", "janela", "janelas", "aba", "abas", "guia",
@@ -109,14 +140,40 @@ extension CommandGrammar {
         guard closes || quits else { return nil }
         rest = Self.strippingThisComputer(rest)
         while let first = rest.first, Self.determiners.contains(first), rest.count > 1 { rest.removeFirst() }
-        if closes, rest.count == 1, Self.tabWords.contains(rest[0]) || Self.windowWords.contains(rest[0]),
+        if closes, rest.count == 1, Self.tabWords.contains(rest[0]),
            let combo = try? KeyCombo(key: "w", modifiers: [.command]) {
             return .local([.press(combo)])
+        }
+        if closes, rest.count == 1, Self.windowWords.contains(rest[0]), let close = closeWindowAction {
+            return .local([close])
+        }
+        if rest.count == 1, Self.appWords.contains(rest[0]) {
+            let frontBundle = snapshot?.app.bundleID ?? appResolver?.frontBundleID()
+            let action = KnownApplications.isFileManager(frontBundle) ? closeWindowAction : quitAppAction
+            return action.map { .local([$0]) }
+        }
+        if closes, let target = Self.windowOfTarget(rest) {
+            switch namedApplication(target.joined(separator: " "), byEar: false) {
+            case let .one(app):
+                guard let close = closeWindowAction else { return nil }
+                switch appResolver?.isApplicationRunning(bundleID: app.bundleID) {
+                case true?:
+                    return .local(isFront(app, snapshot: snapshot) ? [close] : [.openApplication(name: app.displayName), close])
+                case false?:
+                    return .clarify(.applicationNotRunning(name: app.displayName))
+                case nil:
+                    return nil
+                }
+            case let .several(heard, apps):
+                return .clarify(.chooseApplication(heard: heard, apps))
+            case .none:
+                break
+            }
         }
         if let first = rest.first, ["app", "aplicativo", "programa"].contains(first), rest.count > 1 {
             rest.removeFirst()
         }
-        if rest.count > 1, rest.last == "app" { rest.removeLast() }
+        if rest.count > 1, Self.appWords.contains(rest.last ?? "") { rest.removeLast() }
         // "fecha o site do X": the site by its name.
         if closes, rest.count > 2, ["site", "website", "pagina"].contains(rest[0]), ["do", "da", "de"].contains(rest[1]) {
             rest.removeFirst(2)
@@ -140,12 +197,11 @@ extension CommandGrammar {
         }
         switch named {
         case let .one(app):
-            // The file manager does not quit: Cmd+Q does nothing there, so the words are read as before.
-            guard !KnownApplications.isFileManager(app.bundleID) else { return nil }
             switch appResolver?.isApplicationRunning(bundleID: app.bundleID) {
             case true?:
-                guard let combo = try? KeyCombo(key: "q", modifiers: [.command]) else { return nil }
-                return .local([.openApplication(name: app.displayName), .press(combo)])
+                let isFiles = KnownApplications.isFileManager(app.bundleID)
+                guard let action = isFiles ? closeWindowAction : quitAppAction else { return nil }
+                return .local(isFront(app, snapshot: snapshot) ? [action] : [.openApplication(name: app.displayName), action])
             case false?:
                 return .clarify(.applicationNotRunning(name: app.displayName))
             case nil:

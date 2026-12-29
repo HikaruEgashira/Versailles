@@ -248,6 +248,55 @@ extension WindowsPillTests {
         await bench.end()
     }
 
+    /// Said before the question, so it was no answer to it. Answering does not hide that nobody heard it.
+    @Test(.timeLimit(.minutes(1))) @MainActor func theAnswerDoesNotHideThatWordsWereMissed() async throws {
+        let bench = try AnswerBench(answer: "confirmar")
+        _ = try await bench.ask()
+        bench.assembly.missedWords()
+        await bench.answerWithTheShortcut()
+        await bench.until { await bench.hands.steps == 1 }
+        await bench.until { textOf(ownWindow("VersaillesPill")).contains(SpokenMessages.spokeOverARequest()) }
+        await bench.end()
+    }
+
+    /// The bar is there to type in, and nobody spoke yet.
+    @Test(.timeLimit(.minutes(1))) @MainActor func theBarOpenedOverARequestSaysNothingOfMissedWords() async throws {
+        let voice = SlowVoice(hears: ""), part = TakesItsTime(.thinking)
+        for each in SlowVoice.Part.allCases { voice.isReady(each) }
+        let bench = try AnswerBench(slow: (voice, part)), bar = try #require(ownWindow("VersaillesInvocationBar"))
+        await bench.assembly.start()
+        let session = try #require(bench.assembly.currentSession())
+        Task { [assembly = bench.assembly] in await assembly.submitText("arruma a janela") }
+        await bench.until { await part.isInPlace }
+        let listening = bench.invocation.openAndListen()
+        await bench.until { IsWindowVisible(bar) }
+        // Wait for the busy-listening attempt to hit the in-request wait and finish before releasing the request.
+        await listening?.value
+        #expect(!bench.invocation.hasMissedWords)
+        part.letGo()
+        await bench.until { await session.state == .idle && bench.invocation.isResting }
+        #expect(!bench.invocation.hasMissedWords)
+        #expect(!textOf(ownWindow("VersaillesPill")).contains(SpokenMessages.spokeOverARequest()))
+        await bench.end()
+    }
+
+    /// A failed request delivers and clears pending missed-words notices instead of leaving them for a later request.
+    @Test(.timeLimit(.minutes(1))) @MainActor func missedWordsAreToldWhenARequestEndsInError() async throws {
+        let bench = try AnswerBench()
+        await bench.assembly.start()
+        let bus = bench.assembly.eventBus
+        await bench.until {
+            await bus.publish(.stateChanged(.thinking))
+            return !bench.invocation.isResting
+        }
+        bench.assembly.missedWords()
+        await bench.until { bench.invocation.hasMissedWords }
+        await bus.publish(.stateChanged(.error))
+        await bench.until { bench.invocation.isResting && !bench.invocation.hasMissedWords }
+        await bench.until { textOf(ownWindow("VersaillesPill")).contains(SpokenMessages.spokeOverARequest()) }
+        await bench.end()
+    }
+
     /// The microphone of the shortcut hears what plays as well: a yes over sound is no proof of who said it. Nor is a word that is no
     /// whole yes. The pill says what to do.
     @Test(.timeLimit(.minutes(1)), arguments: [("confirmar", true, AnswerSetAside.mayBeTheComputer), ("ok", false, .notTheWords)])

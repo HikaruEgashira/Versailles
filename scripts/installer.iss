@@ -32,7 +32,7 @@
 
 #define MyAppName "Versailles"
 #define MyAppPublisher "Versailles"
-#define MyAppURL "https://github.com/graseeel/Versailles"
+#define MyAppURL "https://github.com/Grasel-Labs/Versailles"
 #define MyAppExeName "Versailles.exe"
 
 [Setup]

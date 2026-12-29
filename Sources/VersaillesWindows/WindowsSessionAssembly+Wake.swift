@@ -524,10 +524,15 @@ extension WindowsSessionAssembly {
         let origin: RequestOrigin = isByTheSound ? .openMicrophone : .wakePhrase
         let unfinished = call.isUnfinished ? makeUnwrittenCall(call) : nil
         if let called = stateLock.withLock({ voiceState.called }) { await called.expectVoice(like: call.voiceLevel) }
-        await stateLock.withLock { voiceState.called }?.press(origin: origin, isJudged: isByTheSound, unfinishedCall: unfinished) {
-            await session.beginListening(locale: Self.speechLocale())
+        let listens = await stateLock.withLock { voiceState.called }?.press(origin: origin, isJudged: isByTheSound, unfinishedCall: unfinished) {
+            await session.beginListening(locale: Self.speechLocale(), cutsARequest: false)
         }
         await requests.cameBack(goesOn: false)
+        // Another request came first. Its own end brings the listening for the name back, and says that this call was not heard.
+        guard listens != false else {
+            missedWords()
+            return false
+        }
         return true
     }
 

@@ -385,8 +385,15 @@ extension WindowsSessionAssembly {
         await voice.expectVoice(like: call.voiceLevel)
         // They went on talking and none of it was written: the microphone of the request hears it again.
         let unfinished = call.isUnfinished ? unwritten(call) : nil
-        await LinuxVoiceSession.$asked.withValue(locks) {
-            await voice.press(by: call.origin, unfinishedCall: unfinished) { await session.beginListening(locale: nil) }
+        let listens = await LinuxVoiceSession.$asked.withValue(locks) {
+            await voice.asks(by: call.origin, unfinishedCall: unfinished) {
+                await session.beginListening(locale: nil, cutsARequest: false)
+            }
+        }
+        // Another request came first, and its own end says that this call was not heard.
+        guard listens else {
+            missedWords()
+            return
         }
         guard call.isNotUnderstood, await session.state == .listening else { return }
         await overlay.show(state: .listening, detail: appText("Não entendi o pedido. Repita só o pedido.",

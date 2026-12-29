@@ -1,0 +1,91 @@
+name: CI Mac
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos:
+    name: macOS build and tests
+    # Run the complete suite in a single graphical session. Even a headless label needs a desktop for VersaillesMacTests.
+    # If GitHub also ran out of Macs on attempt two, give the provider one more chance.
+    # Outside pull requests stay on GitHub. Review workflow edits before approving a run from a fork.
+    runs-on: ${{ (github.run_attempt == '1' || github.run_attempt == '3') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.MACOS_RUNNER == 'offstage-macos' && 'offstage-macos-gui' || vars.MACOS_RUNNER) || 'xcode-27' }}
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 40
+    env:
+      OFFSTAGE: ${{ (github.run_attempt == '1' || github.run_attempt == '3') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.MACOS_RUNNER == 'offstage-macos' || vars.MACOS_RUNNER == 'offstage-macos-gui') }}
+      # A pull request starts from the build main left, and compiles only what is different. These two make the build
+      # compare the content of the files: after a checkout every file has a new date, and all of them would look changed.
+      FileSystemMode: checksum-only
+      SWIFT_FLAGS: -Xswiftc -warnings-as-errors -Xswiftc -enable-incremental-file-hashing
+      # The tests run against an optimized VersaillesCore: see Package.swift. Linux still compiles it as in development.
+      VERSAILLES_FAST_TESTS: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Wait for the queue decision
+        if: env.OFFSTAGE == 'true'
+        uses: ./.github/queue
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Select and report Xcode
+        run: |
+          if [ "$OFFSTAGE" != true ]; then sudo xcode-select -s /Applications/Xcode_27.3.app; fi
+          xcodebuild -version
+          swift --version
+      # Another compiler, folder, flag or Package.swift means another key, so the build starts from nothing.
+      # On the rented Mac a clean build takes less time than transferring the build directory.
+      - name: Name the build to keep
+        if: env.OFFSTAGE != 'true'
+        id: kept
+        run: |
+          set -o pipefail
+          what=$({ swift --version 2>&1; xcodebuild -version; uname -m; pwd; echo "$FileSystemMode $SWIFT_FLAGS $VERSAILLES_FAST_TESTS"; cat Package.swift; } | shasum -a 256 | cut -c1-16)
+          echo "name=build-1-mac-$what-" >> "$GITHUB_OUTPUT"
+      - name: Bring the build of main
+        if: steps.kept.outputs.name && github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: .build
+          key: ${{ steps.kept.outputs.name }}${{ github.event.pull_request.base.sha }}
+          restore-keys: ${{ steps.kept.outputs.name }}
+      - name: Check portable imports
+        run: ./scripts/check-portable.sh
+      # The tests of the scripts that need a Mac. The others run in the Linux job.
+      - name: Test the scripts
+        run: |
+          failed=0
+          for test in release-test verify-app-test; do
+            sh "scripts/tests/$test.sh" || failed=1
+          done
+          exit $failed
+      # On main everything is always compiled from nothing: what main keeps never comes from an older build.
+      - name: Build the app and the tests
+        run: swift build --build-tests $SWIFT_FLAGS
+      - name: Keep the build for the pull requests
+        if: steps.kept.outputs.name && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: .build
+          key: ${{ steps.kept.outputs.name }}${{ github.sha }}
+      # Which tests stay out of the runner, and why, is in the script.
+      - name: Test
+        shell: bash
+        run: |
+          ./scripts/test.sh --skip-build --event-stream-output-path events.jsonl 2>&1 | tee "$RUNNER_TEMP/ci-tests.log"
+          grep -qE 'Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/ci-tests.log"
+      # A test that hangs or crashes has its name here. swiftbuild writes the events to a temporary folder and only
+      # copies them to the file at the end, which a run cut short never reaches.
+      - name: Say which tests did not finish
+        if: failure() || cancelled()
+        run: sh .github/hung-tests.sh events.jsonl "${TMPDIR:-/tmp}"/swiftpm-test-output-*/*.jsonl

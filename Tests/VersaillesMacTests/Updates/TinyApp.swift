@@ -1,8 +1,21 @@
+import Darwin
 import Foundation
 import Testing
 
 /// A bundle just big enough to be signed on this Mac, with no certificate.
 struct TinyApp {
+    struct CommandFailure: Error, CustomStringConvertible {
+        let description: String
+        let timedOut: Bool
+    }
+
+    private final class StderrBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var text = ""
+        func set(_ value: String) { lock.withLock { text = value } }
+        func get() -> String { lock.withLock { text } }
+    }
+
     static let identifier = "dev.versailles.tests.tiny"
 
     @discardableResult
@@ -28,15 +41,99 @@ struct TinyApp {
         return app
     }
 
-    static func run(_ tool: String, _ arguments: [String]) throws {
+    /// Runs a test helper command with a time limit and captured stderr. Retries once only on timeout.
+    static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval = 60) throws {
+        try runWithRetry(tool, arguments, timeout: timeout, retryOnExitError: false, beforeAttempt: {})
+    }
+
+    /// Builds a test disk image, deleting any partial output before each try and retrying once on timeout or exit error.
+    static func createImage(
+        from sourceFolder: URL,
+        at image: URL,
+        filesystem: String = "HFS+",
+        volumeName: String = "Tiny",
+        timeout: TimeInterval = 60,
+        tool: String = "/usr/bin/hdiutil"
+    ) throws {
+        let arguments = [
+            "create", "-srcfolder", sourceFolder.path, "-fs", filesystem, "-format", "UDZO",
+            "-volname", volumeName, "-ov", image.path,
+        ]
+        try runWithRetry(tool, arguments, timeout: timeout, retryOnExitError: true) {
+            try? FileManager.default.removeItem(at: image)
+        }
+    }
+
+    static func runWithRetry(
+        _ tool: String,
+        _ arguments: [String],
+        timeout: TimeInterval,
+        retryOnExitError: Bool,
+        beforeAttempt: () -> Void
+    ) throws {
+        for attempt in 1...2 {
+            beforeAttempt()
+            do {
+                try runOnce(tool, arguments, timeout: timeout)
+                return
+            } catch let error as CommandFailure {
+                let shouldRetry = attempt == 1 && (error.timedOut || retryOnExitError)
+                if !shouldRetry {
+                    let suffix = attempt == 2 ? " (after 2 attempts)" : ""
+                    throw CommandFailure(description: "\(error.description)\(suffix)", timedOut: error.timedOut)
+                }
+            }
+        }
+    }
+
+    private static func runOnce(_ tool: String, _ arguments: [String], timeout: TimeInterval) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
+        let errorPipe = Pipe()
+        process.standardError = errorPipe
+        let stderrBox = StderrBox()
+        let readDone = DispatchSemaphore(value: 0)
+        Thread {
+            let data = errorPipe.fileHandleForReading.readDataToEndOfFile()
+            stderrBox.set(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            readDone.signal()
+        }.start()
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        do {
+            try process.run()
+        } catch {
+            process.terminationHandler = nil
+            try? errorPipe.fileHandleForWriting.close()
+            _ = readDone.wait(timeout: .now() + .seconds(1))
+            throw error
+        }
+        try? errorPipe.fileHandleForWriting.close()
+        defer { process.terminationHandler = nil }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            if done.wait(timeout: .now() + .seconds(2)) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = done.wait(timeout: .now() + .seconds(2))
+            }
+            _ = readDone.wait(timeout: .now() + .seconds(1))
+            let detail = stderrBox.get()
+            let message = detail.isEmpty
+                ? "\(tool) \(arguments.joined(separator: " ")) timed out after \(timeout)s"
+                : "\(tool) \(arguments.joined(separator: " ")) timed out after \(timeout)s: \(detail)"
+            throw CommandFailure(description: message, timedOut: true)
+        }
         process.waitUntilExit()
-        try #require(process.terminationStatus == 0, "\(tool)")
+        _ = readDone.wait(timeout: .now() + .seconds(1))
+        if process.terminationStatus != 0 {
+            let detail = stderrBox.get()
+            let message = detail.isEmpty
+                ? "\(tool) exited with status \(process.terminationStatus)"
+                : "\(tool) exited with status \(process.terminationStatus): \(detail)"
+            throw CommandFailure(description: message, timedOut: false)
+        }
     }
 
     /// Runs a real signature check on a thread of its own. Security hands the work to other threads and blocks

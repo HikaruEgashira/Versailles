@@ -3,7 +3,7 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
-import VersaillesRuntime
+@testable import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesLinux
 
@@ -105,25 +105,49 @@ private final class UnansweredOverlay: Overlay {
         let microphone = SpokenMicrophone(), writer = Writer(), hands: CountingHands, programs: FakeApplicationController, host = LinuxUIHost(), pill = UnansweredOverlay()
         var overlay: FakeOverlay { pill.base }
         private var now = WindowsAudioInput.hostTimeNanos() - 20_000_000_000
+        /// Counts sound readings taken while a question waits on the screen.
+        private let soundLooks = OSAllocatedUnfairLock(initialState: (told: 0, unseen: 0))
         /// What reached the router, with something `takenForTalk`.
         let said = OSAllocatedUnfairLock<[String]>(initialState: [])
 
         /// `asks`: before it does anything, and for how long. `plays`: something plays on the computer, nil when nobody can tell.
         /// `cannotTell`: nor can they over a question, until the person is told so.
         /// `running`: the programs that were open before. `takenForTalk`: a part that is.
-        init(asks: TimeInterval? = nil, plays: Bool? = false, cannotTell: Bool = false, running: [String] = [], takenForTalk: String? = nil) async throws {
+        /// `confirmationTimeout`, `leaps`: control the coordinator's question clock so a busy test runner does not expire the question or miss a gap.
+        init(asks: TimeInterval? = nil, plays: Bool? = false, cannotTell: Bool = false, running: [String] = [], takenForTalk: String? = nil,
+             confirmationTimeout: Duration? = nil, leaps: Bool = false) async throws {
             programs = FakeApplicationController(runningApplications: running.map { AppRef(bundleID: nil, name: $0, pid: 100) })
             hands = CountingHands(on: programs)
             bench = try Bench()
+            let soundLooks = soundLooks
             assembly = WindowsSessionAssembly(uiHost: host, overlay: pill, secrets: bench.secrets, transport: MockHTTPTransport(),
                                               configurationStore: bench.store, microphone: WindowsAudioInput(device: microphone.device), soundPlaying: { [pill] in
-                                                  cannotTell && pill.couldNotTell == 0 && pill.base.recordedStates().last?.state == .awaitingConfirmation ? nil : plays
+                                                  let waiting = pill.base.recordedStates().last?.state == .awaitingConfirmation
+                                                  let reading = cannotTell && pill.couldNotTell == 0 && waiting ? nil : plays
+                                                  if waiting {
+                                                      soundLooks.withLock {
+                                                          if reading == nil { $0.unseen += 1 } else { $0.told += 1 }
+                                                      }
+                                                  }
+                                                  return reading
                                               },
                                               inACall: { false })
             // With the computer busy the microphone takes longer to open than the app waits for one that never answers, and it gives up.
             assembly.voiceSession.opensWithin(.seconds(60))
             assembly.voiceModels = bench.voice
             assembly.test = .init(observer: EditorInFront(), executor: hands, applications: programs, gate: asks.map { AsksFirst(limit: $0) }, recognizer: writer)
+            if confirmationTimeout != nil || leaps {
+                assembly.test.coordinator = { dependencies, configuration, resolver in
+                    var configuration = configuration
+                    if let confirmationTimeout { configuration.confirmationTimeout = confirmationTimeout }
+                    let timeSource: TextModelWaitClock = leaps ? .init(
+                        now: { .now },
+                        sleep: { try await Task.sleep(until: $0, clock: .continuous) },
+                        leaps: true
+                    ) : .continuous
+                    return SessionCoordinator(dependencies: dependencies, configuration: configuration, applicationResolver: resolver, timeSource: timeSource)
+                }
+            }
             if let takenForTalk { assembly.test.router = { [said] in HearsTalk(base: $0, talk: takenForTalk, said: said) } }
             await assembly.setSilentMode(true)
             await assembly.start()
@@ -201,8 +225,12 @@ private final class UnansweredOverlay: Overlay {
                 throw error
             }
         }
-        /// The person says what the writer has, and says it again each time they are told that nobody can tell whether something plays: a busy
-        /// computer stands still for longer than the app may go without looking. Nothing else they are told is answered.
+        /// Waits until the question's sound watch has taken a reading while the question is shown.
+        func waitsForSoundLook(unseen: Bool) async throws {
+            try await pauses(until: "sound is read") { soundLooks.withLock { unseen ? $0.unseen : $0.told } >= 1 }
+        }
+        /// The person says what the writer has, and says it again each time they are told that nobody can tell whether something plays:
+        /// wait for a fresh reading past the word-start slack so the retry is judged against it. Nothing else they are told is answered.
         func answers() async throws {
             for _ in 0..<5 {
                 let told = pill.couldNotTell
@@ -213,6 +241,10 @@ private final class UnansweredOverlay: Overlay {
                     return pill.couldNotTell > told && assembly.voiceOfTheSession?.isHearing != true
                 }
                 if await assembly.currentSession()?.pendingQuestion == nil { return }
+                let before = soundLooks.withLock { $0.told }
+                try await pauses(until: "sound is read again") { soundLooks.withLock { $0.told } >= before + 2 }
+                // Wait past the slack on the next word's start so the unseen reading lies before it.
+                try await pauses(for: 400)
             }
             Issue.record("it could not tell five times")
         }
@@ -408,7 +440,8 @@ private final class UnansweredOverlay: Overlay {
     @Test("a question is answered by what is said to it, and by nothing said before it",
           arguments: [("Confirmar.", 1, false), ("Para.", 0, false), ("Confirmar.", 1, true)])
     func onlyAnAnswerApproves(answer: String, opened: Int, isSaidAgain: Bool) async throws {
-        let app = try await App(asks: 60, cannotTell: isSaidAgain)
+        // Keep the question open and its watch forgiving of scheduler pauses on a busy runner.
+        let app = try await App(asks: 3_600, cannotTell: isSaidAgain, confirmationTimeout: .seconds(3_600), leaps: true)
         try await app.call()
         app.writer.hears("abre a calculadora e")
         try await app.talks(until: "it asks") { app.overlay.recordedStates().last?.state == .awaitingConfirmation }
@@ -420,7 +453,8 @@ private final class UnansweredOverlay: Overlay {
         #expect(await app.assembly.currentSession()?.pendingQuestion != nil)
         #expect(app.overlay.recordedStates().last?.state == .awaitingConfirmation, "the words are not written over the question")
         #expect(await app.opened.isEmpty)
-        // It takes a moment to read: a voice that begins with the question on the screen began before it.
+        // Wait for a sound reading while the question is up, then a moment to read before answering.
+        try await app.waitsForSoundLook(unseen: isSaidAgain)
         try await app.pauses(for: 500)
         app.writer.ends(with: answer)
         try await app.answers()

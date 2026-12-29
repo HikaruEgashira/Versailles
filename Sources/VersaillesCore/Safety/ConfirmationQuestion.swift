@@ -60,7 +60,8 @@ public enum ConfirmationQuestion {
             ?? sending(context.target, reasons, quotesTheScreen: quotesTheScreen, english: isEnglish)
             ?? inThePlace(of: replaced, action, context, quotesTheScreen: quotesTheScreen, english: isEnglish, system)
             ?? overASelection(action, context.target, quotesTheScreen: quotesTheScreen, english: isEnglish, system)
-            ?? (isEnglish ? english(action, context: context, system) : portuguese(action, context: context, system))
+            ?? (isEnglish ? english(action, context: context, system, quotesTheScreen: quotesTheScreen)
+                : portuguese(action, context: context, system, quotesTheScreen: quotesTheScreen))
         return PrivacyRedactor().redactText(question).text
     }
 
@@ -99,7 +100,7 @@ public enum ConfirmationQuestion {
     /// What other people will read is shown whole: a request has at most 80 words (`ItemRequest.read`).
     private static let publishedLimit = 1_000
 
-    private static func portuguese(_ action: Action, context: SafetyContext, _ system: HostSystem) -> String {
+    private static func portuguese(_ action: Action, context: SafetyContext, _ system: HostSystem, quotesTheScreen: Bool) -> String {
         let target = context.target, names = SystemNames.on(system)
         var item = Item(target: target)
         if item.named == nil, target.element == nil, SafetyTextAnalysis.isFocusedKeyboardAction(action) {
@@ -191,7 +192,7 @@ public enum ConfirmationQuestion {
             if let host = url.host, !host.isEmpty { return "Abrir o site \(host)?" }
             return "Abrir um endereço?"
         case .drag:
-            return "Arrastar\(item.named.map { " \($0)" } ?? "")\(inPlace)?"
+            return "Arrastar\(item.named.map { " \($0)" } ?? "") \(dragPlace(target, quotesTheScreen: quotesTheScreen, english: false))\(inPlace)?"
         case .scroll:
             return "Rolar\(inPlace)?"
         case .moveMouse:
@@ -327,6 +328,19 @@ public enum ConfirmationQuestion {
     /// Of a message whose receiver the screen does not say for certain. Only drawn: said aloud, its "não" would be taken for the person's.
     private static func unread(_ english: Bool) -> String { english ? "I couldn't read who gets it." : "Não consegui ler para quem." }
 
+    /// Where a drag ends: by its name when readable, otherwise saying it could not be read (only drawn, like `unread`,
+    /// so a spoken "não" is not taken for the person's answer).
+    private static func dragPlace(_ target: TargetContext, quotesTheScreen: Bool, english: Bool) -> String {
+        if let place = target.surroundings.dragDestination,
+           let name = legible(shownName(of: place), limit: nameLimit) {
+            return english ? "to “\(name)”" : "para “\(name)”"
+        }
+        if quotesTheScreen {
+            return english ? "to a destination I couldn't read" : "para um destino que não consegui ler"
+        }
+        return english ? "to an unknown destination" : "para um destino desconhecido"
+    }
+
     /// A name or a title read from the screen, as a question may show it. One with something hidden in it names nobody, and one that gives
     /// orders is no name.
     private static func legible(_ text: String?, limit: Int) -> String? {
@@ -459,7 +473,7 @@ public enum ConfirmationQuestion {
     }
 
     /// The same questions in English. The item goes after the verb with no article to agree with.
-    private static func english(_ action: Action, context: SafetyContext, _ system: HostSystem) -> String {
+    private static func english(_ action: Action, context: SafetyContext, _ system: HostSystem, quotesTheScreen: Bool) -> String {
         let target = context.target, names = SystemNames.on(system)
         let item = EnglishItem(action: action, target: target)
         let named = item.named
@@ -547,7 +561,7 @@ public enum ConfirmationQuestion {
             if let host = url.host, !host.isEmpty { return "Open the website \(host)?" }
             return "Open an address?"
         case .drag:
-            return "Drag\(named.map { " \($0)" } ?? "")\(anyPlace)?"
+            return "Drag\(named.map { " \($0)" } ?? "") \(dragPlace(target, quotesTheScreen: quotesTheScreen, english: true))\(anyPlace)?"
         case .scroll:
             return "Scroll\(anyPlace)?"
         case .moveMouse:

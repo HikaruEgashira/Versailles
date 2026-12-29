@@ -102,7 +102,7 @@ Depends: $LIBRARIES, gnome-shell (>= 50~), gnome-shell (<< 51~), gjs, gir1.2-gtk
 Recommends: gnome-keyring
 Section: utils
 Priority: optional
-Homepage: https://github.com/graseeel/Versailles
+Homepage: https://github.com/Grasel-Labs/Versailles
 Description: voice assistant that reads the screen and acts on it
  Say or type what you want done, and Versailles does it in the programs you
  already use: it opens, clicks, writes and answers.

@@ -894,6 +894,11 @@ extension WindowsPillTests {
         settings.settle()
         #expect(settings.heard() == [first])
         #expect(stayed, "Windows still goes back into what was pressed")
+        // `WM_APP_DRAIN` in `settle()` can run ahead of `~Within()`'s `WM_APP` post that destroys `away`.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+        while (IsWindow(field) || IsWindow(list)), ContinuousClock.now < deadline {
+            settings.settle()
+        }
         #expect(!IsWindow(field) && !IsWindow(list), "and then it is gone")
         #expect(settings.controls("BUTTON").map(settings.text) == ["Outro botão"])
     }

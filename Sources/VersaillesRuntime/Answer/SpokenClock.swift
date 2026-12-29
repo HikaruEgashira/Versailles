@@ -155,7 +155,7 @@ struct ClockQuestion: Hashable, Sendable {
             while let phrase = phrases.first(where: { rest.starts(with: $0) }) { rest.removeFirst(phrase.count) }
         }
         let today = core.kind == .time ? [] : core.portuguese ? [["hoje"]] : [["today"]]
-        drop(today + (core.portuguese ? [["agora"], ["la"]] : [["right", "now"], ["now"]]))
+        drop(today + (core.portuguese ? [["agora"], ["ai"], ["la"]] : [["right", "now"], ["now"]]))
 
         var question = ClockQuestion(kind: core.kind, portuguese: core.portuguese)
         guard !rest.isEmpty else { return core.needsPlace ? nil : question }
@@ -224,24 +224,30 @@ struct ClockQuestion: Hashable, Sendable {
         return cores([
             "que horas sao", "que horas e", "que hora e", "que horas que sao", "que hora que e", "que horas tem",
             "que horas", "sao que horas", "qual a hora", "qual e a hora", "qual a hora certa", "qual e a hora certa",
+            "que horas deu", "que horas que deu", "ja sao que horas", "ja e que horas", "que horas ja sao",
         ], .time, portuguese: true)
         // On its own, "qual o horário" may ask for a timetable.
         + cores(["qual o horario", "qual e o horario"], .time, portuguese: true, needsPlace: true)
         + cores([
             "what time is it", "what time it is", "whats the time", "what is the time", "whats the local time",
             "what is the local time", "whats the current time", "what is the current time",
+            "how late is it getting", "how late is it",
         ], .time, portuguese: false)
         + cores([
             "que dia e", "hoje e que dia", "que data e", "que data e hoje", "qual a data", "qual e a data",
             "qual a data de hoje", "qual e a data de hoje", "que dia do mes e", "hoje e que data",
+            "ja e dia quanto", "hoje e dia quanto", "ja e que dia", "ja e que data",
         ], .date, portuguese: true)
         + cores([
             "whats the date", "what is the date", "whats todays date", "what is todays date", "what date is it",
             "what date is today", "what day is it", "what day is today", "what day it is",
+            "what day are we on", "what date are we on", "what day of the month is it",
+            "what day of the month is today", "what day of the month are we on",
         ], .date, portuguese: false)
-        + cores(["que dia da semana e", "hoje e que dia da semana", "que dia da semana"], .weekday, portuguese: true)
+        + cores(["que dia da semana e", "hoje e que dia da semana", "que dia da semana", "ja e que dia da semana"], .weekday, portuguese: true)
         + cores([
             "what day of the week is it", "what day of the week is today", "what day of the week it is",
+            "what day of the week are we on",
         ], .weekday, portuguese: false)
     }()
 

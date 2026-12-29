@@ -21,6 +21,8 @@ enum RepeatedStepGuard {
         var stepID: UUID?
         /// Another page, application or window came with it, or with the wait after it.
         var leads = false
+        /// Origin of the window holding the target when the step ran, so a moved window keeps the same toggle matched.
+        var windowOrigin: Point?
     }
 
     enum Kind: Equatable, Sendable {
@@ -28,32 +30,233 @@ enum RepeatedStepGuard {
         case onceIfItWorked
         /// Sends, pays or deletes: never again on a guess, whatever the screen shows.
         case once
+        /// A toggle control (like mute): clicking it again undoes it, even if the screen did not appear to change.
+        case toggle
+    }
+
+    enum Refusal: Equatable, Sendable {
+        case repeated
+        case differentValue
+        case toggle
     }
 
     /// `before`: the steps of this turn that worked before `last`, oldest first. When the words say how many, that many
     /// run and no more, even with other steps in between; when they ask for one, only the repetition right away is refused.
     static func refuses(
         _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
-        request: String, on system: HostSystem = .current
+        request: String,
+        fieldValue: @autoclosure () -> String? = nil,
+        fieldShowsError: @autoclosure () -> Bool = false,
+        isSearchOrAddressBar: @autoclosure () -> Bool = false,
+        on system: HostSystem = .current
     ) -> Bool {
+        refusal(
+            action, scene: scene, focusTakesText: focusTakesText, after: last, before: before, round: round,
+            request: request, fieldValue: fieldValue(), fieldShowsError: fieldShowsError(),
+            isSearchOrAddressBar: isSearchOrAddressBar(), on: system
+        ) != nil
+    }
+
+    /// Returns why a step is refused (`.repeated` or `.differentValue`), evaluating `fieldValue`, `isSearchOrAddressBar`
+    /// and `fieldShowsError` lazily at most once and only when a different value is tried in the same single-line field.
+    static func refusal(
+        _ action: Action, scene: StepScene, focusTakesText: Bool, after last: Worked?, before: [Worked] = [], round: Int,
+        request: String,
+        windowOrigin: Point? = nil,
+        fieldValue: @autoclosure () -> String? = nil,
+        fieldShowsError: @autoclosure () -> Bool = false,
+        isSearchOrAddressBar: @autoclosure () -> Bool = false,
+        on system: HostSystem = .current
+    ) -> Refusal? {
         guard let last, let kind = kind(of: action, scene: scene, focusTakesText: focusTakesText, on: system),
-              let asked = timesAsked(request) else { return false }
+              let asked = timesAsked(request) else { return nil }
         // "Marca o arroz e o feijão": the second box may come to stand where the first one was.
-        if isBox(scene), clauses(of: request).count > 1 { return false }
-        let repeatsLast = isSame(action, scene, last)
+        if isBox(scene), clauses(of: request).count > 1 { return nil }
+        if asked == 1, isDifferentValueInSameField(
+            action, scene: scene, after: last, before: before, round: round, request: request,
+            fieldValue: fieldValue(), fieldShowsError: fieldShowsError(), isSearchOrAddressBar: isSearchOrAddressBar()
+        ) { return .differentValue }
+        let isToggle = kind == .toggle
+        let repeatsLast = isSame(action, scene, last, isToggle: isToggle, windowOrigin: windowOrigin)
         // "Apagar" in the dialog that "Apagar" opened answers it: it is still the first one.
-        if repeatsLast, scene.isInDialog, !last.scene.isInDialog { return false }
-        guard asked > 1 else { return repeatsLast && last.round < round && (kind == .once || last.changedScreen) }
+        if repeatsLast, scene.isInDialog, !last.scene.isInDialog { return nil }
+        guard asked > 1 else {
+            if isToggle {
+                return (before + [last]).contains {
+                    $0.round < round && isSame(action, scene, $0, isToggle: true, windowOrigin: windowOrigin)
+                } ? .toggle : nil
+            }
+            return repeatsLast && last.round < round && (kind == .once || last.changedScreen) ? .repeated : nil
+        }
         var done = 0
         var previous: Worked?
         for step in before + [last] {
             defer { previous = step }
-            guard isSame(action, scene, step), kind == .once || step.changedScreen else { continue }
-            if step.scene.isInDialog, let previous, !previous.scene.isInDialog, isSame(action, scene, previous) { continue }
+            guard isSame(action, scene, step, isToggle: isToggle, windowOrigin: windowOrigin),
+                  kind == .once || isToggle || step.changedScreen else { continue }
+            if step.scene.isInDialog, let previous, !previous.scene.isInDialog,
+               isSame(action, scene, previous, isToggle: isToggle, windowOrigin: windowOrigin) { continue }
             done += 1
         }
-        return done >= asked
+        guard done >= asked else { return nil }
+        return isToggle ? .toggle : .repeated
     }
+
+    /// True when the planner tries a different value in the same single-line non-search, non-address-bar field right
+    /// after a value that worked (with nothing else in between except bare Return), the field still shows what was
+    /// typed before (exact or reformatted), and the request asks for one value without a correction or visible error.
+    static func isDifferentValueInSameField(
+        _ action: Action, scene: StepScene, after last: Worked?, before: [Worked], round: Int,
+        request: String,
+        fieldValue: @autoclosure () -> String? = nil,
+        fieldShowsError: @autoclosure () -> Bool = false,
+        isSearchOrAddressBar: @autoclosure () -> Bool = false
+    ) -> Bool {
+        guard let last, case let .typeText(text, _) = action,
+              scene.targetRole != .textArea, scene.targetRole != .cell,
+              scene.targetRole != nil || scene.targetFrame != nil,
+              !hasCorrection(request),
+              !isListRequest(request),
+              let previous = (before + [last]).reversed().first(where: { !isBareReturn($0.action) }),
+              previous.round < round, previous.changedScreen,
+              case let .typeText(typed, _) = previous.action,
+              text != typed,
+              scene.targetRole == previous.scene.targetRole,
+              scene.targetName == previous.scene.targetName,
+              PlannerRoundPolicy.isSameCorner(scene.targetFrame, previous.scene.targetFrame)
+        else { return false }
+        return Self.fieldStillShows(typed, in: fieldValue())
+            && !isSearchOrAddressBar()
+            && !fieldShowsError()
+    }
+
+    /// Whether `currentValue` still holds `typed`, either verbatim or reformatted by the field (e.g. `"16:30"` ->
+    /// `"16:30:00"` / `"4:30 PM"`, `"12"` -> `"12,00"` / `"12%"`, `"11999998888"` -> `"(11) 99999-8888"`).
+    /// Empty, missing, or unrelated values (a chat/item box that cleared after Enter) return `false`.
+    static func fieldStillShows(_ typed: String, in currentValue: String?) -> Bool {
+        guard let currentValue else { return false }
+        let old = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = currentValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !old.isEmpty, !now.isEmpty else { return false }
+        let foldOld = old.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let foldNow = now.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        if foldOld == foldNow { return true }
+        guard old.contains(where: { $0.isASCII && $0.isNumber }) else { return false }
+        if let mOld = clockMinutes(of: foldOld), let mNow = clockMinutes(of: foldNow) { return mOld == mNow }
+        if let dOld = decimalValue(of: foldOld), let dNow = decimalValue(of: foldNow) { return dOld == dNow }
+        let allowedFormatting = CharacterSet.decimalDigits.union(CharacterSet(charactersIn: " ()-./"))
+        guard foldOld.unicodeScalars.allSatisfy(allowedFormatting.contains),
+              foldNow.unicodeScalars.allSatisfy(allowedFormatting.contains) else { return false }
+        let oldDigits = foldOld.filter { $0.isASCII && $0.isNumber }
+        let nowDigits = foldNow.filter { $0.isASCII && $0.isNumber }
+        return !oldDigits.isEmpty && oldDigits == nowDigits
+    }
+
+    private static func clockMinutes(of text: String) -> Int? {
+        guard let match = text.wholeMatch(of: /^(\d{1,2})[:h](\d{2})(?::\d{2})?\s*(am|pm)?$/),
+              var hour = Int(match.1), let minute = Int(match.2), minute < 60 else { return nil }
+        if let meridiem = match.3 {
+            guard (1...12).contains(hour) else { return nil }
+            hour = hour % 12 + (meridiem == "pm" ? 12 : 0)
+        } else if hour > 23 { return nil }
+        return hour * 60 + minute
+    }
+
+    private static func decimalValue(of text: String) -> Decimal? {
+        let stripped = text
+            .replacingOccurrences(of: #"^(?:r|us|u|a|c|nz|hk|mx)?[$€£]\s*"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*(?:%|px|pt|em|rem|cm|mm|in|°)$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        guard stripped.wholeMatch(of: /^[+-]?\d[\d.,]*$/) != nil else { return nil }
+        var body = stripped
+        if let lastComma = body.lastIndex(of: ","), let lastDot = body.lastIndex(of: ".") {
+            if lastComma > lastDot {
+                body = body.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
+            } else {
+                body = body.replacingOccurrences(of: ",", with: "")
+            }
+        } else if body.contains(",") {
+            let parts = body.split(separator: ",", omittingEmptySubsequences: false)
+            body = parts.count == 2 && parts[1].count <= 4
+                ? body.replacingOccurrences(of: ",", with: ".")
+                : body.replacingOccurrences(of: ",", with: "")
+        } else if body.contains(".") {
+            let parts = body.split(separator: ".", omittingEmptySubsequences: false)
+            if parts.count > 2 || (parts.count == 2 && parts[1].count == 3) {
+                body = body.replacingOccurrences(of: ".", with: "")
+            }
+        }
+        return Decimal(string: body, locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    /// Whether `target` is a search box (`FieldFinder.isSearch`) or a browser's address bar on macOS, Windows or Linux.
+    static func isSearchOrAddressBar(target: ScreenElement?, in snapshot: AccessibilitySnapshot?, on system: HostSystem = .current) -> Bool {
+        guard let target else { return false }
+        if FieldFinder.isSearch(target) { return true }
+        guard let snapshot, KnownApplications.isBrowser(snapshot.app.bundleID, on: system) else { return false }
+        return ComposerNeighborhood.isAddressBar(target, in: snapshot)
+    }
+
+    /// Whether the current screen visibly reports a validation error or alert after a rejected value.
+    static func screenShowsError(_ snapshot: AccessibilitySnapshot?) -> Bool {
+        guard let snapshot else { return false }
+        return snapshot.elements.contains { element in
+            let raw = element.rawRole.lowercased(), sub = (element.subrole ?? "").lowercased()
+            if raw.contains("alert") || sub.contains("error") || sub.contains("invalid") || sub.contains("alert") { return true }
+            guard element.role == .staticText else { return false }
+            let text = (element.value ?? element.label ?? element.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.count <= 120 else { return false }
+            let normalized = TextNormalizer.normalize(text)
+            return validationErrorPhrases.contains(where: normalized.contains)
+        }
+    }
+
+    private static func isBareReturn(_ action: Action) -> Bool {
+        if case let .press(combo) = action { return combo.key == "return" && combo.modifiers.isEmpty }
+        return false
+    }
+
+    private static func hasCorrection(_ request: String) -> Bool {
+        let normalized = " \(TextNormalizer.words(TextNormalizer.normalize(request)).joined(separator: " ")) "
+        if correctionPhrases.contains(where: { normalized.contains(" \($0) ") }) { return true }
+        if request.contains(","), normalized.contains(" nao ") { return true }
+        // English "no" only counts when isolated ("no, 14", "16:30, no, 17:30") or after a comma in an English
+        // request, never as Portuguese "no" ("muda a fonte no título, põe 14").
+        if request.range(of: #"(?:^|[,;.!?]\s*)no(?:\s*[,;.!?]|$)"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            return true
+        }
+        return request.range(of: #",\s*no\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            && looksEnglish(request, normalized: normalized)
+    }
+
+    private static func looksEnglish(_ request: String, normalized: String) -> Bool {
+        if request.lowercased().contains(where: { "ãõçáéíóúâêôà".contains($0) }) { return false }
+        if portugueseMarkers.contains(where: { normalized.contains(" \($0) ") }) { return false }
+        return englishMarkers.contains(where: { normalized.contains(" \($0) ") })
+    }
+
+    private static let portugueseMarkers: [String] = [
+        "para", "com", "por", "muda", "mude", "coloca", "coloque", "poe", "bota", "digita", "digite",
+        "escreve", "escreva", "na", "do", "da", "dos", "das", "uma", "um", "o", "a", "os", "as",
+    ]
+    private static let englishMarkers: [String] = [
+        "the", "to", "at", "for", "set", "put", "change", "type", "write", "make", "book", "schedule",
+        "update", "move", "enter",
+    ]
+
+    private static func isListRequest(_ request: String) -> Bool {
+        let parsed = clauses(of: request)
+        guard parsed.count > 1, let first = parsed.first?.words.first else { return false }
+        return listAddingVerbs.contains(first)
+    }
+
+    private static let listAddingVerbs: Set<String> = [
+        "adiciona", "adicione", "adicionar", "acrescenta", "acrescente", "insere", "insira",
+        "lista", "liste", "preenche", "preencha", "anota", "anote", "coloca", "coloque",
+        "poe", "ponha", "escreve", "escreva", "procura", "procure", "procurar",
+        "pesquisa", "pesquise", "pesquisar", "busca", "busque", "buscar",
+        "add", "append", "insert", "list", "fill", "write", "put", "note", "search", "find",
+    ]
 
     /// Whether `action` would send, pay for or delete, in a later answer, what an earlier one already did, whatever ran in between.
     static func repeatsForGood(
@@ -87,17 +290,20 @@ enum RepeatedStepGuard {
             let modifiers = Set(combo.modifiers)
             // What deletes an item off the Mac is Del, and Ctrl+D in the Explorer and in the mail.
             if system != .mac, !focusTakesText, combo.mayDelete(on: system) { return .once }
+            if combo.isCloseOrQuitCommand { return .onceIfItWorked }
             guard modifiers.contains(.command) else {
                 return combo.key == "delete" && modifiers.isEmpty && !focusTakesText ? .once : nil
             }
             if ["n", "t", "w", "q", "v"].contains(combo.key) { return .onceIfItWorked }
             return combo.key == "return" || combo.key == "delete" && !focusTakesText ? .once : nil
         case .click(.element, .left, _), .performElementAction:
+            if case let .performElementAction(_, actionName) = action, ["AXIncrement", "AXDecrement"].contains(actionName) { return nil }
             // The tab just chosen is the one in front: choosing it again is never what is left. A box pressed again is as it was.
             if scene.targetRole == .tab || isBox(scene) { return .onceIfItWorked }
             guard let role = scene.targetRole, [.button, .menuItem, .link].contains(role), let name = scene.targetName else { return nil }
             let asked = ConfirmationCategoryPolicy.requestedCategories(in: name)
             if !asked.isDisjoint(with: [.sendOrPublish, .payOrBuy, .deleteRecoverably, .deletePermanently]) { return .once }
+            if [.button, .menuItem].contains(role), isToggleButton(name) { return .toggle }
             return words(name).first.map(makingWords.contains) == true ? .onceIfItWorked : nil
         case .typeText:
             return .onceIfItWorked
@@ -108,7 +314,9 @@ enum RepeatedStepGuard {
 
     private static func isBox(_ scene: StepScene) -> Bool { scene.targetRole == .checkbox || scene.targetRole == .radio }
 
-    private static func isSame(_ action: Action, _ scene: StepScene, _ last: Worked) -> Bool {
+    private static func isSame(
+        _ action: Action, _ scene: StepScene, _ last: Worked, isToggle: Bool = false, windowOrigin: Point? = nil
+    ) -> Bool {
         switch (action, last.action) {
         case (.click(.element, _, _), .click(.element, _, _)), (.click(.element, _, _), .performElementAction),
              (.performElementAction, .click(.element, _, _)), (.performElementAction, .performElementAction):
@@ -116,7 +324,8 @@ enum RepeatedStepGuard {
             // its place: "Mark as completed" is "Mark as incomplete" once pressed, and a list has the same name on every box.
             guard scene.targetRole == last.scene.targetRole else { return false }
             if isBox(scene) { return PlannerRoundPolicy.isSamePlace(scene.targetFrame, last.scene.targetFrame) }
-            return scene.targetName != nil && scene.targetName == last.scene.targetName
+            guard scene.targetName != nil && scene.targetName == last.scene.targetName else { return false }
+            return !isToggle || isSameTogglePlace(scene, windowOrigin: windowOrigin, as: last)
         case let (.typeText(text, _), .typeText(typed, _)):
             return text == typed && scene.targetRole == last.scene.targetRole && scene.targetName == last.scene.targetName
                 // A field may grow with what is written in it, but its corner stays.
@@ -124,6 +333,22 @@ enum RepeatedStepGuard {
         default:
             return action == last.action
         }
+    }
+
+    /// Distinguishes two same-named toggle buttons on different rows/bars while still matching a single toggle after its window moves.
+    /// Without a frame on either side, falls back to role and name.
+    private static func isSameTogglePlace(_ scene: StepScene, windowOrigin: Point?, as last: Worked) -> Bool {
+        guard let current = scene.targetFrame, let previous = last.scene.targetFrame else { return true }
+        if let currentWindow = windowOrigin, let previousWindow = last.windowOrigin {
+            let relCurrent = Rect(
+                x: current.origin.x - currentWindow.x, y: current.origin.y - currentWindow.y,
+                width: current.size.width, height: current.size.height)
+            let relPrevious = Rect(
+                x: previous.origin.x - previousWindow.x, y: previous.origin.y - previousWindow.y,
+                width: previous.size.width, height: previous.size.height)
+            return PlannerRoundPolicy.isSamePlace(relCurrent, relPrevious)
+        }
+        return PlannerRoundPolicy.isSamePlace(current, previous)
     }
 
     /// How many times the words ask for the same step; nil when they ask for several without saying how many. Known: one
@@ -205,8 +430,8 @@ enum RepeatedStepGuard {
     private static func withoutWrittenMeasures(_ request: String) -> String {
         let number = #"\d+(?:[.,]\d+)*"#
         var text = request.replacingOccurrences(of: "e-mail", with: "email", options: .caseInsensitive)
-        for measure in [#"(?:\bR|\bUS)?[$€£]\s*"# + number, number + #"\s*%"#, #"\b\d+\s*h(?:\s*\d+)?(?:\s*min)?\b"#,
-                        #"\b"# + number + #"\s*(?:s|seg|min|ms)\b"#] {
+        for measure in [#"(?:\bR|\bUS)?[$€£]\s*"# + number, number + #"\s*%"#, #"\b\d{1,2}:\d{2}\b"#,
+                        #"\b\d+\s*h(?:\s*\d+)?(?:\s*min)?\b"#, #"\b"# + number + #"\s*(?:s|seg|min|ms)\b"#] {
             text = text.replacingOccurrences(of: measure, with: " ", options: [.regularExpression, .caseInsensitive])
         }
         // "1,5 hora": the comma parts no clause.
@@ -277,15 +502,76 @@ enum RepeatedStepGuard {
     }
 
     /// The round after a refused step is told what happened. The line carries sizes, never typed text.
-    static func note(for action: Action, request: String) -> String {
+    static func note(for action: Action, request: String, differentValue: Bool = false, isToggle: Bool = false) -> String {
         let line = ActionJournal.sanitizedActionLine(for: action) ?? LoopDiagnostics.verb(of: action)
         let asked = timesAsked(request) ?? 1
-        let why = asked > 1
-            ? "it already ran \(asked) times in <history>, which is how many the request asks for."
-            : "it repeats the last step of <history>, which worked, and the request asks for it once."
+        let why = if isToggle {
+            asked > 1
+                ? "it is a toggle control that already ran \(asked) times in <history>, which is how many the request asks for."
+                : "it is a toggle control that already worked in <history>, and clicking it again would undo it."
+        } else if differentValue {
+            "it writes a different value into the same field right after a value that worked, and the request asks for one."
+        } else if asked > 1 {
+            "it already ran \(asked) times in <history>, which is how many the request asks for."
+        } else {
+            "it repeats the last step of <history>, which worked, and the request asks for it once."
+        }
         return "Your step \(line) did not run: \(why) Write only what is left, from this screen; if nothing is left, "
             + "write only done."
     }
+
+    /// True for ordinary toggle buttons (like mute, play/pause, full screen, captions) where clicking again undoes the action.
+    /// Counters, steppers, and navigation buttons stay repeatable.
+    private static func isToggleButton(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !["+", "-", "−", ">", "<"].contains(trimmed) else { return false }
+        let tokens = words(trimmed)
+        guard !tokens.isEmpty, tokens.allSatisfy({ !repeatableWords.contains($0) }) else { return false }
+        let joined = tokens.joined(separator: " ")
+        if togglePhrases.contains(joined) { return true }
+        let padded = " \(joined) "
+        return togglePhrases.contains { phrase in
+            padded.contains(" \(phrase) ") && (phrase.contains(" ") || toggleLeadingWords.contains(tokens[0]))
+        }
+    }
+
+    private static let repeatableWords: Set<String> = [
+        "proximo", "proxima", "next", "anterior", "previous", "avancar", "avanca", "advance", "forward",
+        "voltar", "back", "mais", "menos", "more", "less", "aumentar", "diminuir", "increase", "decrease",
+        "increment", "decrement",
+    ]
+
+    private static let toggleLeadingWords: Set<String> = [
+        "mudo", "mutar", "desmutar", "mute", "unmute", "silenciar", "play", "pause", "pausar", "reproduzir",
+        "shuffle", "aleatorio", "embaralhar", "repeat", "repetir", "loop", "legenda", "legendas", "captions",
+        "subtitles", "cc", "fullscreen", "toggle", "alternar", "ativar", "desativar", "ligar", "desligar",
+        "enable", "disable", "pin", "unpin", "fixar", "desafixar", "favoritar", "desfavoritar",
+        "curtir", "descurtir", "like", "unlike", "star", "unstar", "bookmark", "unbookmark",
+        "lock", "unlock", "travar", "destravar", "follow", "unfollow", "seguir",
+    ]
+
+    private static let togglePhrases: Set<String> = toggleLeadingWords.union([
+        "deixar de seguir", "parar de seguir",
+        "ativar som", "desativar som", "reativar som", "ligar som", "desligar som",
+        "ativar o som", "desativar o som", "reativar o som", "ligar o som", "desligar o som",
+        "tirar som", "tirar o som", "bota som",
+        "ativar audio", "desativar audio", "reativar audio", "ligar audio", "desligar audio",
+        "ativar o audio", "desativar o audio", "reativar o audio", "ligar o audio", "desligar o audio",
+        "turn on sound", "turn off sound", "sound on", "sound off", "toggle mute",
+        "closed captions", "tela cheia", "full screen", "sair da tela cheia", "exit full screen",
+        "modo escuro", "dark mode", "modo claro", "light mode", "turn on", "turn off",
+        "nao perturbe", "do not disturb", "modo aviao", "airplane mode",
+    ])
+
+    private static let correctionPhrases: [String] = [
+        "na verdade", "quer dizer", "ou melhor", "em vez de", "ao inves de", "desculpa", "desculpe",
+        "actually", "i mean", "instead", "sorry", "or rather",
+    ]
+    private static let validationErrorPhrases: [String] = [
+        "invalido", "invalida", "invalid", "erro", "error", "obrigatorio", "obrigatoria", "required",
+        "formato incorreto", "formato invalido", "invalid format", "must be", "deve ser", "nao pode",
+        "cannot be", "out of range", "fora do", "tente novamente", "try again", "valor incorreto", "wrong value",
+    ]
 
     private static func words(_ text: String) -> [String] { TextNormalizer.words(TextNormalizer.normalize(text)) }
 

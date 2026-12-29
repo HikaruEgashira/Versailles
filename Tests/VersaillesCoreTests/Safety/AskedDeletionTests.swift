@@ -29,6 +29,18 @@ struct AskedDeletionTests {
         #expect(AskedDeletion.isOfAnItem(said, among: listed) != isOneBeingWritten)
     }
 
+    @Test("the full stop at the end, said by its name", arguments: [
+        "Apaga o ponto.", "apaga o ponto final.", "tira o ponto", "apaga o último ponto", "delete the period.", "delete the full stop", "remove the full stop",
+    ])
+    func theStop(_ said: String) { #expect(AskedDeletion.isOfTheStop(said)) }
+
+    @Test("another sign, another part of it, or something else", arguments: [
+        "apaga o ponto e vírgula", "apaga o ponto e a vírgula", "apaga a vírgula", "apaga dois pontos", "apaga a última letra", "não apaga o ponto",
+        "apaga o ponto amanhã", "delete the comma", "delete the semicolon", "apaga o título",
+        "apaga a última estrofe.", "apaga isso", "apaga o texto",
+    ])
+    func notTheStop(_ said: String) { #expect(!AskedDeletion.isOfTheStop(said)) }
+
     @Test("nothing to delete, or not now", arguments: [
         nil, "Não, melhor amanhã cedo.", "seleciona tudo", "não apaga isso", "apaga isso amanhã", "como apagar um texto?", "apaga isso. Deixa pra lá.",
         "No, tomorrow morning is better.", "don't delete it", "tira um print",

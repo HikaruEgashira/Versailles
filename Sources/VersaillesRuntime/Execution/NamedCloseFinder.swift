@@ -12,10 +12,10 @@ enum NamedCloseFinder {
     }
 
     /// Nil when nothing on the screen in hand answers to the name.
-    static func find(_ asked: NamedClose, on screen: AccessibilitySnapshot) -> Found? {
+    static func find(_ asked: NamedClose, on screen: AccessibilitySnapshot, system: HostSystem = .current) -> Found? {
         guard let closeTab = try? KeyCombo(key: "w", modifiers: [.command]) else { return nil }
         if PageName.isInFront(asked.words, site: asked.site, on: screen) { return .actions([.press(closeTab)], confirmsTab: false) }
-        if let app = asked.application, app.isRunning { return quit(app) }
+        if let app = asked.application, app.isRunning { return quit(app, system: system) }
         // A page's own tab is not one Command-W takes, in a browser or out of it.
         let tabs = TabStrip.strips(in: screen).filter { !$0.isInPage }.flatMap(\.tabs).filter { tab in
             [tab.title, tab.label].compactMap { $0 }.contains { PageName.isNamed($0, asked.words, isSite: asked.site != nil) }
@@ -26,9 +26,10 @@ enum NamedCloseFinder {
         return .actions([.performElementAction(tab.id, name: "AXPress"), .press(closeTab)], confirmsTab: true)
     }
 
-    /// As "fecha a <app>" always did: the app comes to the front and gets Command-Q. What is not saved, it asks about.
-    static func quit(_ app: NamedClose.Application) -> Found? {
-        (try? KeyCombo(key: "q", modifiers: [.command])).map {
+    /// As "fecha a <app>" always did: the app comes to the front and gets Command-Q on a Mac, or quit-app on Windows/Linux.
+    static func quit(_ app: NamedClose.Application, system: HostSystem = .current) -> Found? {
+        let combo = system == .mac ? try? KeyCombo(key: "q", modifiers: [.command]) : KeyCombo(.quitApp)
+        return combo.map {
             .actions([.openApplication(name: app.name), .press($0)], confirmsTab: false)
         }
     }
@@ -53,7 +54,7 @@ extension TurnRouterEngine {
             let steps = actions.map { action in
                 var rationale: String?
                 if case .performElementAction = action { rationale = TabCommands.switchRationale }
-                if case let .press(combo) = action, combo.key == "w" {
+                if case let .press(combo) = action, combo.isCloseWindowCommand {
                     rationale = closing
                 }
                 return ActionStep(id: UUID(), action: action, rationale: rationale, origin: .fastPath,
@@ -68,8 +69,8 @@ extension TurnRouterEngine {
             return .unableToDecide(message: message, metrics: metrics)
         }
 
-        let found = snapshot.flatMap { NamedCloseFinder.find(asked, on: $0) }
-            ?? asked.application.flatMap { $0.isRunning ? NamedCloseFinder.quit($0) : nil }
+        let found = snapshot.flatMap { NamedCloseFinder.find(asked, on: $0, system: fastPath.system) }
+            ?? asked.application.flatMap { $0.isRunning ? NamedCloseFinder.quit($0, system: fastPath.system) : nil }
         switch found {
         case let .actions(actions, confirmsTab):
             return steps(actions, closing: confirmsTab ? TabCommands.closeRationale : NamedClose.inFrontRationale)

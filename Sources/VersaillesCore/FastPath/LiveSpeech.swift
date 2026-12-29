@@ -262,6 +262,12 @@ public struct LiveSpeechSegmenter: Sendable {
                !Self.isObject(words, at: index, clauseStart: clauseStart), !protected.contains(index) {
                 return (index, index)
             }
+            if tokens[index - 1].punctuationAfter,
+               StopPhrases.isWorkStopPrefix(Array(words[clauseStart..<index])),
+               StopPhrases.opensWithAWish(Array(words[index...])),
+               !protected.contains(index) {
+                return (index, index)
+            }
             // "abre o Safari e não rola pra baixo": after a "não" the verb starts nothing of its own.
             if DeniedOrder.opens(transcript.tokens, at: index - 1) {
                 index += 1
@@ -1076,7 +1082,7 @@ public struct LiveSpeechCoordinator: Sendable {
     private static func closesOrDeletes(_ segment: LiveSpeechSegment, clause: Reading, on system: HostSystem) -> Bool {
         if case let .press(combo)? = clause.action {
             if case .wifi(false)? = SystemSetting(key: combo.key) { return true }
-            if combo.modifiers.contains(.command), ["w", "q"].contains(combo.key) { return true }
+            if combo.isCloseOrQuitCommand || combo.modifiers.contains(.command) && ["w", "q"].contains(combo.key) { return true }
             if ["delete", "backspace", "forward-delete"].contains(combo.key) { return true }
         }
         if case .closeTab? = clause.intent { return true }

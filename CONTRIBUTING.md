@@ -27,7 +27,7 @@ Precisa do Xcode 27 ou mais novo (Swift 6.4), completo; o teste automático usa 
 8 GB com macOS 27.3 e Xcode 27.1, a compilação usou 1,8 GB de disco e levou os tempos abaixo na primeira vez.
 
 ```sh
-git clone https://github.com/graseeel/Versailles   # para mandar PR, clone o seu fork
+git clone https://github.com/Grasel-Labs/Versailles   # para mandar PR, clone o seu fork
 cd Versailles
 scripts/check-portable.sh   # 6 segundos
 scripts/test.sh             # compila (5 min na primeira vez) e testa; aceita --filter VersaillesCoreTests
@@ -85,7 +85,7 @@ You need the full Xcode 27 or newer (Swift 6.4); CI uses 27.3. For reference, on
 Xcode 27.1, the build used 1.8 GB of disk and took the times below on a first run.
 
 ```sh
-git clone https://github.com/graseeel/Versailles   # to send a pull request, clone your fork
+git clone https://github.com/Grasel-Labs/Versailles   # to send a pull request, clone your fork
 cd Versailles
 scripts/check-portable.sh   # 6 seconds
 scripts/test.sh             # builds (5 min the first time) and tests; takes --filter VersaillesCoreTests

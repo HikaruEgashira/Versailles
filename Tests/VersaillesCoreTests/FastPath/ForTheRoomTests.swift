@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import VersaillesCore
 
@@ -83,5 +84,52 @@ struct ForTheRoomTests {
         for text in ["faz um resumo", "faz uma lista dos dias da semana", "faz duas cópias", "faz isso de novo no fim"] {
             #expect(OpenMicrophoneFilter.isForTheAssistant(text, route: .ignore) && !isForTheRoom(text), "\(text)")
         }
+    }
+
+    /// Questions asked to the app itself about what it sees or how to stop it are not room talk.
+    @Test("questions asked to the app itself", arguments: [
+        ("você enxerga o que eu estou vendo?", false), ("e se eu quiser que você pare?", false),
+        ("você enxerga a minha tela?", false), ("e se eu quiser que você cancele?", false),
+        ("can you see what I'm seeing?", false), ("what if I want you to stop?", false),
+        ("can you see my screen?", true), ("do you see my screen?", true),
+        ("você vê a tela?", true), ("você vê minha tela?", true), ("você consegue ver minha tela?", true),
+        ("você enxerga a porta?", true), ("você viu meu casaco?", true), ("e se eu quiser que você feche a porta?", true),
+        ("e se eu quiser que você pare de gritar?", true), ("você enxerga o Paulo?", true), ("você enxerga a cozinha?", true),
+        ("can you see the door?", true), ("can you see my keys?", true), ("can you see the kids?", true),
+        ("what if I want you to leave?", true), ("what if I want you to stop yelling?", true), ("you should see my screen", true),
+    ])
+    func questionsAboutTheAppItself(_ text: String, _ isTheirs: Bool) {
+        #expect(isForTheRoom(text) == isTheirs, "\(text)")
+    }
+
+    @Test("calling the app by name still answers video-call screen questions")
+    func calledByNameAnswersCanYouSeeMyScreen() {
+        let now = Date()
+        let transcript = Transcript(
+            id: UUID(), text: "Versailles, can you see my screen?", isFinal: true, locale: "en-US",
+            confidence: 0.9, startedAt: now, updatedAt: now, providerID: "test")
+        let decision = FastPathEngine(config: .default).evaluate(
+            transcript: transcript, sessionOpen: false, snapshot: nil, lastActionLine: nil)
+        #expect(decision.addressed)
+    }
+
+    /// A clear computer request followed by a comma and a reason mentioning somebody at home stays a request.
+    @Test("a request followed by a reason mentioning family", arguments: [
+        ("risca o do lixo, meu marido já levou", false), ("abre o Spotify, minha filha quer ouvir", false),
+        ("cross off the trash one, my husband already took it", false), ("open Spotify, my daughter wants to listen", false),
+        ("meu marido já levou o lixo", true), ("minha filha quer ouvir Spotify", true),
+        ("risca o do lixo pro meu marido", true), ("abre a porta, meu marido chegou", true),
+        ("pega o casaco, meu pai tá esperando", true), ("traz a toalha, meu pai pediu", true),
+        ("busca o pão, minha mãe pediu", true), ("guarda as compras, meu filho já foi", true),
+        ("põe a mesa, minha esposa chegou", true), ("fecha a porta, minha filha tá dormindo", true),
+        ("liga a luz, minha mãe não enxerga", true), ("grab your coat, dad's waiting", true),
+        ("abre o Spotify, filha", true), ("abre o Spotify, você não ouviu?", true),
+        ("leva o lixo, meu marido esqueceu", true), ("abre o Spotify, vai buscar seu irmão", true),
+        ("my husband already took out the trash", true), ("my daughter wants to listen to Spotify", true),
+        ("open Spotify for my daughter", true), ("open the door, my husband is here", true),
+        ("take out the trash, my husband forgot", true), ("open Spotify, honey", true),
+    ])
+    func requestWithHouseholdReason(_ text: String, _ isTheirs: Bool) {
+        #expect(isForTheRoom(text) == isTheirs, "\(text)")
     }
 }

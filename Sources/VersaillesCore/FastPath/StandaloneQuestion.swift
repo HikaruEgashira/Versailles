@@ -42,6 +42,7 @@ public enum StandaloneQuestion {
             if let first = words.first, isAboutTheScreen, ["tem", "ha", "existe", "is", "are", "does"].contains(first) {
                 return .forTheAssistant
             }
+            if asksAboutPrompt(words) { return .forTheAssistant }
             if asksIfAFact(words, isMarked: text.contains("?")) || namesAFact(words) { return .forTheAssistant }
             if wasAskedPolitely { return .unclear }
             return opensLikeTalk(words) ? .forSomebodyElse : .unclear
@@ -667,6 +668,17 @@ public enum StandaloneQuestion {
         }
         return ["give", "da", "de", "diz", "diga", "fala", "fale", "tell", "say", "name", "read", "le", "leia", "conta"].contains(verb)
             && (!told.isDisjoint(with: factNouns) || !told.isDisjoint(with: onTheScreen)) && !speaksToSomebody(Array(rest))
+    }
+
+    /// "Does it want a password?", "pede uma senha?": asks whether the screen is prompting for a credential, without treating
+    /// personal questions like "where did I put my password?" as open-microphone requests.
+    private static func asksAboutPrompt(_ words: [String]) -> Bool {
+        let enPrompts: [[String]] = [["does", "it", "want"], ["does", "it", "need"], ["does", "it", "ask", "for"], ["is", "it", "asking", "for"]]
+        if let prefix = enPrompts.first(where: { words.starts(with: $0) }) {
+            let tail = Array(words.dropFirst(prefix.count))
+            return [["a", "password"], ["the", "password"], ["password"], ["a", "senha"]].contains(tail)
+        }
+        return [["pede", "senha"], ["pede", "uma", "senha"], ["quer", "senha"], ["quer", "uma", "senha"], ["precisa", "de", "senha"]].contains(words)
     }
 
     /// "que horas são em Tóquio", "what's the date".

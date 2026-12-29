@@ -580,6 +580,7 @@ public struct FastPathEngine: Sendable {
             || matchedNewItem?.hasVerb == true
             || note != nil
             || itemRequest != nil
+            || DictatedWords.barePlacement(stripped.originalRemainder ?? original) != nil
             // "Clica no vídeo da Ana", "deixa o de cima em tela cheia": which player is found on the screen, too.
             || VideoRequest.read(stripped.originalRemainder ?? joinedAfter) != nil
             || isPlannerShaped(joinedAfter)

@@ -4,7 +4,7 @@ O Versailles é gratuito e de código aberto — nada do que existe hoje vai fic
 
 O instalador do Windows **não tem certificado pago** (a assinatura digital paga que confirma para o Windows quem publicou o programa). Por isso, o navegador e o Windows mostram avisos antes de deixar o instalador abrir. Isso é normal e esperado — não quer dizer que o arquivo tenha vírus.
 
-Siga os passos abaixo só se você baixou o instalador direto da [página oficial de versões do Versailles](https://github.com/graseeel/Versailles/releases).
+Siga os passos abaixo só se você baixou o instalador direto da [página oficial de versões do Versailles](https://github.com/Grasel-Labs/Versailles/releases).
 
 **O que precisa:** Windows 10 versão 1709 ou mais novo, ou Windows 11, num computador com processador Intel ou AMD de 64 bits. Com processador ARM, precisa do Windows 11. Num computador que não serve, o instalador avisa e não instala nada.
 
@@ -69,7 +69,7 @@ Em alguns computadores mais novos com Windows 11, um recurso chamado **Controle 
 - **não aparece** o botão **Executar assim mesmo**;
 - **não existe** opção para liberar só um aplicativo.
 
-Se isso acontecer no seu computador, **não desligue o antivírus nem a proteção do Windows**. Nesse computador o Versailles ainda não instala, e a gente quer saber disso: abra um aviso em [github.com/graseeel/Versailles/issues](https://github.com/graseeel/Versailles/issues).
+Se isso acontecer no seu computador, **não desligue o antivírus nem a proteção do Windows**. Nesse computador o Versailles ainda não instala, e a gente quer saber disso: abra um aviso em [github.com/Grasel-Labs/Versailles/issues](https://github.com/Grasel-Labs/Versailles/issues).
 
 ---
 

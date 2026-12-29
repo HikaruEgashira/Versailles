@@ -111,6 +111,7 @@ final class AppComposition {
     private(set) lazy var shortcut: GlobalShortcut = {
         let shortcut = GlobalShortcut(action: activated)
         shortcut.phaseHandler = { [weak self] in self?.shortcutPhase($0) }
+        shortcut.onHotKeyChanged = { [weak self] combo in self?.inputDriver.setIgnoredShortcut(combo) }
         return shortcut
     }()
     private var hold: ShortcutHold {
@@ -141,9 +142,10 @@ final class AppComposition {
         let local = RoutingServices(registry: ProviderRegistry(), applications: installedApplications).fastPath
         return await HeardVoice.hasItsTarget($0, measured: $1, on: target, fastPath: local, locale: WakeSettings.recognizerLocale())
     }
+    private lazy var inputDriver = CGEventInputDriver(beforeVolumeKey: { [listeningVolume] in await listeningVolume.giveBackNow() })
     private lazy var assembly = SessionAssembly(
         screen: ScreenCaptureKitSource(), accessibility: accessibilityReader,
-        input: CGEventInputDriver(beforeVolumeKey: { [listeningVolume] in await listeningVolume.giveBackNow() }),
+        input: inputDriver,
         applications: WorkspaceApplicationController(),
         microphone: microphone, speakers: EngineAudioOutput(), overlay: HumanOverlay(base: HeldSpeechOverlay(base: overlay,
             answerTakesThePlace: { [weak self] in self?.invocation?.answerTakesThePlace() ?? false },
@@ -476,6 +478,7 @@ final class AppComposition {
             if self?.mayOpenForVoice == true { self?.prepareApplicationInFront() }
         }
         controller.callHeard = { [weak self] in self?.earlyCall.hear($0) }
+        controller.callReading = { [weak self] in self?.earlyCall.reading(for: $0) }
         controller.callLevel = { [weak self] in self?.earlyCall.level($0) }
         controller.callEnded = { [weak self] in self?.earlyCall.end() }
         controller.callHeld = { [weak self] in self?.earlyCall.hold() }

@@ -23,6 +23,9 @@ final class PendingPause: @unchecked Sendable {
 
     func heardSilence() { lock.withLock { soundUntil = nil } }
 
+    /// Drops only an in-flight resume attempt so a pause that did nothing keeps the pause before it.
+    func invalidateAttempt() { lock.withLock { request = nil } }
+
     func spend() { lock.withLock { request = nil; programs = []; button = nil } }
 
     private var button: PauseButton?

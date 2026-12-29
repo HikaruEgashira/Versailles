@@ -40,25 +40,96 @@ private final class SlowModel: @unchecked Sendable {
 
 /// The microphone of the name, 10 ms at a time.
 private final class Room: AudioInput {
-    private let sound = OSAllocatedUnfairLock(initialState: AsyncThrowingStream<AudioChunk, Error>.Continuation?.none)
-    var isOpen: Bool { sound.withLock { $0 != nil } }
+    private struct State {
+        var isOpen = false
+        var queue: [AudioChunk] = []
+        var consumer: CheckedContinuation<AudioChunk?, Never>?
+        var nextTime = WindowsAudioInput.hostTimeNanos() - 3_200_000_000
+        var enqueued = 0
+        var entered = 0
+        var waiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    }
+    private let sound = OSAllocatedUnfairLock(initialState: State())
+    var isOpen: Bool { sound.withLock { $0.isOpen } }
     var level: AsyncStream<Float> { AsyncStream { $0.finish() } }
 
     func start(_: AudioInputConfiguration) async throws -> AsyncThrowingStream<AudioChunk, Error> {
-        let (stream, continuation) = AsyncThrowingStream<AudioChunk, Error>.makeStream()
-        sound.withLock { $0 = continuation }
-        return stream
+        sound.withLock { $0.isOpen = true }
+        return AsyncThrowingStream { [self] in await nextChunk() }
     }
     func stop() async {
-        sound.withLock {
-            defer { $0 = nil }
-            return $0
-        }?.finish()
+        let (consumer, waiters) = sound.withLock { state -> (CheckedContinuation<AudioChunk?, Never>?, [CheckedContinuation<Void, Never>]) in
+            state.isOpen = false
+            state.queue.removeAll()
+            defer {
+                state.consumer = nil
+                state.waiters.removeAll()
+            }
+            return (state.consumer, state.waiters.map(\.continuation))
+        }
+        consumer?.resume(returning: nil)
+        for waiter in waiters { waiter.resume() }
+    }
+    private func nextChunk() async -> AudioChunk? {
+        await withCheckedContinuation { continuation in
+            let (immediate, ready) = sound.withLock { state -> (AudioChunk??, [CheckedContinuation<Void, Never>]) in
+                state.entered += 1
+                // Asking for chunk N+1 proves the caller finished handling chunk N.
+                let ready = state.waiters.filter { state.entered > $0.target }.map(\.continuation)
+                state.waiters.removeAll { state.entered > $0.target }
+                if !state.isOpen { return (.some(nil), ready) }
+                if !state.queue.isEmpty { return (.some(state.queue.removeFirst()), ready) }
+                state.consumer = continuation
+                return (.none, ready)
+            }
+            for waiter in ready { waiter.resume() }
+            if let immediate { continuation.resume(returning: immediate) }
+        }
+    }
+    private func enqueue(_ chunks: [AudioChunk]) -> Int {
+        let (consumer, first, target) = sound.withLock { state -> (CheckedContinuation<AudioChunk?, Never>?, AudioChunk?, Int) in
+            guard state.isOpen, !chunks.isEmpty else { return (nil, nil, state.enqueued) }
+            state.enqueued += chunks.count
+            if let consumer = state.consumer {
+                state.consumer = nil
+                state.queue.append(contentsOf: chunks.dropFirst())
+                return (consumer, chunks.first, state.enqueued)
+            }
+            state.queue.append(contentsOf: chunks)
+            return (nil, nil, state.enqueued)
+        }
+        if let consumer, let first { consumer.resume(returning: first) }
+        return target
     }
     func hear(_ sample: Int16) {
         let data = [Int16](repeating: sample, count: 160).withUnsafeBufferPointer { Data(buffer: $0) }
-        sound.withLock { $0 }?.yield(AudioChunk(format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16), data: data,
-                                                hostTimeNanos: WindowsAudioInput.hostTimeNanos()))
+        _ = enqueue([AudioChunk(format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16), data: data,
+                                hostTimeNanos: WindowsAudioInput.hostTimeNanos())])
+    }
+    /// Emits `count` 10 ms pieces with monotonic synthetic timestamps, without waiting on the real clock.
+    @discardableResult
+    func hearTimed(_ sample: Int16, count: Int = 1) -> Int {
+        let data = [Int16](repeating: sample, count: 160).withUnsafeBufferPointer { Data(buffer: $0) }
+        let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
+        let chunks = sound.withLock { state -> [AudioChunk] in
+            guard state.isOpen else { return [] }
+            return (0..<count).map { _ in
+                state.nextTime += 10_000_000
+                return AudioChunk(format: format, data: data, hostTimeNanos: state.nextTime)
+            }
+        }
+        return enqueue(chunks)
+    }
+    /// Returns once the consumer has finished handling chunk `target` and asked for the next one.
+    func waitUntilConsumed(_ target: Int) async {
+        await withCheckedContinuation { continuation in
+            let done = sound.withLock { state -> Bool in
+                if !state.isOpen || state.entered > target { return true }
+                state.waiters.append((target, continuation))
+                return false
+            }
+            if done { continuation.resume() }
+        }
     }
 }
 
@@ -178,8 +249,7 @@ struct NameMicrophoneWhileLoadingTests {
     @MainActor private final class App {
         let bench: Bench, assembly: WindowsSessionAssembly, host: LinuxUIHost, hands = CountingHands()
         let model: SlowModel, room = Room(), request = SpokenMicrophone(), shell = FakeShell { $0 == "Notice" ? "true" : "null" }
-        /// Pieces of voice still to come, and of quiet that came.
-        private let pieces = OSAllocatedUnfairLock(initialState: (voice: 0, quiet: 0))
+        /// Quiet chunks keep arriving so the microphone notices once the model finishes loading.
         private var sound: Task<Void, Never>?
 
         /// Without the `name`, only the shortcut. The model does not load until the test lets it.
@@ -192,23 +262,15 @@ struct NameMicrophoneWhileLoadingTests {
                                               configurationStore: bench.store, microphone: WindowsAudioInput(device: request.device),
                                               soundPlaying: { false })
             assembly.voiceModels = bench.voice
-            let (model, room, pieces) = (model, room, pieces)
+            let (model, room) = (model, room)
             model.fails(fails)
             model.gate.shut()
             assembly.test = .init(observer: EditorInFront(), executor: hands, parakeet: { model.engine(in: $0, keeps: keeps, idle: idle) },
                                   nameMicrophone: room)
             sound = Task.detached {
                 while !Task.isCancelled {
-                    let isVoice = pieces.withLock { pieces in
-                        guard pieces.voice > 0 else {
-                            pieces.quiet += 1
-                            return false
-                        }
-                        pieces.voice -= 1
-                        return true
-                    }
-                    room.hear(isVoice ? SlowModel.voice : 10)
-                    try? await Task.sleep(for: .milliseconds(10))
+                    room.hearTimed(10)
+                    try? await Task.sleep(for: .milliseconds(50))
                 }
             }
             await assembly.setSilentMode(true)
@@ -227,15 +289,12 @@ struct NameMicrophoneWhileLoadingTests {
         var notices: Int { shell.everythingAsked.filter { $0.method == "Notice" }.count }
         var wake: WindowsWakeState { get throws { try #require(assembly.voiceSession.wake) } }
 
-        /// "Versailles, abre a calculadora", after a moment of quiet. It returns longer after that than the listening for the name
-        /// waits for the words of a sentence.
+        /// "Versailles, abre a calculadora", framed by quiet with synthetic 10 ms timestamps, held by the microphone before the model loads.
         func calls() async throws {
-            // Counted in sound and not in time: with less than a short pause before it, it would be the end of another sentence.
-            let quiet = pieces.withLock { $0.quiet }
-            try await eventually("a moment of quiet") { pieces.withLock { $0.quiet } >= quiet + 60 }
-            pieces.withLock { $0.voice = 160 }
-            try await eventually("it is said") { pieces.withLock { $0.voice } == 0 }
-            try await Task.sleep(for: .seconds(4))
+            room.hearTimed(10, count: 60)
+            room.hearTimed(SlowModel.voice, count: 160)
+            let last = room.hearTimed(10, count: 100)
+            await room.waitUntilConsumed(last)
         }
         /// The shortcut held while the words are said, and let go.
         func asksWithTheShortcut() async throws {

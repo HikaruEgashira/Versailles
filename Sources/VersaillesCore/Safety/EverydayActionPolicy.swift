@@ -209,7 +209,7 @@ enum EverydayActionPolicy {
         case .printScreen, .showDesktop, .startMenu, .hideApp, .minimizeWindow, .maximizeWindow: target.sensitiveFlows.isSubset(of: [.messaging])
         case .windowLeft, .windowRight, .windowTop, .windowBottom, .windowTopLeft, .windowTopRight, .windowBottomLeft, .windowBottomRight,
              .allWindows, .desktopLeft, .desktopRight: [.person, .caller, .anyone].contains(speaker)
-        case .searchWindows, .captureArea, .emojiPanel, .lockScreen: false
+        case .searchWindows, .captureArea, .emojiPanel, .lockScreen, .closeWindow, .quitApp: false
         }
     }
 

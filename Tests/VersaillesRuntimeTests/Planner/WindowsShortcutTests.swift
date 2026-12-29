@@ -62,7 +62,7 @@ import VersaillesProviders
     /// window a Mac names too are steps.
     @Test(arguments: WindowsCommand.allCases)
     func onLinuxOnlyTheKeysThatAreThere(_ command: WindowsCommand) async throws {
-        let isThere = [.printScreen, .showDesktop, .startMenu].contains(command) || command.isOnAMac
+        let isThere = [.printScreen, .showDesktop, .startMenu, .closeWindow, .quitApp].contains(command) || command.isOnAMac
         #expect(try await pressed("press \(command.rawValue)", isWindows: false, isLinux: true) == (isThere ? [.press(KeyCombo(command))] : []))
     }
 

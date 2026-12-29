@@ -501,12 +501,11 @@ private func makeConfiguration(
 
 private func waitUntil(
     _ description: String,
-    timeout: Duration = .seconds(60),
+    timeout: Duration? = nil,
     condition: @escaping @Sendable () async -> Bool
 ) async {
-    let clock = ContinuousClock()
-    let deadline = clock.now + timeout
-    while clock.now < deadline, !Task.isCancelled {
+    let deadline = timeout.map { ContinuousClock.now + $0 }
+    while !Task.isCancelled, deadline.map({ ContinuousClock.now < $0 }) ?? true {
         if await condition() { return }
         try? await Task.sleep(for: .milliseconds(2))
     }

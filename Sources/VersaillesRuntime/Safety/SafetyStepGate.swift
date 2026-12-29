@@ -58,8 +58,9 @@ public struct SafetyStepGateInput: Sendable {
     public var frontApplicationWasCopiedFromByThisRequest = false
     /// `StepGateContext.frontApplicationWasNamedToClose`.
     public var frontApplicationWasNamedToClose = false
-    /// `StepGateContext.dragStartElementID` and `screens`.
+    /// `StepGateContext.dragStartElementID`, `dragDestination`, and `screens`.
     public var dragStartElementID: ElementID?
+    public var dragDestination: ScreenElement?
     public var screens: [Rect] = []
     /// `StepGateContext.followsSensitiveApplication`.
     public var followsSensitiveApplication = false
@@ -286,6 +287,7 @@ public struct SafetyStepGate: StepGate {
         input.frontApplicationWasCopiedFromByThisRequest = context.frontApplicationWasCopiedFromByThisRequest
         input.frontApplicationWasNamedToClose = context.frontApplicationWasNamedToClose
         input.dragStartElementID = context.dragStartElementID
+        input.dragDestination = context.dragDestination
         input.screens = context.screens
         input.followsSensitiveApplication = context.followsSensitiveApplication
         input.linkAddress = context.linkAddress
@@ -661,6 +663,9 @@ public struct SafetyStepGate: StepGate {
         }
         target.surroundings = StepSurroundingsReader.read(
             known, target: element, focus: focusedSnapshotElement, flows: input.sensitiveFlows, again: input.again, in: input.snapshot, reading: input.reading)
+        if case .drag = step.action {
+            target.surroundings.dragDestination = input.dragDestination.map { ListItemName.named($0, in: input.snapshot) }
+        }
         if SubscriptionButton.opensAPlan(element) { target.mayTakeAPayment = Self.mayTakeAPayment(input.snapshot) }
         if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot, beside: element) }
         let asksToPay = preferences.asks(before: .payOrBuy)

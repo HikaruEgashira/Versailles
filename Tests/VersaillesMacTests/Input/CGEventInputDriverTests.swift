@@ -99,6 +99,70 @@ struct CGEventInputDriverTests {
         #expect(classifier.classify(type: .keyUp, keyCode: 0, userData: 0) == nil)
     }
 
+    @Test func classifierReportsRealScrollWheelAndFiltersSynthetic() {
+        let classifier = CGUserInputClassifier(agentTag: 0x5645_5253_0000_0001)
+        let hid = Int64(CGEventSourceStateID.hidSystemState.rawValue)
+        let otherPID: Int64 = 999_999
+
+        #expect(classifier.classify(
+            type: .scrollWheel, userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID
+        ) == .scrollWheel)
+        #expect(classifier.classify(
+            type: .scrollWheel, userData: classifier.agentTag, sourceStateID: hid, sourceUnixProcessID: otherPID
+        ) == nil)
+        #expect(classifier.classify(
+            type: .scrollWheel, userData: 0, sourceStateID: 0, sourceUnixProcessID: otherPID
+        ) == nil)
+        #expect(classifier.classify(
+            type: .scrollWheel, userData: 0, sourceStateID: hid,
+            sourceUnixProcessID: Int64(ProcessInfo.processInfo.processIdentifier)
+        ) == nil)
+        #expect(classifier.classify(
+            type: .scrollWheel, momentumPhase: 1, userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID
+        ) == nil)
+        #expect(classifier.allowsScroll(at: 10.0, last: nil))
+        #expect(!classifier.allowsScroll(at: 10.0625, last: 10.0))
+        #expect(classifier.allowsScroll(at: 10.125, last: 10.0))
+        #expect(!classifier.allowsScroll(at: 0.0625, last: 0.0))
+        #expect(classifier.allowsScroll(at: 0.1, last: 0.0))
+        #expect(MacUserInputEvent.scrollWheel(point: Point(x: -120, y: 45)).portable == .scrollWheel)
+        #expect(MacUserInputEvent.scrollWheel(point: Point(x: -120, y: 45)) != MacUserInputEvent.scrollWheel(point: Point(x: 10, y: 45)))
+    }
+
+    @Test func classifierIgnoresConfiguredShortcutKey() {
+        let classifier = CGUserInputClassifier(agentTag: 0x5645_5253_0000_0001)
+        let hid = Int64(CGEventSourceStateID.hidSystemState.rawValue)
+        let otherPID: Int64 = 999_999
+        let space = Int64(CGInputMapping.keyCode(for: .space))
+        let letterA = Int64(CGInputMapping.keyCode(for: .a))
+        let optionSpace = CGUserInputClassifier.Shortcut(keyCode: CGKeyCode(space), modifiers: .maskAlternate)
+
+        #expect(classifier.classify(
+            type: .keyDown, keyCode: space, flags: [.maskAlternate, .maskNonCoalesced],
+            userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID, shortcut: optionSpace
+        ) == nil)
+        #expect(classifier.classify(
+            type: .keyDown, keyCode: space, flags: [],
+            userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID, shortcut: optionSpace
+        ) == .keyPressed)
+        #expect(classifier.classify(
+            type: .keyDown, keyCode: letterA, flags: .maskAlternate,
+            userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID, shortcut: optionSpace
+        ) == .keyPressed)
+        #expect(classifier.classify(
+            type: .keyDown, keyCode: space, flags: [.maskCommand, .maskAlternate],
+            userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID, shortcut: optionSpace
+        ) == .keyPressed)
+        #expect(classifier.classify(
+            type: .keyDown, keyCode: space, flags: .maskAlternate,
+            userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID, shortcut: nil
+        ) == .keyPressed)
+        #expect(classifier.classify(
+            type: .keyDown, keyCode: CGUserInputClassifier.escapeKeyCode, flags: .maskAlternate,
+            userData: 0, sourceStateID: hid, sourceUnixProcessID: otherPID, shortcut: optionSpace
+        ) != nil)
+    }
+
     @Test func isSyntheticFiltersTagNonHIDAndOwnPID() {
         let classifier = CGUserInputClassifier(agentTag: 0x5645_5253_0000_0001)
         let hid = Int64(CGEventSourceStateID.hidSystemState.rawValue)

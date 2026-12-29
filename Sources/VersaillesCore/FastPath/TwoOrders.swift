@@ -28,6 +28,7 @@ extension FastPathEngine {
         let protected = RequestSpans(words: said.words, original: said.text, apps: appResolver, titles: Self.clickedNames(decision, on: snapshot))
         let joints = Self.joints(of: said, protected: protected)
         guard !joints.isEmpty, joints.count <= Self.mostJoints, said.tokens.count <= Self.mostWords, !isMadeOfTheirWords(decision, in: stripped.words, on: snapshot) else { return nil }
+        if case .volume = decision.intent, MediaCommands.lowersVolumeUrgently(stripped.words) { return nil }
         let isCalled = transcript.isDeliberate || stripped.hasWakeWord
         var orders = 0, isOneLeft = false
         // Nil once an order is one that cannot be done here after another.

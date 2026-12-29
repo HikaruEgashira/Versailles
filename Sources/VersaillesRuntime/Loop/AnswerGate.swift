@@ -173,7 +173,7 @@ extension AnswerGate {
         guard given.isEmpty, evaluation.reasons.contains(.possibleDataLoss) else { return given }
         if case let .press(combo) = request.step.action {
             if combo.key == "delete" || combo.key == "forward-delete" { return ["apagar"] }
-            if combo.modifiers == [.command], combo.key == "w" || combo.key == "q" { return ["fechar"] }
+            if combo.isCloseOrQuitCommand { return ["fechar"] }
             // Ctrl+D on Windows, by the end of the question, which is after the name of the item.
             if ["para a Lixeira?", "to the Recycle Bin?"].contains(where: request.summary.hasSuffix) { return ["apagar"] }
         }

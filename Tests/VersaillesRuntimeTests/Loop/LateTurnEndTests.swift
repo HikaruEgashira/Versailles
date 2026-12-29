@@ -82,7 +82,7 @@ struct LateTurnEndTests {
         await say("pedido novo")
         #expect(await newRoute.waitUntilEntered())
         await oldAnswer.open()
-        await opening.value
+        _ = await opening.value
 
         #expect(remembered.isEmpty, "the new one did nothing yet")
         #expect(await timing.events.allSatisfy { $0.stage != .turnFinished })

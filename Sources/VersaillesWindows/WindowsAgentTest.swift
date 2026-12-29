@@ -211,6 +211,8 @@ extension WindowsSessionAssembly {
         var measured: MeasuredVoice?
         /// Told when the sound kept to judge the last words is forgotten, and whether a request that listens is spared.
         var soundForgotten: (@Sendable (_ sparingARequest: Bool) -> Void)?
+        /// Told once a stop of the microphone test has been counted.
+        var microphoneTestStopped: (@Sendable () -> Void)?
         /// Takes the lines of what happens to a request, in the place of the record of this computer.
         var log: (@Sendable (String) -> Void)?
     }

@@ -236,6 +236,8 @@ struct WritingRequestTests {
         "apaga a luz", "apaga o fogão", "remove the last item from the cart", "tira esse item do carrinho", "tira o som", "tira a foto", "delete the last email", "Põe uma música no começo.", "põe um timer no fim do dia", "coloca o vídeo no começo", "põe a mesa no final",
         "Melhor assim.", "melhor não", "melhor esperar", "melhor a gente ir", "na verdade eu gosto", "na verdade, abre o Safari", "better now", "actually, open Safari", "I mean it",
         "muda a janela pra direita", "troca a música por outra", "change the volume to 50",
+        // The full stop said by its name is a key of the text, and not a word to take out ("Apaga o ponto.").
+        "Apaga o ponto.", "apaga o ponto final.", "tira o ponto", "delete the period.", "delete the full stop",
     ])
     func whatIsNoPartOfATextIsNot(_ said: String) { #expect(read(said)?.isOfAPart != true, "\(String(describing: read(said)))") }
 

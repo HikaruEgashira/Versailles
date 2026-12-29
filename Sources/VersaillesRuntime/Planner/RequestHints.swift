@@ -38,6 +38,7 @@ enum RequestHints {
         if renamesAFile(words) { hints.append(renaming(on: system)) }
         if scrolls(words) { hints.append(scrolling) }
         if writesAtTheStart(words) { hints.append(atTheStart(on: system)) }
+        if Self.asksToCloseTarget(request) { hints.append(closing(for: words, on: system)) }
         if WritingRequest.keepsAnAnswer(request) {
             hints.append(isInAField ? answering(on: system) : answering(on: system) + inNoField(on: system))
         } else if later == nil, WritingRequest.saysWhatToWrite(request) {
@@ -579,6 +580,27 @@ enum RequestHints {
     private static func atTheStart(on system: HostSystem) -> String {
         let top = system == .windows ? "ctrl+home" : "cmd+up"
         return "type writes at the cursor. To write at the start of a text: press \(top), then type."
+    }
+
+    private static let nonAppCloseTargets: Set<String> = [
+        "lista", "listas", "list", "lists", "menu", "aviso", "avisos", "popup", "alerta", "barra", "painel",
+        "banner", "modal", "notificacao", "notificacoes", "dialogo", "dialog", "panel", "alert", "notice",
+    ]
+
+    private static func asksToCloseTarget(_ request: String) -> Bool {
+        guard ConfirmationCategoryPolicy.asksToCloseOrQuit(in: request) else { return false }
+        if let name = ConfirmationCategoryPolicy.nameToClose(in: request), nonAppCloseTargets.contains(name) { return false }
+        return true
+    }
+
+    private static func closing(for words: [String], on system: HostSystem) -> String {
+        let base = system == .mac
+            ? "To close or quit a program, press cmd+q. To close only a window, tab, or item opened inside an app (such as an email, file, note or chat), press cmd+w."
+            : "To close or quit a program (all its windows), press quit-app. To close only a window (or in Explorer/Files), press close-window. To close a tab, press ctrl+w."
+        if !Set(words).isDisjoint(with: ["ele", "ela", "it"]) {
+            return base + " If \"it\" refers to a tab, page, email, file, note or chat opened inside an app, close only that — never quit the whole app."
+        }
+        return base
     }
 
     private static func writesAtTheStart(_ words: [String]) -> Bool {

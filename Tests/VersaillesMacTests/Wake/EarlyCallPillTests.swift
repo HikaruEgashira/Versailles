@@ -87,6 +87,7 @@ struct EarlyCallPillTests {
                 clock: clock), presence: session.presence)
             controller.measureBySound = { [measured] _ in measured.value }
             controller.callHeard = { [unowned self] in pill.hear($0) }
+            controller.callReading = { [unowned self] in pill.reading(for: $0) }
             controller.callLevel = { [unowned self] in pill.level($0) }
             controller.callEnded = { [unowned self] in pill.end() }
             controller.open = { [unowned self] call in
@@ -343,6 +344,31 @@ struct EarlyCallPillTests {
         await waitWhile { !bench.model.isLeaving }
         await bench.leave()
         #expect(bench.pill.isIdle)
+    }
+
+    /// A slow reading keeps the pill visible past the usual five seconds so the repeat prompt is not dropped.
+    @Test func itStaysShownWhileReadingPastPatience() async {
+        let bench = Bench(Self.languages[0])
+        bench.pill.hear("abre")
+        bench.pill.reading(for: .seconds(9))
+        await waitWhile { bench.pillClock.pending(atLeast: .seconds(10)) == 0 }
+        bench.pillClock.advance(by: EarlyCallPill.patience + .seconds(1))
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(bench.screen.isVisible && !bench.model.isLeaving)
+        var timedOut = WakeActivation(source: .wakePhrase, phrase: "Versailles", request: nil, soundWhileSaid: false)
+        timedOut.isNotUnderstood = true
+        #expect(!bench.pill.refuses(timedOut))
+        bench.pillClock.advance(by: .seconds(5))
+        await waitWhile { !bench.model.isLeaving }
+        await bench.leave()
+        #expect(bench.pill.isIdle)
+        // A timeout in a quiet room where the name was heard in the sound may still bring the pill back.
+        #expect(!bench.pill.refuses(timedOut))
+        // Over sound (or when already taken back), a missing pill stays refused.
+        var overSound = timedOut
+        overSound.soundWhileSaid = true
+        #expect(bench.pill.refuses(overSound))
+        #expect(bench.pill.refuses(notUnderstood))
     }
 
     /// Only a pill that was there may wait, and never one the person closed.

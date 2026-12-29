@@ -467,6 +467,27 @@ struct AppShellTests {
         #expect(events == [.mouseClicked, .keyPressed, .escapePressed(now)])
     }
 
+    @Test func macActivityFiltersScrollAtTheConfirmationPanel() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let panel = CGRect(x: -400, y: 600, width: 200, height: 100)
+        let assembly = SessionAssembly(screen: FakeScreenSource(), accessibility: FakeAccessibilityReader(),
+            input: fixture.input, applications: fixture.apps, microphone: fixture.microphone,
+            speakers: FakeAudioOutput(), overlay: fixture.overlay, acceptsInput: { event, point in
+                (event != .mouseClicked && event != .scrollWheel) || NotchOverlay.clickInterrupts(point, panel: panel, primaryTop: 800)
+            }, confirmationPreferences: InMemoryConfirmationPreferencesStore(), mediaPlayback: FakeMediaPlayback())
+        let input = AsyncStream<MacUserInputEvent> { continuation in
+            continuation.yield(.scrollWheel(point: Point(x: -300, y: 150)))
+            continuation.yield(.scrollWheel(point: Point(x: 0, y: 150)))
+            continuation.finish()
+        }
+        var events: [UserInputEvent] = []
+        for await event in assembly.filteredMacActivity(input) {
+            events.append(event)
+        }
+        #expect(events == [.scrollWheel])
+    }
+
     @Test(.timeLimit(.minutes(5))) func successiveSessionsResubscribeToUserInputAndRestartAudio() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }

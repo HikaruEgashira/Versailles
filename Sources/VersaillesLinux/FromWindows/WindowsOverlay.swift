@@ -189,7 +189,11 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     /// What was said before is still becoming words.
-    func showTranscribing() { host?.overlayShow(stateCode: Self.stateCode(for: .thinking)) }
+    func showTranscribing() {
+        host?.overlayShow(stateCode: Self.stateCode(for: .thinking),
+                          title: appText("Ainda transcrevendo", "Still transcribing"),
+                          detail: appText("Esc cancela", "Esc cancels"))
+    }
 
     /// The line currently under the question (what is heard, then the hint, take precedence over the invitation).
     var presentedHint: String? {

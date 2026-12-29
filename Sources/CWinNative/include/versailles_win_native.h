@@ -38,7 +38,7 @@ extern "C" {
 #endif
 
 // --- Low-level input hooks -------------------------------------------------
-// event_kind: 0=escapePressed, 1=mouseMoved, 2=mouseClicked, 3=keyPressed.
+// event_kind: 0=escapePressed, 1=mouseMoved, 2=mouseClicked, 3=keyPressed, 4=modifierPressed, 5=scrollWheel.
 // x/y are screen coordinates in physical pixels. timestamp_ms is Unix epoch
 // milliseconds. agent_tag is compared against KBDLLHOOKSTRUCT/MSLLHOOKSTRUCT
 // dwExtraInfo so hooks installed with a marker can ignore our own injected
@@ -62,6 +62,8 @@ typedef struct {
     int64_t last_event_ms;
     int has_emitted;
     int64_t last_emit_ms;
+    int has_emitted_scroll;
+    int64_t last_scroll_emit_ms;
     uintptr_t agent_tag;
 } versailles_win_mouse_filter;
 
@@ -81,7 +83,7 @@ uint32_t versailles_win_hooks_dpi_at(
     int32_t y
 );
 
-// Returns 1=mouseMoved, 2=mouseClicked, or -1 when ignored.
+// Returns 1=mouseMoved, 2=mouseClicked, 5=scrollWheel, or -1 when ignored.
 int versailles_win_hooks_classify_mouse(
     versailles_win_mouse_filter* filter,
     uint32_t message,
@@ -91,6 +93,20 @@ int versailles_win_hooks_classify_mouse(
     uintptr_t extra_info,
     int64_t now_ms,
     uint32_t dpi
+);
+
+// Sets the configured global shortcut (MOD_*, VK_*) so the keyboard hook ignores
+// its key and modifier presses. Pass 0, 0 to clear.
+void versailles_win_hooks_set_shortcut(uint32_t modifiers, uint32_t vk);
+
+// Returns 1 when `vk` (with `held_modifiers` in versailles_win_hooks_held_modifiers
+// bit order) belongs to the configured shortcut (MOD_*, VK_*), or 0 otherwise.
+// Escape is never ignored.
+int versailles_win_hooks_is_shortcut_key(
+    uint32_t vk,
+    int held_modifiers,
+    uint32_t shortcut_modifiers,
+    uint32_t shortcut_vk
 );
 
 void* versailles_win_hooks_start(uintptr_t agent_tag, versailles_win_input_callback callback, void* context);

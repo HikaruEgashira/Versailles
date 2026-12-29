@@ -200,6 +200,8 @@ public struct RoutingContext: Sendable {
     public var openedByThisRequest: AppRef? = nil
     /// Whether another process is sending sound out, read for a play or pause only; nil when not asked or unknown.
     public var audioPlaying: Bool? = nil
+    /// Whether another player or browser program may be the source of `audioPlaying`.
+    var otherAppMayPlay = false
     /// The speech a partial belongs to, however many requests are said in it: paid drafts are counted by it. Nil when
     /// nobody says; each final then ends one.
     public var speech: UUID? = nil
@@ -384,8 +386,9 @@ public struct StepGateContext: Sendable {
     public var frontApplicationWasCopiedFromByThisRequest = false
     /// The request names it, after a verb that closes, by a name that finds it among the installed applications.
     public var frontApplicationWasNamedToClose = false
-    /// Of a drag: the element that was hit where it starts, and the frame of every screen.
+    /// Of a drag: the element that was hit where it starts, where it ends, and the frame of every screen.
     public var dragStartElementID: ElementID?
+    public var dragDestination: ScreenElement?
     public var screens: [Rect] = []
     /// A password manager or a terminal was in front in the last minute (`TargetContext.followsSensitiveApplication`).
     public var followsSensitiveApplication = false

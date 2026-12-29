@@ -390,8 +390,9 @@ extension TurnRouterEngine {
             return .steps([step], metrics: metrics, route: .local)
         }
         switch screen.move(request.act, on: video) {
-        // The key reaches what sounds, unless that is a tab behind.
-        case .press where heard && screen.leavesOneUntold(beside: video, for: request, pointer: context.pointer)
+        // The key reaches what sounds, unless that is a tab behind or another program may be playing.
+        case .press where heard && !context.otherAppMayPlay
+            && screen.leavesOneUntold(beside: video, for: request, pointer: context.pointer)
             && !ScreenIntentResolver.anotherMayTakeTheKey(on: snapshot):
             report(.key, all, which)
             return step(ScreenIntentResolver.mediaKey)

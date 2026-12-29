@@ -78,11 +78,13 @@ struct CatalogAndFolders: FastPathApplicationResolving {
 /// `InvokedRouter`: the outbound snapshot is pruned of our own UI and stripped
 /// of secure/hidden values before it can reach a provider, and a FastPath
 /// "set aside" still produces the spoken explanation instead of silence.
-struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, ScreenlessRouting, LeftoverRouting {
+struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, ScreenlessRouting, LeftoverRouting, RequestReading {
     let engine: TurnRouterEngine
     let agent: AgentProcessIdentity
 
     func hasLocalPath(_ transcript: Transcript) -> Bool { engine.hasLocalPath(transcript) }
+
+    func seenDone(_ request: Transcript) -> SeenDone? { engine.seenDone(request) }
 
     /// Keep the original observation available to the safety gate. Only the
     /// outbound tree is pruned, including descendants whose owner was not
@@ -287,6 +289,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         /// The way of the extension, and what the system is asked to say.
         var shell: SessionBus?
         var tellSystem: (@Sendable ((title: String, body: String)) -> Void)?
+        /// Builds the coordinator in place of the app's own, for tests that control its clock or confirmation wait.
+        var coordinator: (@Sendable (SessionCoordinator.Dependencies, SessionCoordinatorConfiguration, any FastPathApplicationResolving) -> SessionCoordinator)?
     }
 
     /// One session, put together and not yet the one of the app.
@@ -323,6 +327,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     let extensionTurnedOff = ExtensionTurnedOff()
     /// Of every microphone of the app, and of what is typed.
     let onTheirWay = WordsOnTheirWay()
+    /// Whether the `claude` program is on this computer, asked again only after a while (`ClaudeName`).
+    let claudeOnThisComputer = ClaudeCodeOnThisComputer()
     public let eventBus = EventBus()
     public let catalog: InstalledAppsCatalog
     public let screenObserver: ScreenObserver
@@ -557,10 +563,12 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         )
         connectScreen(to: &dependencies)
         connectVoice(to: &dependencies)
-        dependencies.claudeIsHere = { ClaudeCodeDiscovery().isInAUsualPlace }
+        dependencies.claudeIsHere = { [claudeOnThisComputer] in await claudeOnThisComputer.isHere }
         connectPresence(to: &dependencies)
-        return Parts(coordinator: SessionCoordinator(dependencies: dependencies, configuration: sessionConfiguration(), applicationResolver: resolver),
-                     voice: voice, fastPath: fastPath)
+        let configuration = sessionConfiguration()
+        let coordinator = hooks.coordinator?(dependencies, configuration, resolver)
+            ?? SessionCoordinator(dependencies: dependencies, configuration: configuration, applicationResolver: resolver)
+        return Parts(coordinator: coordinator, voice: voice, fastPath: fastPath)
     }
 
     func makeFastPath(over applications: any FastPathApplicationResolving) -> FastPathEngine {
@@ -699,8 +707,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     }
 
     /// Immediately interrupts the active turn or listening state.
-    public func interrupt() async {
-        await currentSession()?.interrupt(source: .ui)
+    public func interrupt(source: InterruptSource = .ui) async {
+        await currentSession()?.interrupt(source: source)
         await closeWhatListens()
     }
 

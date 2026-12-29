@@ -512,6 +512,7 @@ public struct WritingRequest: Hashable, Sendable {
             // "Tira o leite", "tira o leite da lista": only of a text that has it. "Apaga a luz" is of the room, whatever the poem says.
             let out = rest.drop { definite.contains($0) }, what = out.prefix { !ofTheText.contains($0) && !["of", "from"].contains($0) }
             guard out.count < rest.count, (1...3).contains(what.count), !what.contains(where: { OpenMicrophoneFilter.isOfAPage($0) || isText($0) }),
+                  !SpokenStop.isName(Array(what)),
                   out.count == what.count ? takingOut.contains(first) || !isOfTheHouse(Array(what)) : isOfText(out.last) else { return nil }
             return part(swapped: Array(what), isOfAText: false, isLoose: true)
         }

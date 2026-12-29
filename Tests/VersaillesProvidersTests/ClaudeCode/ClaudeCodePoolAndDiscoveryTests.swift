@@ -201,6 +201,68 @@ struct ClaudeCodeDiscoveryTests {
         #expect(runner.calls.all.isEmpty)
     }
 
+    @Test("isHere finds it in the PATH of the person's shell too, outside the usual folders", arguments: ["/Users/tester/tools/claude", "/opt/tools/bin/claude"])
+    func isHereOutsideTheUsualFolders(_ custom: String) async {
+        let runner = FakeCommandRunner(results: ["/bin/zsh": (0, "\(custom)\n")])
+        let discovery = ClaudeCodeDiscovery(environment: Self.environment, runner: runner, isExecutable: { $0 == custom || $0 == "/bin/zsh" })
+        #expect(await discovery.isHere)
+        #expect(runner.calls.all.contains { $0.arguments == ["-l", "-c", "command -v claude"] })
+        #expect(!ClaudeCodeDiscovery(environment: Self.environment, runner: FakeCommandRunner(results: ["/bin/zsh": (1, "")]), isExecutable: { $0 == "/bin/zsh" }).isInAUsualPlace)
+    }
+
+    @Test("isHere says no when the shell finds none")
+    func isHereNothing() async {
+        let discovery = ClaudeCodeDiscovery(
+            environment: Self.environment, runner: FakeCommandRunner(results: ["/bin/zsh": (0, "")]), isExecutable: { $0 == "/bin/zsh" })
+        #expect(await discovery.isHere == false)
+    }
+
+    private func wait(until condition: () async -> Bool) async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        while await !condition(), ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    @Test("the shell is asked off the request's way, once, and its answer is kept for a while")
+    func isHereIsRemembered() async {
+        let custom = "/Users/tester/tools/claude"
+        let runner = FakeCommandRunner(results: ["/bin/zsh": (0, "\(custom)\n")])
+        let clock = ClockBox(ContinuousClock.now)
+        let kept = ClaudeCodeOnThisComputer(
+            usualPlace: { false },
+            search: { await ClaudeCodeDiscovery(environment: Self.environment, runner: runner, isExecutable: { $0 == custom || $0 == "/bin/zsh" }).isHere },
+            now: { clock.now })
+        // A request is never held for the shell: the first answer is "not known" while the search runs.
+        #expect(await kept.isHere == false)
+        await wait { !runner.calls.all.isEmpty }
+        #expect(runner.calls.all.count == 1, "asked once")
+        await wait { await kept.isHere }
+        #expect(await kept.isHere, "known after the search")
+        #expect(runner.calls.all.count == 1, "asked once inside its time")
+        clock.now += ClaudeCodeOnThisComputer.lifetime + .seconds(1)
+        _ = await kept.isHere
+        await wait { runner.calls.all.count >= 2 }
+        #expect(runner.calls.all.count == 2, "asked again after its time")
+    }
+
+    @Test("a claude in a usual folder answers at once, without asking the shell")
+    func usualFolderIsEnough() async {
+        let kept = ClaudeCodeOnThisComputer(usualPlace: { true }, search: { Issue.record("the shell must not be asked"); return false })
+        #expect(await kept.isHere)
+    }
+
+    /// A moment a test moves forward, shared with the closures of `ClaudeCodeOnThisComputer`.
+    final class ClockBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var instant: ContinuousClock.Instant
+        init(_ instant: ContinuousClock.Instant) { self.instant = instant }
+        var now: ContinuousClock.Instant {
+            get { lock.withLock { instant } }
+            set { lock.withLock { instant = newValue } }
+        }
+    }
+
     @Test("an unreadable or missing status means not signed in")
     func unreadableStatus() async {
         let path = "/usr/local/bin/claude"

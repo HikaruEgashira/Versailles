@@ -4,7 +4,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 
-const REPOSITORY = "graseeel/Versailles";
+const REPOSITORY = "Grasel-Labs/Versailles";
 const MAX_BODY_BYTES = 256 * 1024;
 // GitHub refuses issue bodies over 65,536 characters; the rest is room for the fences.
 const MAX_REPORT_CHARACTERS = 55_000;

@@ -240,4 +240,12 @@ struct WrittenTextReadbackTests {
         #expect(!WrittenTextCheck.isLost(written: "Marina", before: "Ana", now: "AnaMarina"))
         #expect(!WrittenTextCheck.isLost(written: "!!!", before: "", now: ""))
     }
+
+    @Test("setValue read back from a focused text field returns writtenField")
+    func setValueReturnsWrittenField() async {
+        let harness = ReadBackHarness(answers: [.read(value: "Marina", isFocused: true)])
+        let result = await harness.setValue("Marina")
+        #expect(result.outcome == .success)
+        #expect(result.writtenField?.value == "Marina")
+    }
 }

@@ -9,7 +9,7 @@ import VersaillesRuntime
 @testable import VersaillesWindows
 #endif
 
-@Suite struct WindowsParakeetTests {
+@Suite(.timeLimit(.minutes(5))) struct WindowsParakeetTests {
     static let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
 
     static func chunk(_ values: [Int16], format: AudioFormat = format) -> AudioChunk {
@@ -366,12 +366,13 @@ import VersaillesRuntime
     }
 
     /// Until `came`; meanwhile the session looks again at what is due. An empty chunk also says when the audio so far ended: `said` samples.
+    /// No deadline of its own: on a busy computer a look can wait past 5 s, so only the suite's `.timeLimit` ends a wait that never finishes.
     private static func wait(_ session: any SpeechToTextSession, said: Int, until came: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: TestEnvironment.signalWaitLimit)
-        repeat {
+        while !Task.isCancelled {
             try await session.append(AudioChunk(format: floats, data: Data(), hostTimeNanos: UInt64(said) * 62_500))
+            if came() { return }
             try await Task.sleep(for: .milliseconds(1))
-        } while !came() && ContinuousClock.now < deadline
+        }
         try #require(came())
     }
 
@@ -892,7 +893,7 @@ import VersaillesRuntime
         await session.cancel()
         #expect(state.secondUnloads == 0)
         for _ in 0..<4 { gate.signal() }
-        await pollWhile { state.secondUnloads == 0 }
+        await waitWhile { state.secondUnloads == 0 }
         #expect(state.secondLoads == 1 && state.secondUnloads == 1)
         #expect(reads.value == (opening ? 0 : 1), "nobody waits for what it would read")
     }

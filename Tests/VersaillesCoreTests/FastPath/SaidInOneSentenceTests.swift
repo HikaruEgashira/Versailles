@@ -141,6 +141,30 @@ struct SaidInOneSentenceTests {
         #expect(Self.read(dictation).actions.count == 1, "\(dictation)")
     }
 
+    @Test("a key said after the dictation with a connector is pressed, in one sentence", arguments: [
+        ("Digita ls e dá Enter.", "ls"), ("digita ls e aperta enter", "ls"), ("Digita ls e pressiona enter", "ls"),
+        ("digita ls e dá o enter", "ls"), ("escreve ls e dá enter", "ls"), ("type ls and press enter", "ls"),
+        ("Digita ls, e dá Enter.", "ls"), ("digita git status e dá enter", "git status"), ("digita ls e dá tab", "ls"),
+        ("digita ls e depois dá enter", "ls"), ("digita ls e da enter", "ls"),
+    ])
+    func keyWithConnector(_ text: String, _ dictation: String) throws {
+        let actions = Self.read(text).actions
+        let key: KeyCombo = try KeyCombo(key: text.hasSuffix("tab") ? "tab" : "return", modifiers: [])
+        #expect(actions == [.typeText(text: dictation, into: nil), .press(key)], "\(text): \(actions)")
+    }
+
+    @Test("what stays all text, with the key in it", arguments: [
+        "Digita: pão e dá para todos.", "digita ls e dá para todos", "digita ls e dá boas-vindas", "digita o aviso: aperta enter",
+        "digita bom dia, aperta enter", "digita 'oi e dá enter'", "digita ls e dá enter para sair",
+    ])
+    func stillText(_ text: String) {
+        let actions = Self.read(text).actions
+        #expect(actions.count == 1, "\(text): \(actions)")
+        if case let .typeText(written, _)? = actions.first {
+            #expect(TextNormalizer.normalize(written).contains("enter") || TextNormalizer.normalize(written).contains("todos") || TextNormalizer.normalize(written).contains("vindas"), "\(written)")
+        }
+    }
+
     @Test("a text with no clear end is all written", arguments: [
         "digita Oi mãe, manda um beijo", "digita bom dia, aperta enter", "digita \"bom dia. Aperta enter\"", "digita “bom dia. Aperta enter”",
         "digita o aviso: aperta enter", "digita bom dia. Aperta o botão salvar", "digita bom dia. Aperta enter para sair",

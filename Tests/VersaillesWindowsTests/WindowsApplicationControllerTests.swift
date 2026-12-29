@@ -266,6 +266,123 @@ struct WindowsOpenWindowTests {
         #expect(likeness(#"C:\Outra\notepad.exe"#, nil, Self.notepad) > likeness(#"C:\Windows\System32\win32calc.exe"#, nil, Self.notepad))
     }
 
+    /// A program of the tray has a process and no window: launched again as from the Start menu, it shows its window. One with a window is
+    /// only brought forward, and one that is not running at all is launched once.
+    @Test func aProgramWithNoWindowIsRunningInTheTray() {
+        let tray = Resolved(path: #"C:\Program Files\Tray\toast.exe"#, displayName: "Toast", isShortcut: false)
+        let windows = [WindowInfo(handle: HWND(bitPattern: 1)!, pid: 500, title: "Outro", frame: Rect(x: 0, y: 0, width: 100, height: 100), isVisible: true, isForeground: false)]
+        let programs: [Int32: String] = [500: #"C:\Windows\explorer.exe"#, 700: tray.path]
+        #expect(WindowsApplicationController.runningProgram(of: tray, windows: windows, programs: programs) == 700)
+        // The same program with a window open is not the one of the tray: `openWindow` brings it forward.
+        let withWindow = windows + [WindowInfo(handle: HWND(bitPattern: 2)!, pid: 700, title: "Toast", frame: Rect(x: 0, y: 0, width: 100, height: 100), isVisible: true, isForeground: false)]
+        #expect(WindowsApplicationController.runningProgram(of: tray, windows: withWindow, programs: programs) == nil)
+        // Another program's process is not it.
+        #expect(WindowsApplicationController.runningProgram(of: tray, windows: [], programs: [500: #"C:\Windows\notepad.exe"#]) == nil)
+        #expect(WindowsApplicationController.runningProgram(of: tray, windows: [], programs: [:]) == nil)
+    }
+
+    @Test func aSlowNewlyLaunchedProgramReturnsItsPidInsteadOfNoWindow() throws {
+        #expect(try WindowsApplicationController.openedPID(wasRunning: false, launched: 4242, awaited: nil, displayName: "Word") == 4242)
+        #expect(try WindowsApplicationController.openedPID(wasRunning: true, launched: 700, awaited: 700, displayName: "Toast") == 700)
+        #expect(throws: VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason("Toast"))) {
+            _ = try WindowsApplicationController.openedPID(wasRunning: true, launched: 700, awaited: nil, displayName: "Toast")
+        }
+    }
+
+    @Test func aShortcutWithZeroPidAcceptsTheNewForegroundWindow() {
+        let handle = HWND(bitPattern: 9)!
+        let spawned = WindowInfo(handle: handle, pid: 1234, title: "App", frame: Rect(x: 0, y: 0, width: 100, height: 100), isVisible: true, isForeground: true)
+        let hasEnded = WindowsApplicationController.launcherHasEnded(pid: 0, executablePath: { _ in nil })
+        #expect(hasEnded)
+        let found = WindowsApplicationController.matchedWindow(launched: 0, in: [spawned], besides: [], hasEnded: hasEnded, openMatch: { nil })
+        #expect(found?.pid == 1234)
+    }
+
+    @Test func awaitWindowChecksOnceMoreAtTheCeiling() async {
+        final class Calls: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int { lock.withLock { value += 1; return value } }
+        }
+        let calls = Calls()
+        let (stream, continuation) = AsyncStream.makeStream(of: Int.self)
+        defer { continuation.finish() }
+        let found = await WindowsApplicationController.awaitWindowEvent(
+            events: stream, timeout: .milliseconds(30), matches: { _ in true },
+            check: { calls.next() >= 2 ? 5555 : nil })
+        #expect(found == 5555)
+    }
+
+    @Test func aBackgroundProgramWindowArrivingAtThreeSecondsIsNotAnError() async throws {
+        let timeout = WindowsApplicationController.windowWaitTimeout(wasRunning: true)
+        #expect(timeout == .seconds(5))
+        #expect(WindowsApplicationController.windowWaitTimeout(wasRunning: false) == .seconds(2))
+
+        final class VirtualState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var shown = false
+            private var cancelled = false
+            private var waiter: CheckedContinuation<Void, Never>?
+            private var requested: Duration?
+            var isShown: Bool { lock.withLock { shown } }
+            var requestedDuration: Duration? { lock.withLock { requested } }
+            func show() { lock.withLock { shown = true } }
+            func wait(for duration: Duration, onArmed: @Sendable () -> Void) async {
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation in
+                        let resumeNow = lock.withLock { () -> Bool in
+                            requested = duration
+                            if cancelled { return true }
+                            waiter = continuation
+                            return false
+                        }
+                        onArmed()
+                        if resumeNow { continuation.resume() }
+                    }
+                } onCancel: {
+                    let pending = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                        cancelled = true
+                        defer { waiter = nil }
+                        return waiter
+                    }
+                    pending?.resume()
+                }
+            }
+        }
+        let state = VirtualState()
+        let (stream, continuation) = AsyncStream.makeStream(of: Duration.self)
+        let (armed, arm) = AsyncStream.makeStream(of: Void.self)
+        defer { continuation.finish(); arm.finish() }
+        let awaited = await withTaskGroup(of: Int32?.self) { group -> Int32? in
+            group.addTask {
+                await WindowsApplicationController.awaitWindowEvent(
+                    events: stream,
+                    timeout: timeout,
+                    matches: { $0 <= timeout },
+                    check: { state.isShown ? 700 : nil },
+                    sleep: { duration in
+                        await state.wait(for: duration) { arm.yield() }
+                    }
+                )
+            }
+            // Wait until the 5 s ceiling is armed, then deliver the window at virtual 3 s.
+            group.addTask {
+                for await _ in armed {
+                    state.show()
+                    continuation.yield(.seconds(3))
+                    break
+                }
+                return nil
+            }
+            for await result in group {
+                if let result { group.cancelAll(); return result }
+            }
+            return nil
+        }
+        #expect(state.requestedDuration == .seconds(5))
+        #expect(try WindowsApplicationController.openedPID(wasRunning: true, launched: 700, awaited: awaited, displayName: "Edge") == 700)
+    }
+
     /// The desktop and the taskbar belong to the Explorer, which was open for as long as the computer was on.
     @Test func theDesktopIsNoWindowOfAnApplication() {
         #expect(!applicationWindows().contains { ["Progman", "WorkerW", "Shell_TrayWnd"].contains(windowClass($0.handle)) })

@@ -32,6 +32,14 @@ private actor HeldHands: StepExecutor {
         #expect(heard?.0 == .mouseMoved && heard?.1 == Point(x: 10, y: 20))
     }
 
+    @Test(.timeLimit(.minutes(1))) func whatTheExtensionTellsOfTheWheelIsAScroll() async {
+        let gnome = FakeShell(), input = LinuxInputDriver(shell: GnomeShell(bus: gnome.way))
+        var events = input.userActivityWithPoint.makeAsyncIterator()
+        gnome.tell("scroll", #"{"x":10,"y":20}"#)
+        let heard = await events.next()
+        #expect(heard?.0 == .scrollWheel && heard?.1 == Point(x: 10, y: 20))
+    }
+
     @Test(.timeLimit(.minutes(1))) func movingTheMouseStopsARequestAsOnTheMac() async throws {
         let bench = try Bench(), hands = HeldHands()
         defer { bench.end() }

@@ -1,8 +1,6 @@
-name: CI
+name: CI Windows
 
-# One run per commit. A branch with an open pull request is tested by `pull_request` only; `push` runs just on
-# main (after a merge). Before, every push to a pull request branch started two runs that fought for the same
-# macOS runner.
+# Each external job has its own run. Falling back to GitHub leaves the other jobs alone.
 on:
   push:
     branches: [main]
@@ -15,184 +13,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  macos:
-    name: macOS build and tests
-    # The repository variable `MACOS_RUNNER` sends this job to another Mac (the label of a self-hosted runner) while the
-    # hosted queue is long. Without it, the job runs on the hosted runner. A pull request from a fork is always on the
-    # hosted one: the repository is public, and code from outside must not run on a private Mac. A pull request can
-    # edit this file, though, so read the workflow changes of an outside one before approving its run.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || 'xcode-27' }}
-    timeout-minutes: 40
-    env:
-      # A pull request starts from the build main left, and compiles only what is different. These two make the build
-      # compare the content of the files: after a checkout every file has a new date, and all of them would look changed.
-      FileSystemMode: checksum-only
-      SWIFT_FLAGS: -Xswiftc -warnings-as-errors -Xswiftc -enable-incremental-file-hashing
-      # The tests run against an optimized VersaillesCore: see Package.swift. Linux still compiles it as in development.
-      VERSAILLES_FAST_TESTS: 1
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode 27.3
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.3.app
-          swift --version
-      # Another compiler, folder, flag or Package.swift means another key, so the build starts from nothing.
-      - name: Name the build to keep
-        id: kept
-        run: |
-          set -o pipefail
-          what=$({ swift --version 2>&1; xcodebuild -version; uname -m; pwd; echo "$FileSystemMode $SWIFT_FLAGS $VERSAILLES_FAST_TESTS"; cat Package.swift; } | shasum -a 256 | cut -c1-16)
-          echo "name=build-1-mac-$what-" >> "$GITHUB_OUTPUT"
-      - name: Bring the build of main
-        if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
-        with:
-          path: .build
-          key: ${{ steps.kept.outputs.name }}${{ github.event.pull_request.base.sha }}
-          restore-keys: ${{ steps.kept.outputs.name }}
-      - name: Check portable imports
-        run: ./scripts/check-portable.sh
-      # The tests of the scripts that need a Mac. The others run in the Linux job.
-      - name: Test the scripts
-        run: |
-          failed=0
-          for test in release-test verify-app-test; do
-            sh "scripts/tests/$test.sh" || failed=1
-          done
-          exit $failed
-      # On main everything is always compiled from nothing: what main keeps never comes from an older build.
-      - name: Build the app and the tests
-        run: swift build --build-tests $SWIFT_FLAGS
-      - name: Keep the build for the pull requests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: .build
-          key: ${{ steps.kept.outputs.name }}${{ github.sha }}
-      # Which tests stay out of the runner, and why, is in the script.
-      - name: Test
-        run: ./scripts/test.sh --skip-build --event-stream-output-path events.jsonl
-      # A test that hangs or crashes has its name here. swiftbuild writes the events to a temporary folder and only
-      # copies them to the file at the end, which a run cut short never reaches.
-      - name: Say which tests did not finish
-        if: failure() || cancelled()
-        run: sh .github/hung-tests.sh events.jsonl "${TMPDIR:-/tmp}"/swiftpm-test-output-*/*.jsonl
-
-  linux-imports:
-    name: Linux portable imports
-    # Always compiled from nothing, one target at a time: a target that imports another without declaring it only fails
-    # while the other is not built yet. So this never starts from a kept build, and it runs beside the tests.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 25
-    container: swift:6.4
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check portable imports
-        run: ./scripts/check-portable.sh
-      - name: Build portable targets
-        run: |
-          swift build --target VersaillesCore
-          swift build --target VersaillesProviders
-          swift build --target VersaillesPlatform
-          swift build --target VersaillesRuntime
-          swift build --target VersaillesTestSupport
-          swift build --target versailles-mcp
-
-  linux-portable:
-    name: Linux portable build and tests
-    # Same idea as `MACOS_RUNNER`: the repository variable `LINUX_RUNNER` sends this job to another runner, today a
-    # throwaway BoxLite box (`boxlite-4vcpu-16gbmem-40gbdisk`; one compiler process alone takes more than 8 GB).
-    # Without it, and always for a fork, the job runs on GitHub. Deleting the variable is the way back.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 25
-    container: swift:6.4
-    env:
-      # Same limit as scripts/test.sh, and for the same reason.
-      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 64
-      # A pull request starts from the build main left, and compiles only what is different. These two make the build
-      # compare the content of the files: after a checkout every file has a new date, and all of them would look changed.
-      # The second one is read by Package.swift.
-      FileSystemMode: checksum-only
-      VERSAILLES_KEPT_BUILD: 1
-    steps:
-      - uses: actions/checkout@v4
-      # What the desktop part and its tests need: the headers of `hasDesktopLibraries` in Package.swift, the voice, the
-      # Portuguese of Brazil (a suite skips itself without it), and GTK with a screen of its own for the window of
-      # Settings. Before the name of the build, which lists the installed packages.
-      - name: Install the libraries of the Linux desktop
-        run: |
-          apt-get -qq update
-          apt-get -qq install -y --no-install-recommends libglib2.0-dev libsecret-1-dev libgcrypt20-dev libpng-dev \
-            libturbojpeg0-dev libpulse-dev libsqlite3-dev espeak-ng locales dpkg-dev python3 gjs gir1.2-gtk-4.0 \
-            gir1.2-adw-1 xvfb xauth fonts-adwaita-sans > /dev/null
-          localedef -i pt_BR -f UTF-8 pt_BR.UTF-8
-          # The font of an Ubuntu desktop. Without a desktop GTK takes a smaller one, and the window measures short.
-          mkdir -p /etc/gtk-4.0
-          printf '[Settings]\ngtk-font-name=Adwaita Sans 11\n' > /etc/gtk-4.0/settings.ini
-      # Another compiler, system, folder or Package.swift means another key, so the build starts from nothing.
-      - name: Name the build to keep
-        id: kept
-        shell: bash
-        run: |
-          set -o pipefail
-          what=$({ swift --version 2>&1; dpkg-query -W; uname -m; pwd; env | grep -E '^(VERSAILLES_|FileSystemMode)' | sort; cat Package.swift; } | sha256sum | cut -c1-16)
-          echo "name=build-1-linux-$what-" >> "$GITHUB_OUTPUT"
-      # The image has no zstd, and without it the cache is packed with gzip, which is several times slower.
-      # The tests of the scripts need python3 and xxd. Without python3 one of them skips itself and passes.
-      - name: Install zstd, python3 and xxd
-        run: apt-get -qq update && apt-get -qq install -y zstd python3 xxd > /dev/null
-      - name: Test the scripts
-        run: |
-          failed=0
-          for test in ci-runner-test test-filter-test release-files-test; do
-            sh "scripts/tests/$test.sh" || failed=1
-          done
-          exit $failed
-      - name: Bring the build of main
-        if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
-        with:
-          path: .build
-          key: ${{ steps.kept.outputs.name }}${{ github.event.pull_request.base.sha }}
-          restore-keys: ${{ steps.kept.outputs.name }}
-      # On main everything is always compiled from nothing: what main keeps never comes from an older build.
-      # Once in about a thousand calls SwiftPM itself crashes on Linux while planning (signal 11 in libdispatch), and the
-      # shell sees 139. Only that is tried again: a compile error exits with 1.
-      - name: Build the tests
-        run: |
-          code=0; swift build --build-tests || code=$?
-          if [ "$code" -eq 139 ]; then code=0; swift build --build-tests || code=$?; fi
-          exit "$code"
-      - name: Keep the build for the pull requests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: .build
-          key: ${{ steps.kept.outputs.name }}${{ github.sha }}
-      - name: Test portable targets
-        run: swift test --skip-build --skip '^VersaillesLinuxTests\.' --event-stream-output-path events.jsonl
-      # Without one of the libraries, Package.swift leaves the desktop out without a word and this finds no test.
-      # In a job container GitHub sets HOME to another folder than the home of the user. Foundation writes the settings
-      # under HOME, and the tests look for them in the home of the user, as they are the same on a computer of a person.
-      - name: Test the Linux desktop
-        shell: bash
-        run: |
-          export HOME=/root
-          swift test --skip-build --event-stream-output-path events-desktop.jsonl --filter '^VersaillesLinuxTests\.' 2>&1 | tee "$RUNNER_TEMP/linux-tests.log"
-          grep -qE 'Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/linux-tests.log" || {
-            echo "::error::VersaillesLinuxTests ran no test. A library of hasDesktopLibraries (Package.swift) is missing?"
-            exit 1
-          }
-      # It skips what it cannot do and still passes, so a skip fails here.
-      - name: Test the Linux package and the window of Settings
-        shell: bash
-        run: |
-          xvfb-run -a bash scripts/tests/package-linux-test.sh 2>&1 | tee "$RUNNER_TEMP/package-linux.log"
-          ! grep -q 'SKIP' "$RUNNER_TEMP/package-linux.log"
-      - name: Say which tests did not finish
-        if: failure() || cancelled()
-        run: sh .github/hung-tests.sh events.jsonl events-desktop.jsonl "${TMPDIR:-/tmp}"/swiftpm-test-output-*/*.jsonl
-
   # A fork can edit runs-on. Keep the desktop off the public runner pool and ask it
   # to test a verified merge commit instead. Only a completed build can give a verdict.
   windows-instabox:
@@ -242,14 +62,21 @@ jobs:
           echo "Desktop timed out"
 
   windows:
-    name: Windows build and tests
+    name: Windows build and tests (${{ matrix.part }})
     needs: windows-instabox
+    # The desktop already ran every suite when it returned a verdict. Otherwise split on separate machines,
+    # keeping the two groups of window tests on the same desktop and never running them at the same time.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.windows-instabox.outputs.verdict && '["desktop"]' || '["desktop","runtime"]') }}
     if: ${{ !cancelled() }}
     runs-on: ${{ needs.windows-instabox.outputs.verdict && 'ubuntu-latest' || 'windows-2022' }}
     permissions:
       contents: read
     timeout-minutes: 90
     env:
+      VERSAILLES_KEPT_BUILD: 1
       SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 64
       # The tests run against an optimized VersaillesCore, as on the Mac: see Package.swift.
       VERSAILLES_FAST_TESTS: 1
@@ -267,61 +94,83 @@ jobs:
           persist-credentials: false
       # Also when the desktop gave the verdict, which does not run this one: PowerShell is all it needs.
       - name: Test what the Windows packaging refuses
+        if: matrix.part == 'desktop'
         shell: pwsh
         run: scripts/tests/package-windows.ps1
-      - name: Install Swift 6.4.4
+      - &install-swift
+        name: Install Swift 6.4.4
         if: runner.os == 'Windows'
         run: |
           $installer = "$env:RUNNER_TEMP\swift.exe"
           curl.exe -sSfL --retry 3 -o $installer https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe
           if ((Get-FileHash $installer).Hash -ne 'ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525') { throw 'This is not the Swift installer this job expects.' }
           exit (Start-Process $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru).ExitCode
+      # Only main writes a clean build. Match the image (including the SDK), checkout path, compiler and flags.
+      - name: Name the Windows build
+        if: runner.os == 'Windows'
+        id: kept
+        shell: bash
+        run: |
+          : "${ImageVersion:?Missing runner image version}"
+          what=$(printf '%s\n' "$ImageVersion" "$GITHUB_WORKSPACE" "$VERSAILLES_FAST_TESTS" | sha256sum | cut -c1-16)
+          echo "name=build-1-win-6.4.4-j4-$what-${{ hashFiles('Package.swift', 'scripts/build-windows.cmd') }}-" >> "$GITHUB_OUTPUT"
+      - name: Bring the Windows build of main
+        if: runner.os == 'Windows' && github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: .build
+          key: ${{ steps.kept.outputs.name }}${{ github.event.pull_request.base.sha }}
+          restore-keys: ${{ steps.kept.outputs.name }}
       # --build-tests so the per-target `swift test --skip-build` steps below
       # find prebuilt bundles; a single unfiltered `swift test` hangs on the
       # Swift 6.4 Windows toolchain when targets build/run in parallel.
       - name: Build all targets
         if: runner.os == 'Windows'
-        run: scripts\build-windows.cmd build --build-system native --build-tests -j 2
+        run: scripts\build-windows.cmd build --build-system native --build-tests -j 4
+      - name: Save the Windows build for pull requests
+        if: runner.os == 'Windows' && matrix.part == 'desktop' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: .build
+          key: ${{ steps.kept.outputs.name }}${{ github.sha }}
       - name: Test VersaillesCoreTests
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'desktop'
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-core.jsonl --filter VersaillesCoreTests
       - name: Test VersaillesPlatformTests
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'desktop'
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-platform.jsonl --filter VersaillesPlatformTests
       - name: Test VersaillesProvidersTests
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'desktop'
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-providers.jsonl --filter VersaillesProvidersTests
       # 8 at once, twice the cores. With the 64 of the job single tests ran for more than 3 minutes, long enough to
       # hit their own time limits, and with 8 they stay under half a minute. The step is not faster for it: the 15
       # minutes are what keeps a slow machine from failing a good run, which has taken 599 of the 600 s it had.
       - name: Test VersaillesRuntimeTests
         timeout-minutes: 15
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'runtime'
         env:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-runtime.jsonl --filter VersaillesRuntimeTests --skip wordsThatKeepChangingNeverPayForADraft
       - name: Test VersaillesWindowsTests, except the ones that open windows
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'desktop'
         env:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 4
         run: scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-windows.jsonl --filter VersaillesWindowsTests --skip WindowsPillTests
       - name: Test the ones that open windows, except on a real Edge, Explorer or Paint
         timeout-minutes: 10
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'desktop'
         run: >-
           scripts\build-windows.cmd test --build-system native --skip-build --event-stream-output-path events-pill.jsonl --filter WindowsPillTests
           --skip reopeningBringsSettingsInFrontOfAnotherApp
           --skip aFolderThatWindowsKnowsOpensInFront
-          --skip deletingAFileByNameSelectsIt
           --skip endOfPageWithFocusOnTheBrowserButton
           --skip firstResultLinkAlmostOffScreen
           --skip goingToADuplicatedTabName
           --skip theGateIsToldWhereALinkThatSendsGoes
-          --skip theTabsOfABrowserAreReadAndSearched
           --skip oneClickOnAFileChoosesItWithoutOpeningIt
       # The output of `swift test` only shows here when the run ends, so a step that runs out of time names no test.
       - name: Say which tests did not finish
@@ -331,3 +180,21 @@ jobs:
         run: |
           powershell -NoProfile -Command "Get-Process | Where-Object Path -like '$GITHUB_WORKSPACE*' | Stop-Process -Force -PassThru | Wait-Process" || true
           sh .github/hung-tests.sh events-*.jsonl
+
+  # Compile all products with production optimization, even if the desktop handled the debug build.
+  # No test flags or signing credentials. Running beside the tests keeps this off their critical path.
+  windows-release:
+    name: Windows release build
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - name: Keep the line endings of the repository
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - *install-swift
+      - name: Build all release products
+        run: scripts\build-windows.cmd build --build-system native -c release -j 2

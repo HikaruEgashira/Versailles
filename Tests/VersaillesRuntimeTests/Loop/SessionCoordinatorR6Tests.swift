@@ -354,6 +354,55 @@ struct SessionCoordinatorR6Tests {
         await harness.coordinator.stop()
     }
 
+    @Test("Drag forwards the destination element to the gate so the question names it")
+    func dragForwardsDestinationToGate() async throws {
+        let trash = ScreenElement(
+            id: ElementID(rawValue: "e2"), role: .button, rawRole: "AXButton",
+            label: "Lixo",
+            frame: Rect(x: 100, y: 100, width: 40, height: 40),
+            app: LoopTestFixtures.sampleApp
+        )
+        let source = ScreenElement(
+            id: ElementID(rawValue: "e1"), role: .row, rawRole: "AXRow",
+            label: "x",
+            frame: Rect(x: 10, y: 10, width: 40, height: 40),
+            app: LoopTestFixtures.sampleApp
+        )
+        let snapshot = AccessibilitySnapshot(app: LoopTestFixtures.sampleApp, elements: [source, trash], capturedAt: Date())
+        let observer = DragHitObserver(
+            snapshot: snapshot,
+            hits: [
+                Point(x: 20, y: 20): ObservedHit(
+                    id: source.id, owner: LoopTestFixtures.sampleApp,
+                    isOwnVersaillesUI: false, isSecure: false, role: .row, rawRole: "AXRow", generation: 1
+                ),
+                Point(x: 120, y: 120): ObservedHit(
+                    id: trash.id, owner: LoopTestFixtures.sampleApp,
+                    isOwnVersaillesUI: false, isSecure: false, role: .button, rawRole: "AXButton", generation: 1
+                ),
+            ]
+        )
+        let step = LoopTestFixtures.step(.drag(from: Point(x: 20, y: 20), to: Point(x: 120, y: 120)))
+        let router = FakeTurnRouter { _, _ in .local(steps: [step]) }
+        let gate = FakeStepGate()
+        let harness = makeR6Coordinator(router: router, observer: observer, gate: gate)
+
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("arrasta"))
+
+        let evaluated = await waitUntil(timeout: .seconds(2).ceilingOnCI) { await gate.evaluatedContexts.count == 1 }
+        #expect(evaluated)
+        let context = try #require(await gate.evaluatedContexts.first)
+        #expect(context.dragDestination?.label == "Lixo")
+        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(step: step, context: context)
+        guard case let .confirm(request, _, _, _) = decision else {
+            Issue.record("expected confirmation for drag, got \(decision)")
+            await harness.coordinator.stop()
+            return
+        }
+        #expect(request.summary.contains("“x”") && request.summary.contains("“Lixo”"), "\(request.summary)")
+        await harness.coordinator.stop()
+    }
+
     // MARK: L-R5-6 -- scroll(.point) hit facts + observationMetadata in continuePlanner
 
     @Test("Scroll by point carries raw-tree hit facts into StepGateContext")
@@ -415,9 +464,9 @@ private actor DragHitObserver: DetailedObserver {
     private let hits: [Point: ObservedHit]
     private(set) var hitPoints: [Point] = []
 
-    init(hits: [Point: ObservedHit]) {
+    init(snapshot: AccessibilitySnapshot = LoopTestFixtures.snapshot(), hits: [Point: ObservedHit]) {
         self.hits = hits
-        self.update = ObservationUpdate(snapshot: LoopTestFixtures.snapshot(), generation: 1)
+        self.update = ObservationUpdate(snapshot: snapshot, generation: 1)
     }
 
     func currentObservation() async throws -> ObservationUpdate { update }

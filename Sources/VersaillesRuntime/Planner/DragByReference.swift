@@ -62,6 +62,27 @@ enum DragByReference {
         return ScreenTree(snapshot).holders(of: hit).contains { $0.id == named.id } ? hit : named
     }
 
+    private static let destinationRoles: Set<ElementRole> = [.button, .tab, .row, .cell, .image, .other]
+    private static let textRawRoles: Set<String> = [
+        "AXStaticText", "AXHeading", "AXParagraph", "AXText", "AXDocument", "paragraph", "heading", "document", "text",
+    ]
+
+    /// The element a drag drops onto, named for the confirmation question when readable and a valid target (folder, disk, file, app, trash, tab, row, or button).
+    static func destination(approved: ScreenElement?, named: ScreenElement?, in snapshot: AccessibilitySnapshot?) -> ScreenElement? {
+        if let approved, let found = namedDestination(approved, in: snapshot) { return found }
+        if let named, let found = namedDestination(named, in: snapshot) { return found }
+        guard let approved, let snapshot else { return nil }
+        return ScreenTree(snapshot).holders(of: approved).lazy.compactMap { namedDestination($0, in: snapshot) }.first
+    }
+
+    private static func namedDestination(_ element: ScreenElement, in snapshot: AccessibilitySnapshot?) -> ScreenElement? {
+        guard destinationRoles.contains(element.role),
+              !ScreenTree.isPage(element),
+              !textRawRoles.contains(element.rawRole) else { return nil }
+        let read = ListItemName.named(element, in: snapshot)
+        return ConfirmationQuestion.name(of: read) != nil ? read : nil
+    }
+
     /// Whether `element` answers for a small part of it that the reading left out: another one in its place would be noticed
     /// (`ElementIdentity`), and it keeps no secret.
     static func answers(for element: ScreenElement, on observation: ObservationUpdate?) -> Bool {

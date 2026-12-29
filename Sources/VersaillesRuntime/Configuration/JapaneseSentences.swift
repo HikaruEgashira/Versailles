@@ -611,5 +611,20 @@ That didn’t sound like a request => 指示として聞き取れませんでし
 Microphone open · {} s => マイクがオン · {1}秒
 Microphone open. Click to end. => マイクがオンです。クリックで終了します。
 Uses your own API key with an OpenAI-compatible service. => OpenAI互換のサーバーを使います。oMLXのWhisperもこれです。
+What you said was left waiting. Should I still do it? => 先ほどの依頼は待たされていました。今から実行しますか？
+I heard: “{}”. It was left waiting. Should I still do it? => 「{1}」と聞き取りましたが、待たされていました。今から実行しますか？
+I didn't do what was left waiting. If you still want it, say it again. => 待たされていた依頼は実行しませんでした。必要なら、もう一度話してください。
+Since you kept using the computer, I stopped the request. => 操作が続いていたので、依頼を中止しました。
+I stopped the request because you changed the screen. => 画面が操作されたので、依頼を中止しました。
+I clicked “{}”, but the screen stopped changing. I couldn't confirm whether the request finished. => 「{1}」をクリックしましたが、その後、画面が変わりませんでした。依頼が完了したかは確認できていません。
+I did the last step, but the screen stopped changing. I couldn't confirm whether the request finished. => 最後の操作まで行いましたが、その後、画面が変わりませんでした。依頼が完了したかは確認できていません。
+I opened {}, but the screen stopped changing. I couldn't confirm whether the request finished. => {1}を開きましたが、その後、画面が変わりませんでした。依頼が完了したかは確認できていません。
+I wrote in the field, but the screen stopped changing. I couldn't confirm whether the request finished. => 入力欄に書き込みましたが、その後、画面が変わりませんでした。依頼が完了したかは確認できていません。
+I pressed the key, but the screen stopped changing. I couldn't confirm whether the request finished. => キーを押しましたが、その後、画面が変わりませんでした。依頼が完了したかは確認できていません。
+I scrolled, but the screen stopped changing. I couldn't confirm whether the request finished. => スクロールしましたが、その後、画面が変わりませんでした。依頼が完了したかは確認できていません。
+I dragged the item, but the screen stopped changing. I couldn't confirm whether the request finished. => 項目をドラッグしましたが、その後、画面が変わりませんでした。依頼が完了したかは確認できていません。
+I didn't hear what you said during the other request. Say it again. => 別の依頼の実行中に話した内容を聞き取れませんでした。もう一度話してください。
+I waited, but the screen did not change. I stopped without finishing the request. => 待ちましたが、画面が変わりませんでした。依頼を終えずに中止しました。
+When off, the request goes on from the screen as you left it after using the mouse or the keyboard. Esc and “Versailles, stop” always stop it. => オフにすると、マウスやキーボードを使った後も、その時点の画面から依頼を続けます。Escと「Versailles, stop」ではいつでも止まります。
 """#
 }

@@ -31,24 +31,27 @@ struct HeardCommandsTogetherTests {
                           soundWhileSaid: way.hasSound)
     }
 
-    private func evaluate(_ text: String, _ way: Way) -> FastPathDecision {
-        FastPathEngine(appResolver: Catalog()).evaluate(
+    private func evaluate(_ text: String, _ way: Way, system: HostSystem = .current) -> FastPathDecision {
+        FastPathEngine(appResolver: Catalog(), system: system).evaluate(
             transcript: said(text, way), sessionOpen: true,
             snapshot: AccessibilitySnapshot(app: Self.front, elements: [], capturedAt: Date(timeIntervalSince1970: 1_000)),
             lastActionLine: nil)
     }
 
     /// What reaches the screen: over sound, an open microphone obeys only what moves it.
-    private func done(_ text: String, _ way: Way) -> (lines: [String], intent: ScreenIntent?) {
-        let decision = evaluate(text, way)
+    private func done(_ text: String, _ way: Way, system: HostSystem = .current) -> (lines: [String], intent: ScreenIntent?) {
+        let decision = evaluate(text, way, system: system)
         if way == .openMicrophoneOverSound, !decision.onlyMovesTheScreen(saying: text) { return ([], nil) }
-        return (decision.actions.compactMap { try? $0.line }, decision.intent)
+        return (decision.actions.compactMap { try? $0.line(on: system) }, decision.intent)
     }
 
     @Test(arguments: [Way.shortcut, .shortcutOverSound])
     func aCallIsUnderstood(_ way: Way) {
-        #expect(done("Fecha o Notas?", way).lines == done("Fecha o Notas", way).lines)
-        #expect(done("Fecha o Notas?", way).lines.last == "press cmd+q")
+        for system in HostSystem.allCases {
+            let expected = system == .mac ? "press cmd+q" : "press quit-app"
+            #expect(done("Fecha o Notas?", way, system: system).lines == done("Fecha o Notas", way, system: system).lines, "\(system)")
+            #expect(done("Fecha o Notas?", way, system: system).lines.last == expected, "\(system)")
+        }
         #expect(done("Agora vai abre o Notas", way).lines == done("abre o Notas", way).lines)
         #expect(done("Agora vai abre o Notas", way).lines.count == 1)
         #expect(done("Olhe a página para baixo", way).lines == ["scroll focused 0,-400"])

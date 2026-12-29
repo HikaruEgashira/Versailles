@@ -253,9 +253,9 @@ struct WindowsLiveSpeechTests {
             await session.beginListening()
         }
 
-        /// The question is there, it listens for sound, and `time` goes by for the session: as much as the recording is about to, at least.
+        /// The question is on the screen (the pill counts it only after that), it listens for sound, and `time` goes by for the session: as much as the recording is about to, at least.
         func isAsked(for time: Duration) async {
-            await pollWhile { await !session.hasPendingConfirmation || !playback.wasLookedAt }
+            await pollWhile { await !session.hasPendingConfirmation || !playback.wasLookedAt || pill.asked < 1 }
             later.withLock { $0 = time }
         }
 

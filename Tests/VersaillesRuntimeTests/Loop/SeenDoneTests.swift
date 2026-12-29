@@ -257,6 +257,235 @@ struct SeenDoneTests {
     func notRead(_ request: String) {
         #expect(MacInFront.engine(ScriptedAnswers([])).seenDone(LoopTestFixtures.asked(request)) == nil)
     }
+
+    // MARK: Multi-part openings, safety, and stopping at the end
+
+    @Test("Two and three parts ending in an opening need no last round", arguments: [
+        ("abre as Notas e abre o Editor de Texto", "open \"Editor de Texto\"", false),
+        ("abre as Notas e abre o example.com", "open-url https://example.com", true),
+        ("abre as Notas, abre a Calculadora e abre o Editor de Texto", "open \"Calculadora\"\nopen \"Editor de Texto\"", false),
+        ("abre as Notas, abre o Editor de Texto e abre o example.com", "open \"Editor de Texto\"\nopen-url https://example.com", true),
+    ])
+    func endedByOpening(_ request: String, _ answer: String, _ isURL: Bool) async {
+        let run = await MacInFront(answers: [answer, "done"], show: { app, done in
+            if isURL, app == MacInFront.browser { return MacInFront.site(done) }
+            return MacInFront.editor(app, done)
+        }).run(request)
+        #expect(run.calls == 1, "\(request): \(run.verbs) \(run.log)")
+        #expect(run.errors.isEmpty)
+        #expect(run.log.contains { $0.contains("every part of the request was seen done") })
+    }
+
+    @Test("Opening a URL after naming a browser does not finish early when another browser opens")
+    func urlInWrongBrowserAsksModel() throws {
+        let safari = MacInFront.browser
+        let chrome = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 76)
+        let catalog = InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Safari", bundleID: "com.apple.Safari", path: "/Applications/Safari.app"),
+            InstalledApp(displayName: "Google Chrome", bundleID: "com.google.Chrome", path: "/Applications/Google Chrome.app"),
+            InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/Applications/Notes.app"),
+        ])
+        let engine = TurnRouterEngine(
+            fastPath: FastPathEngine(appResolver: catalog, system: .mac), generator: ScriptedAnswers([]),
+            planParser: StreamingPlanParser(configuration: StreamingPlanParserConfiguration(namesAhead: false)),
+            plannerSpeculationEnabled: false
+        )
+        let url = try #require(URL(string: "https://example.com"))
+        let before = MacInFront.screen(safari, "Safari", [MacInFront.element("e1", .group, "AXWebArea", nil, app: safari)])
+        var after = MacInFront.screen(chrome, "Example", [
+            MacInFront.element("e1", .group, "AXWebArea", nil, app: chrome),
+            MacInFront.element("e2", .staticText, "AXStaticText", "Example Domain", app: chrome),
+        ])
+        after.pageFingerprint = PageAddress.fingerprint(of: url)
+
+        let direct = try #require(SeenDone(LoopTestFixtures.asked("abre o Safari e abre o example.com")) { req in
+            if req.text.lowercased().hasPrefix("abre o safari") {
+                return FastPathDecision(addressed: true, stop: false, route: .planner, actions: [.openApplication(name: "Safari")],
+                                        reason: .compositeCommand, remainder: "abre o example.com")
+            }
+            return engine.fastPath.evaluate(transcript: req, sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        })
+        let urlStep = [RepeatedStepGuard.Worked(action: .openURL(url), scene: StepScene(), changedScreen: true, round: 0, byModel: true)]
+        #expect(!direct.isDone(.init(local: [.openApplication(name: "Safari")], worked: urlStep, written: nil,
+                                     opened: safari, before: before, now: after)))
+
+        let nested = try #require(engine.seenDone(LoopTestFixtures.asked("abre as Notas, abre o Safari e abre o example.com")))
+        let modelSteps = [
+            RepeatedStepGuard.Worked(action: .openApplication(name: "Safari"), scene: StepScene(), changedScreen: true, round: 0, byModel: true),
+            RepeatedStepGuard.Worked(action: .openURL(url), scene: StepScene(), changedScreen: true, round: 0, byModel: true),
+        ]
+        #expect(!nested.isDone(.init(local: [.openApplication(name: "Notas")], worked: modelSteps, written: nil,
+                                     opened: MacInFront.apps[2], before: MacInFront.editor(MacInFront.apps[2], []), now: after)))
+    }
+
+    @Test("An application opening that did nothing, opened another app, a dialog, a cut tree, a bare window or is still loading asks the model",
+          arguments: ["same-app", "wrong-app", "dialog", "loading", "cut", "bare"])
+    func openingAppNotConfirmed(_ what: String) async {
+        let run = await MacInFront(answers: ["open \"Editor de Texto\"", "done"], show: { app, done in
+            let isAfter = done.contains { if case .openApplication("Editor de Texto") = $0 { true } else { false } }
+            guard isAfter else { return MacInFront.editor(app, done) }
+            switch what {
+            case "same-app":
+                return MacInFront.editor(MacInFront.apps[2], done)
+            case "wrong-app":
+                return MacInFront.editor(MacInFront.mail, done)
+            case "dialog":
+                var screen = MacInFront.editor(app, done)
+                screen.elements += [MacInFront.element("e8", .other, "AXSheet", nil, app: app),
+                                    MacInFront.element("e9", .button, "AXButton", "Salvar", app: app, in: "e8")]
+                return screen
+            case "loading":
+                var screen = MacInFront.editor(app, done)
+                screen.elements.append(MacInFront.element("e8", .staticText, "AXStaticText", "Carregando…", app: app))
+                return screen
+            case "cut":
+                var screen = MacInFront.editor(app, done)
+                screen.truncated = true
+                return screen
+            default:
+                let close = MacInFront.element("e2", .button, "AXButton", "Fechar", app: app)
+                var button = close
+                button.subrole = "AXCloseButton"
+                return MacInFront.screen(app, app.name, [MacInFront.element("e1", .window, "AXWindow", app.name, app: app), button])
+            }
+        }).run("abre as Notas e abre o Editor de Texto")
+        #expect(run.calls == 2, "\(what): \(run.log)")
+    }
+
+    @Test("A page opening that went elsewhere, is still loading, or is empty asks the model",
+          arguments: ["other-url", "loading-url", "empty-url"])
+    func openingURLNotConfirmed(_ what: String) async {
+        let run = await MacInFront(answers: ["open-url https://example.com", "done"], show: { app, done in
+            guard app == MacInFront.browser else { return MacInFront.editor(app, done) }
+            switch what {
+            case "other-url": return MacInFront.site(done, at: "https://example.org/")
+            case "loading-url":
+                var screen = MacInFront.site(done)
+                screen.elements.append(MacInFront.element("e4", .staticText, "AXStaticText", "Carregando…", app: MacInFront.browser))
+                return screen
+            default:
+                var screen = MacInFront.screen(MacInFront.browser, "Carregando", [
+                    MacInFront.element("e1", .group, "AXWebArea", nil, at: Rect(x: 0, y: 80, width: 1200, height: 800), app: MacInFront.browser),
+                ])
+                screen.pageFingerprint = URL(string: "https://example.com").map(PageAddress.fingerprint)
+                return screen
+            }
+        }).run("abre as Notas e abre o example.com")
+        #expect(run.calls == 2, "\(what): \(run.log)")
+    }
+
+    @Test("A page opening that changed nothing does not finish by itself")
+    func openingURLDidNothing() throws {
+        let url = try #require(URL(string: "https://example.com"))
+        let parts = try #require(MacInFront.engine(ScriptedAnswers([])).seenDone(LoopTestFixtures.asked("abre as Notas e abre o example.com")))
+        let same = MacInFront.site([])
+        let worked = [RepeatedStepGuard.Worked(action: .openURL(url), scene: StepScene(), changedScreen: false, round: 0, byModel: true)]
+        #expect(!parts.isDone(.init(local: [.openApplication(name: "Notas")], worked: worked, written: nil, opened: MacInFront.apps[2], before: same, now: same)))
+    }
+
+    @Test("A blocked send click on a multi-part request never skips the gate or ends as done")
+    func blockedSendNeverEndsAsDone() async {
+        let gate = RecordingBlockGate()
+        let run = await MacInFront(answers: ["click @e3", "done"], show: { _, done in
+            var screen = MacInFront.site(done)
+            screen.elements[2].label = "Enviar"
+            return screen
+        }, gate: gate).run("abre o example.com e clica em Enviar")
+        #expect(gate.sawClick)
+        #expect(run.verbs == ["open-url"])
+        #expect(!run.log.contains { $0.contains("every part of the request was seen done") })
+        #expect(!run.timing.contains { $0.stage == .turnFinished && $0.detail == "done" })
+    }
+
+    @Test("Saying para at the end does not declare SeenDone or OnePressRequest finished as done",
+          arguments: [
+            ("abre o app Editor de Texto e escreve bom dia", "type \"bom dia\" @e2"),
+            ("entra no primeiro", "click @e3"),
+          ])
+    func stopAtTheEnd(_ request: String, _ answer: String) async {
+        let run = await MacInFront(answers: [answer, "done"], show: { app, done in
+            request == "entra no primeiro" ? MacInFront.site(done) : MacInFront.editor(app, done)
+        }, onReobserve: { action, session in
+            if case .typeText = action { await session.interrupt(source: .voice) }
+            if AfterStep.isClick(action) { await session.interrupt(source: .voice) }
+        }).run(request)
+        #expect(!run.log.contains { $0.contains("every part of the request was seen done") }, "\(request): \(run.log)")
+        #expect(!run.log.contains { $0.contains("the one press asked for is done") }, "\(request): \(run.log)")
+        #expect(!run.timing.contains { $0.stage == .turnFinished && $0.detail == "done" }, "\(request): \(run.timing)")
+    }
+
+    @Test("Waiting after a step that finished the request ends as done once loading clears", arguments: [1, 2])
+    func waitedAfterWriteIsDone(_ clearsOnWait: Int) async {
+        let waits = Box(0)
+        let run = await MacInFront(answers: ["type \"bom dia\" @e2", "wait 500", "wait 500"], show: { app, done in
+            var screen = MacInFront.editor(app, done)
+            let typed = done.contains { if case .typeText = $0 { true } else { false } }
+            if typed, waits.value < clearsOnWait {
+                screen.elements.append(MacInFront.element("e8", .staticText, "AXStaticText", "Carregando…", app: app))
+            }
+            return screen
+        }, onReobserve: { action, _ in
+            if case .wait = action { waits.value += 1 }
+        }).run("abre o app Editor de Texto e escreve bom dia")
+        #expect(run.errors.isEmpty, "waits=\(waits.value) errors=\(run.errors) log=\(run.log)")
+        #expect(run.calls == 1 + clearsOnWait, "waits=\(waits.value) calls=\(run.calls) log=\(run.log)")
+        #expect(run.log.contains { $0.contains("every part of the request was seen done") })
+    }
+
+    @Test("Waiting twice after a click that finished on the second wait ends as done")
+    func waitedTwiceAfterClickIsDone() async {
+        let waits = Box(0)
+        let run = await MacInFront(answers: ["click @e3", "wait 500", "wait 500"], show: { _, done in
+            let clicked = done.contains { AfterStep.isClick($0) }
+            return MacInFront.site(done, after: clicked && waits.value < 2 ? "loading" : "page")
+        }, onReobserve: { action, _ in
+            if case .wait = action { waits.value += 1 }
+        }).run("abre o example.com e clica em Continuar")
+        #expect(run.errors.isEmpty, "waits=\(waits.value) errors=\(run.errors) log=\(run.log)")
+        #expect(run.log.contains { $0.contains("every part of the request was seen done") })
+    }
+
+    @Test("Waiting twice when the request is still not verifiably done keeps the message", arguments: ["loading", "sheet", "same-page"])
+    func waitedTwiceWhenNotDoneKeepsMessage(_ what: String) async {
+        let isSite = what == "same-page"
+        let run = await MacInFront(
+            answers: [isSite ? "click @e3" : "type \"bom dia\" @e2", "wait 500", "wait 500"],
+            show: { app, done in
+                if isSite { return MacInFront.site(done, after: "same") }
+                var screen = MacInFront.editor(app, done)
+                if done.contains(where: { if case .typeText = $0 { true } else { false } }) {
+                    if what == "loading" {
+                        screen.elements.append(MacInFront.element("e8", .staticText, "AXStaticText", "Carregando…", app: app))
+                    } else {
+                        screen.elements += [MacInFront.element("e8", .other, "AXSheet", nil, app: app),
+                                            MacInFront.element("e9", .button, "AXButton", "Salvar", app: app, in: "e8")]
+                    }
+                }
+                return screen
+            }
+        ).run(isSite ? "abre o example.com e clica em Continuar" : "abre o app Editor de Texto e escreve bom dia")
+        let expected = isSite
+            ? PlannerRoundPolicy.waitedForNothingMessage(
+                after: .init(action: .click(target: .element(ElementID(rawValue: "e3")), button: .left, count: 1),
+                             scene: StepScene(targetRole: .button, targetName: "Continuar"), changedScreen: true, round: 0))
+            : PlannerRoundPolicy.waitedForNothingMessage(
+                after: .init(action: .typeText(text: "bom dia", into: .element(ElementID(rawValue: "e2"))),
+                             scene: StepScene(), changedScreen: true, round: 0))
+        #expect(run.errors == [expected], "\(what): \(run.errors) \(run.log)")
+    }
+}
+
+private final class RecordingBlockGate: StepGate, @unchecked Sendable {
+    private let seen = Box(false)
+    var sawClick: Bool { seen.value }
+
+    func evaluate(step: ActionStep, context: StepGateContext) async -> StepGateDecision {
+        if AfterStep.isClick(step.action) {
+            seen.value = true
+            return .block(reason: "bloqueado")
+        }
+        return .allow
+    }
 }
 
 /// A Mac with a few applications, the real router and the real loop. Only the model's answers and the screens are written here.
@@ -272,6 +501,7 @@ struct MacInFront {
         var verbs: [String], typed: [String], calls: Int, errors: [String], log: [String]
         /// What the pill showed as done or as the answer.
         var said: [String] = []
+        var timing: [LoopTimingEvent] = []
     }
 
     var answers: [String]
@@ -296,6 +526,8 @@ struct MacInFront {
 
     /// While each step runs, before anything of it is seen.
     var during: @Sendable (Action, SessionCoordinator) async -> Void = { _, _ in }
+    /// While the screen after each step is read.
+    var onReobserve: @Sendable (Action, SessionCoordinator) async -> Void = { _, _ in }
     /// The simulated clock of the turn, and what each reading of the screen after a step takes of it.
     var time = ManualTimeSource()
     var reading: @Sendable (Action) -> Duration = { _ in .zero }
@@ -385,7 +617,7 @@ struct MacInFront {
     // MARK: The turn
 
     func run(_ request: String) async -> Run {
-        let front = Box(front), done = Box([Action]()), show = show, readsBack = readsBack, copies = copies, fails = fails, during = during
+        let front = Box(front), done = Box([Action]()), show = show, readsBack = readsBack, copies = copies, fails = fails, during = during, onReobserve = onReobserve
         let session = Box<SessionCoordinator?>(nil)
         let look: @Sendable (Int) -> ObservationUpdate = { index in
             let screen = show(front.value, done.value)
@@ -393,12 +625,15 @@ struct MacInFront {
                                      metadata: ObservationMetadata(focusedApp: screen.app))
         }
         let time = time, reading = reading, isGone = isGone
-        let observer = FakeObserver(snapshot: look(0).snapshot, reobserveHandler: { action, index in
+        let baseObserver = FakeObserver(snapshot: look(0).snapshot, reobserveHandler: { action, index in
             time.jump(by: reading(action))
             return look(index)
         })
         if let systemFront {
-            await observer.answerFront(ObservationUpdate(snapshot: AccessibilitySnapshot(app: systemFront, elements: [], capturedAt: Date())))
+            await baseObserver.answerFront(ObservationUpdate(snapshot: AccessibilitySnapshot(app: systemFront, elements: [], capturedAt: Date())))
+        }
+        let observer = ReobservingObserver(base: baseObserver) { action in
+            if let session = session.value { await onReobserve(action, session) }
         }
         let executor = FakeStepExecutor(customHandler: { step in
             if let session = session.value { await during(step.action, session) }
@@ -438,6 +673,9 @@ struct MacInFront {
             applicationResolver: Self.catalog, system: .mac, timeSource: time.source)
         session.value = coordinator
         defer { session.value = nil }
+        let timing = Box<[LoopTimingEvent]>([])
+        let timingStream = await coordinator.subscribeTiming()
+        let timingTask = Task { for await event in timingStream { timing.value.append(event) } }
         // A copy that did not come is waited for: what sleeps is woken, and never the turn's own limit.
         let clock = Task { while !Task.isCancelled { if !time.advanceToNextWake(within: .seconds(1)) { await Task.yield() } } }
         var transcript = LoopTestFixtures.asked(request)
@@ -448,12 +686,38 @@ struct MacInFront {
         await coordinator.runTurn(transcript: transcript)
         if let reply { await coordinator.runTurn(transcript: LoopTestFixtures.asked(reply)) }
         await coordinator.stop()
+        timingTask.cancel()
         clock.cancel()
         let steps = await executor.executedSteps.map(\.action)
         return Run(
             verbs: steps.map { LoopDiagnostics.verb(of: $0) }, typed: steps.compactMap { if case let .typeText(text, _) = $0 { text } else { nil } },
             calls: scripted.calls, errors: await overlay.states.filter { $0.0 == .error }.compactMap(\.1), log: log.lines,
-            said: await overlay.states.filter { $0.0 != .error }.compactMap(\.1))
+            said: await overlay.states.filter { $0.0 != .error }.compactMap(\.1), timing: timing.value)
+    }
+}
+
+private actor ReobservingObserver: Observer {
+    private let base: FakeObserver
+    private let onReobserve: @Sendable (Action) async -> Void
+
+    init(base: FakeObserver, onReobserve: @escaping @Sendable (Action) async -> Void) {
+        self.base = base
+        self.onReobserve = onReobserve
+    }
+
+    func beginActiveObservation() async { await base.beginActiveObservation() }
+    func endActiveObservation() async { await base.endActiveObservation() }
+    func currentObservation() async throws -> ObservationUpdate { try await base.currentObservation() }
+    func frontNow() async -> ObservationUpdate? { await base.frontNow() }
+
+    func reobserve(after action: Action) async throws -> ObservationUpdate {
+        await onReobserve(action)
+        return try await base.reobserve(after: action)
+    }
+
+    func reobserve(after action: Action, picture: Bool) async throws -> ObservationUpdate {
+        await onReobserve(action)
+        return try await base.reobserve(after: action, picture: picture)
     }
 }
 

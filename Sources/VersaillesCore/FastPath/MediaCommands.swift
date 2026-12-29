@@ -292,6 +292,7 @@ enum MediaCommands {
             ["play", "it"], ["play", "again"],
         ]
         if barePlay.contains(words) { return .media(.play) }
+        if pausesForThePhone(words) { return .media(.pause) }
         if let pressed = playerButton(words) { return pressed }
         guard let verb = words.first, words.count >= 2, let last = words.last,
               mediaNouns.contains(last) || soundNouns.contains(last) else {
@@ -303,6 +304,30 @@ enum MediaCommands {
         if verb == "resume", ["o", "a", "os", "as", "esse", "essa", "este", "esta"].contains(words[1]) { return nil }
         if playVerbs.contains(verb) { return .media(.play) }
         return nil
+    }
+
+    /// "para aí que o telefone está tocando", "stop, the phone is ringing": pauses what is playing for an incoming call.
+    static func pausesForThePhone(_ words: [String]) -> Bool {
+        guard let first = words.first else { return false }
+        if ["para", "pare", "pausa", "pause"].contains(first) {
+            var rest = words.dropFirst().drop { ["ai", "logo", "agora", "um", "pouco", "pouquinho"].contains($0) }
+            if rest.first == "que" { rest = rest.dropFirst() }
+            if let article = rest.first, ["o", "meu"].contains(article) {
+                let tail = Array(rest.dropFirst())
+                if tail.count == 3, ["telefone", "celular"].contains(tail[0]), ["esta", "ta"].contains(tail[1]), tail[2] == "tocando" {
+                    return true
+                }
+            }
+        }
+        if ["stop", "pause"].contains(first) {
+            var rest = words.dropFirst().drop { ["it", "now", "please"].contains($0) }
+            if rest.first == "because" { rest = rest.dropFirst() }
+            if let article = rest.first, ["the", "my"].contains(article) {
+                let tail = Array(rest.dropFirst())
+                if tail == ["phone", "is", "ringing"] { return true }
+            }
+        }
+        return false
     }
 
     /// "dá play na música", "aperta o pause no vídeo": the player's button said by its name.
@@ -344,6 +369,8 @@ enum MediaCommands {
     /// conversa" and "muta o microfone" are about something else, and are no match.
     private static func volume(_ words: [String], _ system: HostSystem) -> ScreenIntent? {
         if words == ["muta"] || words == ["mute"] || words == ["mutar"] { return .mute }
+        if lowersVolumeUrgently(words) { return .volume(steps: -4) }
+        if turnsOffSoftly(words) { return .mute }
         let muteObjects = volumeNouns.union(mediaNouns).union(determiners).union(belonging).union(["isso", "it"])
         if let verb = words.first, ["muta", "mute", "mutar"].contains(verb), words.count >= 2,
            only(Array(words.dropFirst()), muteObjects) {
@@ -387,6 +414,33 @@ enum MediaCommands {
         let size = asked ?? (["pouco", "pouquinho", "bit", "little"].contains(where: rest.contains) ? 1
             : ["muito", "bastante", "bem", "lot"].contains(where: rest.contains) ? 4 : 2)
         return .volume(steps: up ? size : -size)
+    }
+
+    /// "abaixa, abaixa!", "lower it, lower it!": repeated volume-down cue while sound plays. Excludes "baixa" (download).
+    static func lowersVolumeUrgently(_ words: [String]) -> Bool {
+        let urgent: Set<String> = [
+            "abaixa", "abaixar", "abaixe", "diminui", "diminuir", "diminua", "reduz", "reduzir", "reduza", "lower", "decrease",
+        ]
+        guard let first = words.first, urgent.contains(first) else { return false }
+        if (2...3).contains(words.count), words.allSatisfy({ $0 == first }) { return true }
+        return words.count == 4 && words[2] == first && ["it", "isso"].contains(words[1]) && words[3] == words[1]
+    }
+
+    /// "desliga isso bem de mansinho", "turn it off softly": muting without naming "som".
+    private static func turnsOffSoftly(_ words: [String]) -> Bool {
+        let softPT: [[String]] = [["bem", "de", "mansinho"], ["de", "mansinho"], ["bem", "devagarinho"], ["devagarinho"]]
+        let softEN: Set<String> = ["softly", "quietly", "gently"]
+        if let first = words.first, ["desliga", "desligue"].contains(first) {
+            let rest = Array(words.dropFirst())
+            for tail in softPT where rest.count > tail.count && Array(rest.suffix(tail.count)) == tail {
+                let target = Array(rest.dropLast(tail.count))
+                return target == ["isso"] || !target.isEmpty && only(target, determiners.union(volumeNouns).union(mediaNouns))
+            }
+        }
+        if words.count == 4, words.starts(with: ["turn", "it", "off"]) || words.starts(with: ["turn", "off", "it"]) {
+            return softEN.contains(words[3])
+        }
+        return false
     }
 
     // MARK: Next and previous

@@ -57,6 +57,7 @@ InvocationLiveSpeech.transcripts: Only the test of the shortcut on the Mac turns
 InvocationLiveSpeech.utteranceEnded: No panel closes in the middle of a sentence. `giveUp` ends it.
 MediaPlaybackProbing.saysWhatPlays: Windows always says what plays, so it keeps the default: a reading that did not come is asked again.
 MenuCommandPressing.forgetWindows(): `WindowsWindowPlacement.place` comes back with the window in its place: none is looked at behind it.
+MenuCommandPressing.hasWindow(of:): Windows has no menu to ask before placing: `WindowsApplicationController.open` checks `runningProgram(of:)` and `ActionExecutor` retries after `ensureAWindow`.
 MenuCommandPressing.keepWindow(of:at:isThere:): `WindowsWindowPlacement.place` comes back with the window in its place. One that goes back later by itself is not looked at there yet.
 MenuCommandPressing.mayPlaceWindow(of:): `WindowsApplicationController.perform` asks it by itself, for every command of a window.
 MenuCommandPressing.moveWindow(of:to:): No menu places a window there: `WindowsApplicationController.perform` moves it for every place.
@@ -88,4 +89,5 @@ SessionCoordinatorConfiguration.asksForConfirmation: Only the Mac app of this fo
 SessionCoordinator.isUnanswered(): A final said over a question puts nothing back in the queue there.
 SpeechToTextSession.another(): The local recognizer marks the pauses itself, and the others are paid by what they hear.
 TaintTracker: Each gate makes its own, and each session has its own gate, as on the Mac.
+WakeController.callReading: The Mac's pill leaves after 5 s without news (`EarlyCallPill.patience`), so the reading extends it. Windows and Linux have no such timer: the listening pill stays until `callEnded` (win_ui.cpp:1729 sets a timer only for a hold above zero, and WindowsSessionAssembly+Wake.swift:265 passes none; ui.js:402 cancels the pill's timer when listening).
 WakeListener.settle(): Test-only helper already called through WakeController.settleForTesting() in Windows tests.

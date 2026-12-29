@@ -119,6 +119,45 @@ struct StopAfterARequestTests {
         #expect(alone.end(with: stop) == ["final: \(stop)"])
     }
 
+    @Test("a stop followed by a wish stops what runs and starts the new request", arguments: [
+        ("Cancela, eu queria o Safari", "Cancela", "eu queria o Safari"),
+        ("cancel it, I want Safari", "cancel it", "I want Safari"),
+        ("Cancela isso, eu quero o Notas", "Cancela isso", "eu quero o Notas"),
+        ("cancel that, I wanted Notes", "cancel that", "I wanted Notes"),
+        ("Cancela, quero abrir o Safari", "Cancela", "quero abrir o Safari"),
+        ("cancel, I want to open Safari", "cancel", "I want to open Safari"),
+    ])
+    func aStopFollowedByAWish(whole: String, stop: String, wish: String) {
+        var released = Speech(hasRequestRunning: true)
+        #expect(released.end(with: whole) == ["stop: \(stop)", "final: \(wish)"])
+        var paused = Speech(hasRequestRunning: true)
+        #expect(paused.pause(after: whole).first == "stop: \(stop)")
+        #expect(!StopPhrases.onlyStopsTheWork(whole))
+    }
+
+    @Test("similar cancel sentences keep their meaning", arguments: [
+        ("cancela, não quero mais", true), ("cancela isso que eu errei", true), ("cancela, eu desisti", true),
+        ("cancela isso, eu mudei de ideia", true), ("cancela, eu queria que parasse", true),
+        ("cancel it, I don't want it anymore", true), ("cancel that, I changed my mind", true),
+        ("cancel, never mind", true), ("cancel it, I don't want that", true),
+        ("Para, eu preciso ir", true), ("Para, quero um café", true),
+        ("Pare, eu queria ir embora", true), ("Stop, I want to go home", true),
+        ("Cancela, quero um café", true), ("Cancela, eu preciso ir", true),
+        ("cancel it, I want to go home", true),
+        ("cancela a reunião das três", false), ("cancela o pedido da pizza", false), ("cancela a minha assinatura", false),
+        ("cancel the 3 pm meeting", false), ("cancel my order", false), ("cancel my subscription", false),
+    ])
+    func similarCancelSentencesKeepTheirMeaning(text: String, onlyStops: Bool) {
+        #expect(StopPhrases.onlyStopsTheWork(text) == onlyStops, "\(text)")
+        var released = Speech(hasRequestRunning: true)
+        let got = released.end(with: text)
+        if !onlyStops {
+            #expect(!got.contains { $0.hasPrefix("stop: ") }, "\(text): \(got)")
+        } else {
+            #expect(!got.contains { $0.hasPrefix("final: ") }, "\(text): \(got)")
+        }
+    }
+
     /// The name only calls, before the stop or after it.
     @Test(arguments: [
         ("Versailles, pode cancelar", "pode cancelar"), ("Ei, Versailles, chega de rolar", "chega de rolar"), ("Versailles, cancela", "cancela"),

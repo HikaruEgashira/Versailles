@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs on a Mac the same tests the CI runs (.github/workflows/ci.yml calls this script).
+# Runs on a Mac the same tests the CI runs (.github/workflows/ci-mac.yml calls this script).
 # Extra arguments go to `swift test`, for example:
 #   scripts/test.sh --filter VersaillesCoreTests
 #

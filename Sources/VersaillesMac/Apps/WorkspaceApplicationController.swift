@@ -68,15 +68,23 @@ public enum ApplicationResolutionHelper: Sendable {
 public final class WorkspaceApplicationController: ApplicationController, @unchecked Sendable {
     private let workspace: NSWorkspace
     private let searchRoots: [URL]
+    private let windows: AppWindowReturning
 
     /// - Parameter searchRoots: Folders searched when LaunchServices does not know the app. Defaults to
     ///   the standard application folders, including `~/Applications`.
-    public init(workspace: NSWorkspace = .shared, searchRoots: [URL] = InstalledApplicationScanner.defaultRoots) {
+    /// - Parameter windows: What an application that was already running is asked for its window, with fakes for tests.
+    public init(workspace: NSWorkspace = .shared, searchRoots: [URL] = InstalledApplicationScanner.defaultRoots,
+                windows: AppWindowReturning = .live) {
         self.workspace = workspace
         self.searchRoots = searchRoots
+        self.windows = windows
     }
 
     /// Opens an application by bundle identifier, absolute `.app` path, or display name.
+    ///
+    /// One that is running with no window in sight is asked for its window first, as a click on its Dock icon does (`AXAppWindows.reopen`),
+    /// and only when none comes, for its own "New Window" item. A minimized window comes back. False, with the sentence of no window, when it
+    /// has none after that: nothing is left half done.
     public func open(application: String) async throws -> AppRef {
         try Task.checkCancellation()
         let trimmed = application.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -91,9 +99,16 @@ public final class WorkspaceApplicationController: ApplicationController, @unche
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
 
+        // Whether it had already finished launching before: one still starting up gets its window by itself, like a newly launched one.
+        let bundleID = Bundle(url: appURL)?.bundleIdentifier
+        let wasRunning = bundleID.map {
+            Self.isAlreadyRunning(NSRunningApplication.runningApplications(withBundleIdentifier: $0).map {
+                ($0.isTerminated, $0.isFinishedLaunching)
+            })
+        } ?? false
+        let opened: NSRunningApplication
         do {
-            let running = try await workspace.openApplication(at: appURL, configuration: config)
-            return Self.makeAppRef(from: running, fallbackName: trimmed)
+            opened = try await workspace.openApplication(at: appURL, configuration: config)
         } catch is CancellationError {
             throw VersaillesError.cancelled
         } catch {
@@ -101,6 +116,22 @@ public final class WorkspaceApplicationController: ApplicationController, @unche
                 ApplicationOpenFailure.launchFailedReason(trimmed, detail: error.localizedDescription)
             )
         }
+        // Already running: `openApplication` only brought it forward. Menu-bar apps (`activationPolicy != .regular`, e.g. Raycast, 1Password)
+        // have no normal window to wait for and follow `main` directly.
+        if Self.shouldEnsureWindow(wasRunning: wasRunning, activationPolicy: opened.activationPolicy) {
+            try await windows.ensureWindow(of: Self.makeAppRef(from: opened, fallbackName: trimmed), named: trimmed)
+        }
+        return Self.makeAppRef(from: opened, fallbackName: trimmed)
+    }
+
+    /// Whether any instance was already running and finished launching (one still launching must not be reopened or asked for a second window).
+    static func isAlreadyRunning(_ instances: [(isTerminated: Bool, isFinishedLaunching: Bool)]) -> Bool {
+        instances.contains { !$0.isTerminated && $0.isFinishedLaunching }
+    }
+
+    /// Menu-bar apps (`activationPolicy != .regular`) never get a window wait, a "New Window" press, or a no-window failure.
+    static func shouldEnsureWindow(wasRunning: Bool, activationPolicy: NSApplication.ActivationPolicy) -> Bool {
+        wasRunning && activationPolicy == .regular
     }
 
     /// Opens a URL in its default macOS handler.

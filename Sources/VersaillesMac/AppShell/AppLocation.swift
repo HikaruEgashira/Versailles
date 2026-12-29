@@ -42,7 +42,7 @@ public enum ReopenedApp: Equatable, Sendable {
 }
 
 public enum AppVersion {
-    public static let releases = URL(string: "https://github.com/graseeel/Versailles/releases")
+    public static let releases = URL(string: "https://github.com/Grasel-Labs/Versailles/releases")
 
     public static var current: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"

@@ -3,7 +3,7 @@ param($Run, $Sha, $Ref)
 $ErrorActionPreference = 'Stop'
 Set-Location C:\ci\src
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$repo = 'graseeel/Versailles'
+$repo = 'Grasel-Labs/Versailles'
 $scratch = 'C:\ci\cache'
 if ($Ref -eq 'main') {
     $branch = 'refs/heads/main'
@@ -67,12 +67,10 @@ $env:SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = '64'
 # and still fail now and then, so they run last and never change the verdict.
 $realApps = 'reopeningBringsSettingsInFrontOfAnotherApp',
     'aFolderThatWindowsKnowsOpensInFront',
-    'deletingAFileByNameSelectsIt',
     'endOfPageWithFocusOnTheBrowserButton',
     'firstResultLinkAlmostOffScreen',
     'goingToADuplicatedTabName',
     'theGateIsToldWhereALinkThatSendsGoes',
-    'theTabsOfABrowserAreReadAndSearched',
     'oneClickOnAFileChoosesItWithoutOpeningIt'
 TestTarget WindowsPillTests @($realApps | ForEach-Object { '--skip', $_ })
 $only = @($realApps | ForEach-Object { '--filter', $_ })

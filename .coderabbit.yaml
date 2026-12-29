@@ -1,0 +1,198 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# The reviewer finds what breaks and stays out of the way of everything else: it writes in Brazilian Portuguese,
+# does not edit a pull request, commit, approve or block. Nobody has to call it: it reviews every pull request by itself.
+
+language: pt-BR
+tone_instructions: >-
+  Português do Brasil simples e direto, como um bom colega. Comece pelo que dá errado para quem usa o app e diga o menor
+  conserto. Sem elogio, sem emoji, sem rodeio. Explique o termo técnico em poucas palavras.
+
+reviews:
+  # Only what matters goes on the line of code; the rest is grouped in one summary.
+  profile: quiet
+  auto_approvals:
+    enabled: false
+
+  # The text of a pull request belongs to who wrote it. A summary somebody asks for goes in the comment.
+  high_level_summary: false
+  high_level_summary_in_walkthrough: true
+
+  # One short comment, without what the pull request already says.
+  collapse_walkthrough: true
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  assess_linked_issues: true
+  review_status: false
+  review_info: false
+  review_details: false
+  in_progress_fortune: false
+  poem: false
+  enable_prompt_for_ai_agents: false
+
+  auto_review:
+    enabled: true
+    # A draft is still being written: the review comes when it is marked ready.
+    drafts: false
+    # Every push after that too, without a pause that somebody would have to lift by calling it.
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 0
+    # Also a pull request on top of another one, not only on main.
+    base_branches: [".*"]
+    ignore_title_keywords: ["WIP", "NÃO JUNTAR"]
+
+  # People write the commits here.
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+
+  pre_merge_checks:
+    title:
+      mode: "off"
+    description:
+      mode: "off"
+    issue_assessment:
+      mode: "off"
+
+  merge_risk_instructions: |
+    Alto: afrouxa `Sources/VersaillesCore/Safety`; muda o que é pago, enviado, apagado ou digitado sem pergunta; mexe na
+    atualização automática, em chaves, em permissões do sistema ou no que sai do computador da pessoa; deixa código de
+    fork alcançar segredo ou máquina nossa.
+    Médio: muda o laço do agente, a escuta, o clique ou a leitura da tela.
+    Baixo: um caso novo e testado na gramática, texto, visual, documentação, teste, limite de tempo do CI.
+    Não suba o risco só porque o arquivo é de configuração.
+
+  path_filters:
+    - "!bench/**"
+    - "!spikes/**"
+    - "!**/*.svg"
+
+  path_instructions:
+    - path: "**"
+      instructions: |
+        Comente só o que você consegue provar lendo o código: diga a situação de partida, o que acontece e o que deveria
+        acontecer. Antes de comentar, siga quem chama a função e os testes dela; muita coisa já é tratada em outro lugar.
+        Se ficou em dúvida, não comente. Um comentário por causa, mesmo que ela apareça em vários lugares.
+
+        Procure, nesta ordem:
+        1. O app faz algo que a pessoa não pediu, faz duas vezes, ou deixa de fazer sem avisar.
+        2. Perda de dado, vazamento (fala, texto da tela, chave ou senha em registro, erro ou teste) e brecha de segurança.
+        3. Travamento, corrida entre tarefas, espera sem fim, recurso que não é solto.
+        4. Um sistema esquecido. O app sai junto para macOS, Windows e Linux: se o comportamento muda em um só, e o texto
+           do PR não diz por que os outros não precisam, aponte onde fica o equivalente que faltou.
+        5. Conserto sem um teste que falharia sem ele.
+
+        Não comente: estilo, nome, formatação, ordem, comentário ou docstring que falta, "considere", refatoração sem
+        defeito, elogio, resumo do que mudou, nem o que o compilador ou o CI já acusam.
+
+        Falha de segurança que já existe na `main` e não foi criada por este PR: não descreva como explorar. Escreva só
+        "Há um ponto de segurança neste trecho que já existe na main. Avise o mantenedor em particular."
+
+    - path: "Sources/VersaillesCore/Safety/**"
+      instructions: |
+        Esta parte decide o que é perguntado, bloqueado ou feito. Procure o caso em que uma ação de risco (pagar, enviar,
+        apagar de vez, digitar senha) passa sem pergunta, ou em que o texto de uma página manda no app. O contrário também
+        é defeito: pergunta nova para algo sem risco, como abrir, mover ou fechar um programa. Dê a frase e a tela exatas.
+
+    - path: "Sources/VersaillesCore/FastPath/**"
+      instructions: |
+        Lê o pedido sem IA. Procure uma frase comum, em português ou inglês, que passe a ser entendida errado: dê a frase, o
+        que o app faria e o que deveria fazer. Aponte resposta pronta para uma frase só, no lugar de uma regra geral, e
+        regra nova sem o teste da frase parecida que não pode disparar.
+
+    - path: "Sources/VersaillesRuntime/**"
+      instructions: |
+        O laço do agente. Procure ação feita sobre uma tela antiga, pedido cancelado que continua agindo, resultado de um
+        pedido usado em outro, tarefa que sobrevive ao fim do pedido, e laço ou relógio rodando com o app parado.
+
+    - path: "Sources/VersaillesMac/**"
+      instructions: |
+        Precisa funcionar no macOS 14: API mais nova só com `#available`. Procure chamada de Acessibilidade ou de captura que
+        prende a thread principal, observador que nunca é removido e animação que passa a engasgar.
+
+    - path: "Sources/{VersaillesWindows,VersaillesWinApp,versailles-win,CWinNative,CWinUIA}/**"
+      instructions: |
+        Procure identificador, objeto COM ou memória que não é solto, erro do Windows ignorado, janela de outro programa que
+        recebe a tecla ou o clique, espera por um programa travado, e conta de tela errada com escala diferente de 100% ou
+        mais de um monitor.
+
+    - path: "{Sources/VersaillesLinux,Sources/VersaillesLinuxApp,Sources/versailles-linux,Sources/CLinux,Resources/linux}/**"
+      instructions: |
+        Ubuntu com GNOME em Wayland. Procure chamada ao barramento sem prazo, sinal da extensão que não é desligado, thread
+        errada para falar com o GTK, e o que só funciona em X11.
+
+    - path: "Tests/**"
+      instructions: |
+        Comente só teste que passa mesmo com o defeito de volta, ou que cai à toa: prazo curto no relógio de verdade, ordem
+        entre tarefas, dependência do que roda junto. Não peça mais testes por cobertura.
+
+    - path: "{.github,scripts}/**"
+      instructions: |
+        O repositório é público. Procure caminho para código de fork alcançar segredo ou máquina nossa, permissão maior que a
+        necessária, falha que termina como sucesso e teste que deixou de rodar sem ninguém notar.
+
+    - path: "relay/**"
+      instructions: |
+        Recebe relatos da internet e abre issues públicas. Procure entrada sem limite, dado pessoal que vai parar na issue,
+        segredo em registro e jeito de abusar dele para encher o projeto de issues.
+
+    - path: "{docs/**,*.md}"
+      instructions: |
+        Comente só quando o texto promete o que o código não faz, ou ensina um comando que não funciona.
+
+  # Off: what only speaks of style, or takes the invented data of the tests for real.
+  tools:
+    swiftlint:
+      enabled: false
+    languagetool:
+      enabled: false
+    markdownlint:
+      enabled: false
+    yamllint:
+      enabled: false
+    htmlhint:
+      enabled: false
+    stylelint:
+      enabled: false
+    biome:
+      enabled: false
+    oxc:
+      enabled: false
+    clang:
+      enabled: false
+    presidio:
+      enabled: false
+
+chat:
+  art: false
+  # Answering one of its comments is enough: no need to mention it.
+  auto_reply: true
+
+issue_enrichment:
+  auto_enrich:
+    enabled: false
+  planning:
+    enabled: false
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - AGENTS.md
+      - CONTRIBUTING.md
+      - docs/arquitetura/contratos.md
+  learnings:
+    scope: local

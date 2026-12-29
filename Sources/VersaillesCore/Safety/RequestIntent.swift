@@ -357,6 +357,18 @@ struct RequestIntent {
         guard !own.isEmpty, !clauses.contains(where: { RequestTiming.isOnlyLater($0.tokens) }) else { return false }
         return own.allSatisfy { clause in !clause.negated && clause.headIndex.map { RequestTiming.putsOff(clause.tokens, head: $0) } == false }
     }
+    /// The words ask to take away the full stop that closes the text: "apaga o ponto", "apaga o ponto final", "tira o ponto",
+    /// "delete the period", "delete the full stop". "Ponto e vírgula" and "dois pontos" are other signs, and stay.
+    var asksToDeleteTheStop: Bool {
+        let own = clauses.filter(Self.takesAway)
+        guard asksToTakeAway, own.count == 1, let clause = own.first, !clause.negated else { return false }
+        let said = Array(clause.afterHead.drop { Self.goingAway.contains($0) || Self.determiners.contains($0) })
+        guard SpokenStop.isName(said) else { return false }
+        // Nothing else is asked: "apaga o ponto e a vírgula" is more than the stop.
+        let around = Self.courtesies.union(Self.closingWords).union(Self.fillers).union(Self.determiners)
+        return clauses.allSatisfy { $0.head == nil && $0.tokens.allSatisfy(around.contains) || $0.tokens == clause.tokens }
+    }
+
     private static func takesAway(_ clause: Clause) -> Bool {
         guard let head = clause.head, !isNoun(head, in: clause) else { return false }
         if ActionVerbs.delete.contains(head) || ActionVerbs.clear.contains(head) { return !ActionVerbs.uninstall.contains(head) }

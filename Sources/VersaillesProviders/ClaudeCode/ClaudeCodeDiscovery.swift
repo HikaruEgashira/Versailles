@@ -66,6 +66,55 @@ public enum ClaudeCodeEnvironment {
     }
 }
 
+/// Whether `claude` is on this computer: the usual folders answer at once, and the PATH of the person's shell is searched in the
+/// background, once, with the discovery's own limit. A request is never held for it: who asks before the search ends gets the last
+/// answer, and the next request gets this one.
+public final class ClaudeCodeOnThisComputer: @unchecked Sendable {
+    /// How long an answer is kept: a program installed meanwhile is known at most this long after.
+    public static let lifetime: Duration = .seconds(300)
+
+    private let lock = NSLock()
+    private var kept: (answer: Bool, at: ContinuousClock.Instant)?
+    private var searching = false
+    private let usualPlace: @Sendable () -> Bool
+    private let search: @Sendable () async -> Bool
+    private let now: @Sendable () -> ContinuousClock.Instant
+
+    /// `usualPlace`: files alone, at once (`ClaudeCodeDiscovery.isInAUsualPlace`). `search`: the shell's PATH, with its own limit
+    /// (`ClaudeCodeDiscovery.isHere`).
+    public init(
+        usualPlace: @escaping @Sendable () -> Bool = { ClaudeCodeDiscovery().isInAUsualPlace },
+        search: @escaping @Sendable () async -> Bool = { await ClaudeCodeDiscovery().isHere },
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    ) {
+        self.usualPlace = usualPlace
+        self.search = search
+        self.now = now
+    }
+
+    public var isHere: Bool {
+        get async {
+            if usualPlace() { return true }
+            let instant = now()
+            return lock.withLock {
+                if let kept, instant - kept.at < Self.lifetime { return kept.answer }
+                if !searching {
+                    searching = true
+                    let search = self.search
+                    Task.detached(priority: .utility) { [self] in
+                        let answer = await search()
+                        lock.withLock {
+                            kept = (answer, now())
+                            searching = false
+                        }
+                    }
+                }
+                return kept?.answer ?? false
+            }
+        }
+    }
+}
+
 /// Where the person's Claude Code stands, as far as this app can tell without reading any credential.
 public enum ClaudeCodeInstallState: Hashable, Sendable {
     /// No `claude` program was found.
@@ -133,6 +182,12 @@ public struct ClaudeCodeDiscovery: Sendable {
     /// Whether `claude` is where files alone show it: cheap enough to ask with a request, since nothing is run.
     public var isInAUsualPlace: Bool { usualPlace() != nil }
 
+    /// Whether `claude` is on this computer: the usual folders, and the PATH of the person's shell. Asks the shell only when
+    /// nothing was found by file. `ClaudeCodeOnThisComputer` keeps the answer for a while.
+    public var isHere: Bool {
+        get async { await locate() != nil }
+    }
+
     /// The usual install folders and, on Windows, the PATH.
     private func usualPlace() -> URL? {
 #if os(Windows)
@@ -178,9 +233,20 @@ public struct ClaudeCodeDiscovery: Sendable {
         return object["loggedIn"] as? Bool
     }
 
+    /// The shell asked when the person's `SHELL` is not set: zsh on a Mac, bash on Linux.
+    static var defaultShell: String {
+#if os(Linux)
+        return "/bin/bash"
+#else
+        return "/bin/zsh"
+#endif
+    }
+
 #if !os(Windows)
     private func loginShellLocation() async -> URL? {
-        let shell = environment["SHELL"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? "/bin/zsh"
+        // `SHELL` is the person's own; without it, the shell of each system.
+        let fallback = Self.defaultShell
+        let shell = environment["SHELL"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? fallback
         guard isExecutable(shell), let result = await runner.run(
             executable: URL(fileURLWithPath: shell),
             arguments: ["-l", "-c", "command -v claude"],

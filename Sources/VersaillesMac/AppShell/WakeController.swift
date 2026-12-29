@@ -190,6 +190,8 @@ public final class WakeController {
     /// The name was heard and the person still speaks: shows it, with the request so far. Only to be seen; ``open`` or
     /// ``callEnded`` follows.
     public var callHeard: (_ request: String?) -> Void = { _ in }
+    /// The utterance ended and the recognizer is still reading it, for at most this long.
+    public var callReading: (Duration) -> Void = { _ in }
     /// Runs once for each call shown, before the first ``callHeard``: time to get ready what the request will need.
     public var callBegan: () -> Void = {}
     public var callLevel: (Float) -> Void = { _ in }
@@ -816,6 +818,10 @@ public final class WakeController {
         callHeard(call.request)
     }
 
+    func callingReading(for duration: Duration) {
+        if showsCall { callReading(duration) }
+    }
+
     func callingLevel(_ level: Float) {
         if showsCall { callLevel(level) }
     }
@@ -1303,6 +1309,7 @@ public final class WakeController {
 
         /// Only shows the call: the name alone does not say whether a request follows it.
         func prepareVoiceMode(_ call: WakeActivation) async { controller?.calling(call) }
+        func voiceReading(for duration: Duration) async { controller?.callingReading(for: duration) }
         func dismissPreparedVoiceMode() async { controller?.notCalling() }
         func hearAgain(_ mention: WakeActivation) async { controller?.mentioned(mention) }
         func runWhileSaid(_ order: WakeActivation) async { controller?.runWhileSaid(order) }

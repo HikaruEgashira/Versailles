@@ -359,7 +359,10 @@ public actor WakeListener {
                 if gate.goesOnUntil != nil {
                     ranAtAPause = preRoll.since(recognition.heardFrom).filter { $0.hostTimeNanos <= recognition.heardUntil }
                 }
-                isUnfinished = tail?.begin(at: recognition.heardUntil, offering: unwrittenCall(activation, recognition)) == true
+                // Of a sentence that was not read in time, what came since is not the request: the person is asked to say it again.
+                if activation.isNotUnderstood { tail?.begin() } else {
+                    isUnfinished = tail?.begin(at: recognition.heardUntil, offering: unwrittenCall(activation, recognition)) == true
+                }
                 callEnd = recognition.heardUntil
                 if gate.goesOnUntil != nil { tail?.keepTheRest(since: recognition.heardUntil) }
             }
@@ -397,7 +400,7 @@ public actor WakeListener {
                 }
                 goOn()
             case .finishRecognizer:
-                finishRecognizer()
+                await finishRecognizer()
             case .cancelRecognizer:
                 await cancelRecognizer()
             case .prepareVoiceMode(var call):
@@ -406,6 +409,7 @@ public actor WakeListener {
                 call.voiceSince = voiceSince
                 showsCall = true
                 await handler.prepareVoiceMode(call)
+                if machine.isReadingNow { await handler.voiceReading(for: machine.readingWaitLimit) }
             case .dismissPreparedVoiceMode:
                 showsCall = false
                 await handler.dismissPreparedVoiceMode()
@@ -418,7 +422,9 @@ public actor WakeListener {
                 activation.voiceLevel = voiceHeard.level
                 if activation.isByTheSound { activation.voiceBegan = voiceBegan }
                 // Somebody still speaking is heard to the end by the request's microphone.
-                if let sound, !isUnfinished || machine.changedBy == .silence { (activation.written, activation.sound) = (written, sound) }
+                if let sound, !activation.isNotUnderstood, !isUnfinished || machine.changedBy == .silence {
+                    (activation.written, activation.sound) = (written, sound)
+                }
                 // The final text comes in the recognizer's own task, cancelled by now, where whatever the app waits for would end
                 // at once.
                 await Task { [handler, activation] in await handler.openVoiceMode(activation) }.value
@@ -627,6 +633,7 @@ public actor WakeListener {
             // What was said before this is over, name and all.
             await hearTheName(isOver: true)
             machine.voiceGoesOnWithTheSentence(gate.voiceBegan.map(isTheSameSentence) == true)
+            machine.noteHeldAudio(frame.age)
             gate.goesOnUntil = nil
             await send(.voiceStarted)
         case .voiceEnded: await send(.voiceEnded)
@@ -879,6 +886,8 @@ public actor WakeListener {
     private func transcriptArrived(_ transcript: Transcript, generation: Int) async {
         let isCatchingUp = machine.saysNothingNew(transcript.text)
         guard recognition?.generation == generation, let transcript = recognition?.whole(transcript, isCatchingUp: isCatchingUp) else { return }
+        // Mark before any await so a tick cannot drop a final that has already arrived.
+        if transcript.isFinal { machine.finalArrived() }
         recognition?.wordTimes = transcript.wordTimes
         recognition?.wasRaised = transcript.wasRaised
         if let current = recognition, current.lastText != transcript.text {
@@ -915,8 +924,18 @@ public actor WakeListener {
         await send(.recognizerFailed)
     }
 
-    private func finishRecognizer() {
+    private func readingEnded(generation: Int) {
+        guard recognition?.generation == generation else { return }
+        machine.readingEnded()
+    }
+
+    private func finishRecognizer() async {
         guard var current = recognition else { return }
+        // Asked twice, it is read once.
+        if case .finishing = current.stage {} else {
+            machine.readingBegan()
+            if showsCall { await handler.voiceReading(for: machine.readingWaitLimit) }
+        }
         switch current.stage {
         case .starting(let pending, _):
             current.stage = .starting(pending: pending, finishRequested: true)
@@ -939,6 +958,7 @@ public actor WakeListener {
         Task { [weak self] in
             do {
                 try await session.finishInput()
+                await self?.readingEnded(generation: generation)
             } catch {
                 await self?.recognitionFailed(error, generation: generation)
             }
@@ -948,6 +968,7 @@ public actor WakeListener {
     private func cancelRecognizer() async {
         guard let current = recognition else { return }
         recognition = nil
+        machine.readingForgotten()
         heardBefore = (current.heardFrom, current.heardUntil, current.last)
         recognitionGeneration += 1
         if machine.state != .busy { tail?.letGo() }

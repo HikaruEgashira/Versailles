@@ -105,9 +105,37 @@ enum WindowRequest {
             return start > from
         }
 
+        /// Skips the courtesy at the start and says whether any was there and whether one of `words` was among them ("agora", "now").
+        private mutating func skipCourtesy(seeing words: Set<String>) -> (any: Bool, saw: Bool) {
+            let from = start
+            var saw = false
+            while start < plain.count, courtesy.contains(plain[start]) {
+                if words.contains(plain[start]) { saw = true }
+                start += 1
+            }
+            return (start > from, saw)
+        }
+
+        /// The order of a verb heard as the first person ("coloco", "boto"), next to a place of the window.
+        private static let misheardPlacing: [String: String] = [
+            "coloco": "coloca", "boto": "bota", "jogo": "joga", "deixo": "deixa", "movo": "move",
+            "mando": "manda", "encosto": "encosta", "levo": "leva", "passo": "passa", "arrasto": "arrasta", "ponho": "poe",
+        ]
+
+        /// The placing verb as said, or as it was heard as a first person when a place comes after it.
+        private func placingVerb(_ at: Int) -> String? {
+            if placing.contains(plain[at]) { return plain[at] }
+            guard let verb = Self.misheardPlacing[plain[at]] else { return nil }
+            guard let said = WindowPlace.said(in: plain, from: at + 1), said.isLed, !said.mayBeOverTheRest else { return nil }
+            return verb
+        }
+
+        /// A word that moves a window, as said or as heard as a first person.
+        private func moves(_ word: String) -> Bool { moving.contains(word) || Self.misheardPlacing[word].map(moving.contains) ?? false }
+
         /// "o Safari", "essa janela", "a janela do Notas": all that is left before `end`. Nil when it is neither an
-        /// application nor a window.
-        private mutating func subject(upTo end: Int, _ applications: CitedApplicationFinder, openedWith verb: String? = nil) -> Subject? {
+        /// application nor a window. `isPlacing`: a verb that places the window of what is named, which may name an open app by a piece of its name.
+        private mutating func subject(upTo end: Int, _ applications: CitedApplicationFinder, isPlacing: Bool = false, openedWith verb: String? = nil) -> Subject? {
             defer { start = end }
             // All that was said of it: "o app do meu Ventan" does not open what "Ventan" opens.
             let object = written[start..<end].joined(separator: " ")
@@ -125,15 +153,24 @@ enum WindowRequest {
                let browser = applications.browser(front: CommandGrammar.defaultBrowserObjects.contains(name) ? nil : front) { return .application(browser) }
             let asWritten = written[start..<nameEnd].joined(separator: " ")
             return (applications.application(named: asWritten, isAskedToOpen: verb != nil)
+                ?? (isPlacing ? applications.openApplication(named: name) : nil)
                 ?? verb.flatMap { applications.application(openedBy: $0 + " " + object, on: system) }).map(Subject.application)
         }
 
-        /// From here to `end` no name is said: nothing after a verb that drags, or "ele" and "it" after one that moves.
-        private func isUnnamed(upTo end: Int) -> Bool {
+        /// "Agora põe na esquerda.", "joga pra esquerda": a word that says just now makes an order on the window in front, and so does throwing it to a side.
+        private static let throwing: Set<String> = ["joga", "jogue", "jogar", "throw"]
+        /// A word before the verb that says now: "agora põe na esquerda", "now put it on the left".
+        private static let timeLed: Set<String> = ["agora", "now", "ja", "ai", "entao"]
+
+        /// From here to `end` no name is said: nothing after a verb that drags, or "ele" and "it" after one that moves, and a side for a verb of
+        /// moving said after a time word or a throw. "Coloca na direita" alone may be about something else on the screen.
+        private func isUnnamed(upTo end: Int, isTimeLed: Bool = false, isASide: Bool = false) -> Bool {
             switch end - start {
-            case 0: dragging.contains(plain[start - 1]) && saysWhereTo(end)
-            case 1: moving.contains(plain[start - 1]) && itAgain.contains(plain[start])
-            default: false
+            case 0:
+                if dragging.contains(plain[start - 1]), saysWhereTo(end) { return true }
+                return isASide && moves(plain[start - 1]) && (isTimeLed || Self.throwing.contains(plain[start - 1]))
+            case 1: return moves(plain[start - 1]) && itAgain.contains(plain[start])
+            default: return false
             }
         }
 
@@ -144,9 +181,10 @@ enum WindowRequest {
 
         var startsUnnamed: Bool {
             var rest = self
-            rest.skip(courtesy)
-            guard rest.skip(placing), let said = WindowPlace.said(in: plain, from: rest.start) else { return false }
-            return said.isLed && !said.mayBeOverTheRest && rest.isUnnamed(upTo: said.words.lowerBound)
+            let wasTimeLed = rest.skipCourtesy(seeing: Self.timeLed).saw
+            guard rest.skipPlacing(), let said = WindowPlace.said(in: plain, from: rest.start) else { return false }
+            return said.isLed && !said.mayBeOverTheRest
+                && rest.isUnnamed(upTo: said.words.lowerBound, isTimeLed: wasTimeLed, isASide: [.left, .right].contains(said.place))
         }
 
         func hides(_ applications: CitedApplicationFinder) -> [Order]? {
@@ -193,9 +231,9 @@ enum WindowRequest {
             var rest = self, orders: [Order] = [], opens: String?, keeps = false
             // "Safari embaixo?" asks about what somebody sees. "Põe o Safari embaixo?" is an order said with the voice going up.
             var isOrder = !isAskedBack
-            rest.skip(courtesy)
+            var isTimeLed = rest.skipCourtesy(seeing: Self.timeLed).saw
             while rest.start < plain.count {
-                let hasVerb = rest.skip(placing)
+                let hasVerb = rest.skipPlacing()
                 if hasVerb {
                     isOrder = true
                     opens = opening.contains(plain[rest.start - 1]) ? written[rest.start - 1] : nil
@@ -206,23 +244,34 @@ enum WindowRequest {
                 if opens != nil, said.isLed, let second = rest.secondOrder(endingAt: end) {
                     (end, keeps) = (second.afterTheName, keeping.contains(second.verb))
                 }
-                // "Coloca ele na direita", "arrasta pra esquerda": the window in front. "Put it at the top" may be a line of a list.
-                let isFront = hasVerb && said.isLed && !said.mayBeOverTheRest && rest.isUnnamed(upTo: end)
+                // "Coloca ele na direita", "arrasta pra esquerda", "agora põe na esquerda": the window in front. "Put it at the top" may be a line of a list.
+                let isFront = hasVerb && said.isLed && !said.mayBeOverTheRest
+                    && rest.isUnnamed(upTo: end, isTimeLed: isTimeLed, isASide: [.left, .right].contains(said.place))
                 // "Snap Safari left", but not "Safari left", which may be news. "Keep the window on the top" is over all others.
                 guard isOrder || [.left, .right].contains(said.place), said.isLed || hasVerb, isFront || end > rest.start, !(keeps && said.mayBeOverTheRest),
                       isFront || opens != nil || [.left, .right].contains(said.place) || !namesThings(rest.start..<end),
-                      let subject = isFront ? .front : rest.subject(upTo: end, applications, openedWith: opens) else { return nil }
+                      let subject = isFront ? .front : rest.subject(upTo: end, applications, isPlacing: hasVerb && opens == nil, openedWith: opens) else { return nil }
                 orders.append(Order(application: subject.application, keys: keys))
                 guard rest.goPast(said) else { return nil }
                 while isOrder, let isDenied = rest.takesBack() {
-                    rest.skip(placing)
+                    rest.skipPlacing()
                     guard let other = WindowPlace.said(in: plain, from: rest.start), other.words.lowerBound == rest.start,
                           let keys = other.place.keys(on: system), rest.goPast(other) else { return nil }
                     if !isDenied { orders[orders.count - 1].keys = keys }
                 }
-                guard rest.skip(courtesy) || rest.start == plain.count || isOrder && isMarked[rest.start - 1] else { return nil }
+                let courtesyThen = rest.skipCourtesy(seeing: Self.timeLed)
+                guard courtesyThen.any || rest.start == plain.count || isOrder && isMarked[rest.start - 1] else { return nil }
+                isTimeLed = courtesyThen.saw
             }
             return orders.isEmpty ? nil : orders
+        }
+
+        /// Skips the placing verb, as said or as heard as a first person next to a place.
+        @discardableResult
+        private mutating func skipPlacing() -> Bool {
+            guard start < plain.count, placingVerb(start) != nil else { return false }
+            start += 1
+            return true
         }
 
         /// "Abre o Notas e põe na direita", "open Notes and then put it on the right": the second order before the place, which names
@@ -230,8 +279,7 @@ enum WindowRequest {
         private func secondOrder(endingAt end: Int) -> (afterTheName: Int, verb: String)? {
             var at = end - 1
             while at > start, itAgain.contains(plain[at]) || windows.contains(plain[at]) || articles.contains(plain[at]) { at -= 1 }
-            guard at > start, placing.contains(plain[at]) else { return nil }
-            let verb = plain[at]
+            guard at > start, let verb = placingVerb(at) else { return nil }
             at -= 1
             if at > start, ["depois", "then"].contains(plain[at]) { at -= 1 }
             guard at > start, ["e", "and"].contains(plain[at]) else { return nil }
@@ -283,14 +331,14 @@ enum WindowRequest {
     private static let placing: Set<String> = [
         "poe", "ponha", "por", "coloca", "coloque", "colocar", "bota", "bote", "botar", "joga", "jogue", "jogar", "deixa", "deixe", "deixar", "encosta",
         "encoste", "encostar", "manda", "mande", "mandar", "move", "mova", "mover", "leva", "leve", "levar", "passa", "passe", "passar", "arrasta",
-        "arraste", "arrastar", "abre", "abra", "abrir", "put", "place", "snap", "send", "tile", "drag", "open", "keep", "set",
+        "arraste", "arrastar", "abre", "abra", "abrir", "put", "place", "snap", "send", "tile", "drag", "open", "keep", "set", "throw",
     ]
     private static let opening: Set<String> = ["abre", "abra", "abrir", "open"]
     private static let dragging: Set<String> = ["arrasta", "arraste", "arrastar", "drag"]
     /// The ones that only move a window, said of "ele": "abre ele" and "passa ele" may be of something on the screen.
     private static let moving: Set<String> = dragging.union([
         "coloca", "coloque", "colocar", "poe", "ponha", "por", "bota", "bote", "botar", "joga", "jogue", "jogar", "deixa", "deixe", "deixar",
-        "manda", "mande", "mandar", "move", "mova", "mover", "put",
+        "manda", "mande", "mandar", "move", "mova", "mover", "put", "throw",
     ])
     private static let itAgain: Set<String> = ["ele", "ela", "it"]
     private static let keeping: Set<String> = ["deixa", "deixe", "deixar", "keep"]

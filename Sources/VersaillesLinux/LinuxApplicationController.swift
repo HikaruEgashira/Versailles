@@ -10,9 +10,15 @@ import VersaillesRuntime
 public final class LinuxApplicationController: ApplicationController, @unchecked Sendable {
     private let shell: GnomeShell
     private let entries: DesktopEntries
+    /// How long a program opened here gets to show its window: the shell tells of it by event, and this is only the ceiling.
+    private let windowWait: Duration
+    private let isRunning: @Sendable (DesktopEntry) -> Bool
 
     public convenience init() { self.init(entries: .shared) }
-    init(entries: DesktopEntries, shell: GnomeShell = GnomeShell()) { (self.entries, self.shell) = (entries, shell) }
+    init(entries: DesktopEntries, shell: GnomeShell = GnomeShell(), windowWait: Duration = .seconds(5),
+         isRunning: @escaping @Sendable (DesktopEntry) -> Bool = LinuxApplicationController.isProcessRunning) {
+        (self.entries, self.shell, self.windowWait, self.isRunning) = (entries, shell, windowWait, isRunning)
+    }
 
     /// The spoken names that are the same here; the Mac's own apps are known by the names in `otherNames`.
     static let aliases = AppNameMatcher.defaultAliases.filter { !$0.value.hasPrefix("com.apple.") }
@@ -108,9 +114,56 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
             throw VersaillesError.invalidInput("Application is not a plain catalogued name")
         }
         let before = try await shell.state()
+        let isWanted: (ShellWindow) -> Bool = { DesktopEntry.identifier(of: $0.app ?? "").lowercased() == entry.identifier.lowercased() }
+        let wasRunning = before.windows.contains(where: { $0.isMain && isWanted($0) }) || isRunning(entry)
         try await shell.call("Open", Program(app: entry.id))
-        let window = try await window(besides: before) { DesktopEntry.identifier(of: $0.app ?? "").lowercased() == entry.identifier.lowercased() }
-        return window?.appRef ?? AppRef(bundleID: entry.identifier, name: entry.name(in: Locale.preferredLanguages), pid: 0)
+        let name = entry.name(in: Locale.preferredLanguages)
+        if let window = try await window(besides: before, isWanted) { return window.appRef }
+        if wasRunning {
+            throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(name))
+        }
+        return AppRef(bundleID: entry.identifier, name: name, pid: 0)
+    }
+
+    /// The executable basename of a desktop entry's `Exec=` line, skipping `env`, variable assignments and shared launchers.
+    static func executableName(in command: String?) -> String? {
+        guard let command else { return nil }
+        var tokens: [String] = []
+        var current = "", quote: Character?
+        for character in command {
+            if let q = quote {
+                if character == q { quote = nil } else { current.append(character) }
+            } else if character == "\"" || character == "'" {
+                quote = character
+            } else if character.isWhitespace {
+                if !current.isEmpty { tokens.append(current); current = "" }
+            } else {
+                current.append(character)
+            }
+        }
+        if !current.isEmpty { tokens.append(current) }
+        var index = 0
+        while index < tokens.count {
+            let token = tokens[index]
+            if token == "env" || token.contains("=") && !token.hasPrefix("/") { index += 1; continue }
+            let name = URL(fileURLWithPath: token).lastPathComponent.lowercased()
+            let shared: Set<String> = ["sh", "bash", "dash", "flatpak", "snap", "python", "python3", "xdg-open", "gio"]
+            return name.isEmpty || shared.contains(name) ? nil : name
+        }
+        return nil
+    }
+
+    /// Whether a process matching `entry`'s executable is already running (for programs without any open window).
+    static func isProcessRunning(_ entry: DesktopEntry) -> Bool {
+        guard let target = executableName(in: entry.command),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: "/proc") else { return false }
+        let short = String(target.prefix(15))
+        return names.contains { name in
+            guard let pid = Int32(name) else { return false }
+            if let path = processExecutablePath(pid: pid),
+               URL(fileURLWithPath: path).lastPathComponent.lowercased() == target { return true }
+            return processName(pid)?.lowercased() == short
+        }
     }
 
     /// The window of what was just opened: a program takes from tenths to several seconds. A new window comes to the front a
@@ -118,16 +171,19 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
     private func window(besides before: ShellState, _ isWanted: (ShellWindow) -> Bool) async throws -> ShellWindow? {
         let known = Set(before.windows.map(\.id))
         var cameAt: ContinuousClock.Instant?
-        let found = try await shell.firstState(within: .seconds(5)) { state -> ShellWindow? in
+        var lastSeen = before.windows.first { $0.isMain && isWanted($0) }
+        let found = try await shell.firstState(within: windowWait) { state -> ShellWindow? in
             let windows = state.windows.filter { $0.isMain && isWanted($0) }
+            lastSeen = windows.first(where: \.focused) ?? windows.first(where: { !known.contains($0.id) }) ?? windows.first
             if let window = windows.first(where: \.focused) { return window }
             guard let window = windows.first(where: { !known.contains($0.id) }) else { return nil }
             let since = cameAt ?? .now
             cameAt = since
             return since.duration(to: .now) >= .seconds(1) ? window : nil
         }
-        if let found, !known.contains(found.id) { PlacedWindows.shared.opened(found.id) }
-        return found
+        let picked = found ?? lastSeen
+        if let picked, !known.contains(picked.id) { PlacedWindows.shared.opened(picked.id) }
+        return picked
     }
 
     private static func check(_ url: URL) throws {
@@ -155,6 +211,59 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
         try await shell.call("Activate", Number(id: window.id))
         if try await shell.firstState(within: .seconds(1), { $0.front?.pid == app.pid ? true : nil }) == true { return }
         throw VersaillesError.system(operation: "activateApplication.denied", code: 0)
+    }
+
+    public func perform(_ command: WindowsCommand, in application: AppRef) async throws {
+        try Task.checkCancellation()
+        switch command {
+        case .closeWindow:
+            let state = try await shell.state()
+            guard let window = Self.windowToClose(for: application, in: state) else {
+                throw VersaillesError.invalidInput("Application has no window: \(application.name)")
+            }
+            try await shell.call("Close", Number(id: window.id))
+        case .quitApp:
+            let state = try await shell.state()
+            try await Self.closeAllWindows(of: application, in: state, shell: shell)
+        default:
+            throw VersaillesError.providerUnavailable("No way to \(command.rawValue) here")
+        }
+    }
+
+    /// Main windows belonging to `application`, including sibling processes sharing the same desktop-file identity.
+    static func windows(of application: AppRef, in state: ShellState) -> [ShellWindow] {
+        let bundle = application.bundleID.map { DesktopEntry.identifier(of: $0.lowercased()) }
+        return state.windows.filter { window in
+            guard window.isMain else { return false }
+            if window.pid == application.pid { return true }
+            guard let bundle else { return false }
+            return [window.appRef.bundleID, window.app].compactMap { $0 }.contains {
+                DesktopEntry.identifier(of: $0.lowercased()) == bundle
+            }
+        }
+    }
+
+    /// The single window in use for `application` (preferring focused, then normal visible windows).
+    static func windowToClose(for application: AppRef, in state: ShellState) -> ShellWindow? {
+        let own = windows(of: application, in: state)
+        return own.first { $0.focused } ?? own.first { $0.shown && $0.kind == 0 } ?? own.first { $0.shown } ?? own.first
+    }
+
+    /// Windows to close when quitting `application`: Files only closes its window in use, and normal windows are preferred
+    /// so an open "Save?" modal dialog stays untouched for the person.
+    static func windowsToClose(forQuit application: AppRef, in state: ShellState) -> [ShellWindow] {
+        if KnownApplications.isFileManager(application.bundleID) {
+            return windowToClose(for: application, in: state).map { [$0] } ?? []
+        }
+        let own = windows(of: application, in: state)
+        let normal = own.filter { $0.kind == 0 }
+        return normal.isEmpty ? own : normal
+    }
+
+    static func closeAllWindows(of application: AppRef, in state: ShellState, shell: GnomeShell) async throws {
+        let own = windowsToClose(forQuit: application, in: state)
+        guard !own.isEmpty else { throw VersaillesError.invalidInput("Application has no window: \(application.name)") }
+        for window in own { try await shell.call("Close", Number(id: window.id)) }
     }
 
     /// As the close button of each of its windows, so it may still ask about what was not saved.

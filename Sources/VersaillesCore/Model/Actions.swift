@@ -181,8 +181,21 @@ public struct KeyCombo: Hashable, Codable, Sendable {
     /// The command of Windows that this names; nil for a key of the keyboard.
     public var windowsCommand: WindowsCommand? { modifiers.isEmpty ? WindowsCommand(rawValue: key) : nil }
 
+    /// Whether this shortcut quits an application (`cmd+q` or `quit-app`).
+    package var isQuitCommand: Bool { modifiers == [.command] && key == "q" || windowsCommand == .quitApp }
+    /// Whether this shortcut closes a window or tab (`cmd+w` or `close-window`).
+    package var isCloseWindowCommand: Bool { modifiers == [.command] && key == "w" || windowsCommand == .closeWindow }
+    /// Whether this shortcut closes a window/tab or quits an application (`cmd+w`, `cmd+q`, `close-window`, `quit-app`).
+    package var isCloseOrQuitCommand: Bool { isQuitCommand || isCloseWindowCommand }
+
     /// Whether it is a key of the system's own (`KeyName.isSystemKey`, `WindowsCommand`): it goes to the system, and types nothing anywhere.
     public var isSystemKey: Bool { modifiers.isEmpty && KeyName(rawValue: key)?.isSystemKey == true || windowsCommand != nil || systemSetting != nil }
+
+    /// Whether it fills or places the window in front ("põe a janela em tela cheia", "maximiza a janela", a half or a corner): a program
+    /// running with no window has none to do it to, and is asked for one first (`ActionExecutor`).
+    public func isFillOrPlace(on system: HostSystem) -> Bool {
+        WindowPlace(self) != nil || self.windowsCommand == .maximizeWindow || CommonCommand.maximizeWindow.keys(on: system).contains(self)
+    }
 }
 
 /// The target of a high-level action.
@@ -228,6 +241,12 @@ public enum Action: Hashable, Codable, Sendable {
     case performElementAction(ElementID, name: String)
     case setValue(ElementID, value: String)
     case wait(milliseconds: Int)
+
+    /// Whether this action is a local window close or app quit shortcut (`cmd+w`, `cmd+q`, `close-window`, `quit-app`).
+    package var isLocalCloseOrQuit: Bool {
+        if case let .press(combo) = self { return combo.isCloseOrQuitCommand }
+        return false
+    }
 
     /// Parses one canonical action line, returning nil for invalid input. `system`: the one whose keys it may name (`WindowsCommand`).
     public init?(line: String, on system: HostSystem = .current) {
@@ -640,6 +659,9 @@ public struct ActionStep: Hashable, Codable, Sendable {
     /// For opening an application: the next step only puts its window in a place, which needs the window and nothing that has the focus in it.
     /// Set by the loop, never decoded, as above. It only waits for less.
     public var isForItsWindow: Bool = false
+    /// For a local close/quit step emitted without a preceding `openApplication`: the exact app that was in front
+    /// when the grammar decided, so a focus change cannot redirect the close to another program. Never decoded.
+    package var expectedApplication: AppRef?
 
     /// What this step takes out of a field, and what it puts in its place: a whole text of the assistant's, or the one stretch that changes
     /// in a text of the person's (`TextChange.difference`). Nil when it takes nothing away, as when a correction found nothing wrong.

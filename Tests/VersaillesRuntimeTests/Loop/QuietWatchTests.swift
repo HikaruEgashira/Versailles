@@ -40,7 +40,7 @@ struct QuietWatchTests {
         (Duration.seconds(7), AnswerGate.Sign.yes), (.milliseconds(6_300), .yes), (.milliseconds(5_500), .no),
     ])
     func deliveredLate(saidAgo: Duration, sound: AnswerGate.Sign) async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), clock: time.source)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), longestLook: .seconds(60), clock: time.source)
         await watch.look()
         time.advance(by: .seconds(1))
         await watch.look()
@@ -54,7 +54,7 @@ struct QuietWatchTests {
         (Duration.milliseconds(74), AnswerGate.Sign.no), (.milliseconds(75), .unseen), (.milliseconds(100), .unseen), (.milliseconds(600), .unseen),
     ])
     func comesLate(reading: Duration, sound: AnswerGate.Sign) async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, clock: time.source)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestLook: .seconds(60), clock: time.source)
         playback.stop()
         playback.takes { time.advance(by: reading) }
         await watch.look()
@@ -66,7 +66,7 @@ struct QuietWatchTests {
         (Duration.milliseconds(1_380), AnswerGate.Sign.no), (.zero, .yes),
     ])
     func afterTheLastWord(later: Duration, sound: AnswerGate.Sign) async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), clock: time.source)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), longestLook: .seconds(60), clock: time.source)
         playback.stop()
         await watch.look()
         time.advance(by: .seconds(2))
@@ -191,7 +191,7 @@ struct QuietWatchTests {
         let clock: TextModelWaitClock = realTime ? .continuous : time.source
         let start = clock.now()
         let instant = Box(start)
-        let watch = QuietWatch(playback, clock: TextModelWaitClock(now: { instant.value }, sleep: clock.sleep))
+        let watch = QuietWatch(playback, longestLook: .seconds(60), clock: TextModelWaitClock(now: { instant.value }, sleep: clock.sleep))
         playback.stop()
         @Sendable func advance(_ milliseconds: Int) async throws {
             if realTime { try await Task.sleep(for: .milliseconds(milliseconds)) }
@@ -264,7 +264,7 @@ struct QuietWatchTests {
     @Test("what was said before the sound was gone does not count, and what is said after does")
     func silenced() async {
         let time = ManualTimeSource(), playback = Playback(), silencer = Silencer(playback), id = UUID()
-        let watch = QuietWatch(playback, silencer: silencer, for: id, longestPause: .seconds(60), clock: time.source)
+        let watch = QuietWatch(playback, silencer: silencer, for: id, longestPause: .seconds(60), longestLook: .seconds(60), clock: time.source)
         await watch.look()
         #expect(await watch.obstacle() == nil)
         time.advance(by: .seconds(2))
@@ -290,7 +290,7 @@ struct QuietWatchTests {
             func giveBack(after question: UUID) async {}
         }
         let time = ManualTimeSource(), playback = Playback(), asked = time.source.now()
-        let watch = QuietWatch(playback, silencer: Slow(playback: playback, time: time), longestPause: .seconds(60), clock: time.source)
+        let watch = QuietWatch(playback, silencer: Slow(playback: playback, time: time), longestPause: .seconds(60), longestLook: .seconds(60), clock: time.source)
         await watch.look()
         time.advance(by: .seconds(2))
         #expect(await watch.during(SpeechSpan(began: asked + saidAfter, end: time.source.now())).sound == sound)
@@ -300,7 +300,7 @@ struct QuietWatchTests {
     @Test("sound heard again after it was gone is taken away again, with nothing in between counting as silence")
     func anotherOutput() async {
         let time = ManualTimeSource(), playback = Playback(), silencer = Silencer(playback), id = UUID()
-        let watch = QuietWatch(playback, silencer: silencer, for: id, longestPause: .seconds(60), clock: time.source)
+        let watch = QuietWatch(playback, silencer: silencer, for: id, longestPause: .seconds(60), longestLook: .seconds(60), clock: time.source)
         await watch.look()
         time.advance(by: .seconds(2))
         await watch.look()
@@ -318,7 +318,7 @@ struct QuietWatchTests {
 
     @Test("the question is read out first, and only then is the sound taken away")
     func afterTheReading() async {
-        let playback = Playback(), silencer = Silencer(playback), watch = QuietWatch(playback, silencer: silencer, isReading: true)
+        let time = ManualTimeSource(), playback = Playback(), silencer = Silencer(playback), watch = QuietWatch(playback, silencer: silencer, isReading: true, longestLook: .seconds(60), clock: time.source)
         #expect(await watch.obstacle() == .mayBeTheComputer)
         #expect(await silencer.silent.isEmpty)
         #expect(await watch.isAboutToSilence)
@@ -330,7 +330,7 @@ struct QuietWatchTests {
     /// The sound of a call is left alone. When nobody is on it any more, the music that is left is nobody's voice either.
     @Test("sound that is left says why, and with the call over it is taken away", arguments: [true, nil] as [Bool?])
     func afterTheCall(call: Bool?) async {
-        let playback = Playback(call: call), silencer = Silencer(playback), watch = QuietWatch(playback, silencer: silencer)
+        let time = ManualTimeSource(), playback = Playback(call: call), silencer = Silencer(playback), watch = QuietWatch(playback, silencer: silencer, longestLook: .seconds(60), clock: time.source)
         for _ in 1...4 { #expect(await watch.obstacle() == (call == true ? .mayBeTheCall : .mayBeTheComputer)) }
         #expect(await silencer.silent.isEmpty, "a call is left as it is, and so is what may be one")
         playback.hangUp()
@@ -342,7 +342,7 @@ struct QuietWatchTests {
     /// The probe did not see the call, and who silences did.
     @Test func aCallOnlyTheSilencerSaw() async {
         let time = ManualTimeSource(), playback = Playback(), silencer = Silencer(playback, .inACall)
-        let watch = QuietWatch(playback, silencer: silencer, longestPause: .seconds(60), clock: time.source)
+        let watch = QuietWatch(playback, silencer: silencer, longestPause: .seconds(60), longestLook: .seconds(60), clock: time.source)
         #expect(await watch.obstacle() == .mayBeTheCall)
         time.advance(by: .milliseconds(100))
         #expect(await watch.during(Self.said(.milliseconds(100), by: time)).call == .yes)
@@ -350,21 +350,21 @@ struct QuietWatchTests {
 
     @Test("an output with no volume to lower is asked for once, and nobody knowing is no silence")
     func whatIsLeft() async {
-        let playback = Playback(), silencer = Silencer(playback, .impossible), watch = QuietWatch(playback, silencer: silencer)
+        let time = ManualTimeSource(), playback = Playback(), silencer = Silencer(playback, .impossible), watch = QuietWatch(playback, silencer: silencer, longestLook: .seconds(60), clock: time.source)
         for _ in 1...4 { #expect(await watch.obstacle() == .mayBeTheComputer) }
         #expect(await silencer.silent.count == 1)
         let unknown = Playback(call: nil, saysWhatPlays: false), unread = Playback(call: nil)
         unknown.stop()
         unread.stop()
-        #expect(await QuietWatch(unknown).obstacle() == .onlyWithTheShortcut)
-        #expect(await QuietWatch(unread).obstacle() == .cannotTell)
+        #expect(await QuietWatch(unknown, longestLook: .seconds(60), clock: time.source).obstacle() == .onlyWithTheShortcut)
+        #expect(await QuietWatch(unread, longestLook: .seconds(60), clock: time.source).obstacle() == .cannotTell)
     }
 
     @Test("an answer may be from a call while one is heard, with no sound too, and when nobody can tell", arguments: [
         (true as Bool?, AnswerGate.Sign.yes, true), (nil, .unknown, false), (nil, .unseen, true), (false, .no, true),
     ])
     func fromACall(call: Bool?, sign: AnswerGate.Sign, saysWhatPlays: Bool) async {
-        let time = ManualTimeSource(), playback = Playback(call: call, saysWhatPlays: saysWhatPlays), watch = QuietWatch(playback, longestPause: .seconds(60), clock: time.source)
+        let time = ManualTimeSource(), playback = Playback(call: call, saysWhatPlays: saysWhatPlays), watch = QuietWatch(playback, longestPause: .seconds(60), longestLook: .seconds(60), clock: time.source)
         playback.stop()
         await watch.look()
         time.advance(by: .seconds(1))
@@ -399,7 +399,7 @@ struct QuietWatchTests {
         }
         let time = ManualTimeSource(), page = Page(isMicrophoneFree: isMicrophoneFree, showsAMeeting: showsAMeeting)
         let isAVideo = isMicrophoneFree && !showsAMeeting
-        let watch = QuietWatch(page, silencer: page, longestPause: .seconds(60), clock: time.source)
+        let watch = QuietWatch(page, silencer: page, longestPause: .seconds(60), longestLook: .seconds(60), clock: time.source)
         let question = AnswerGate.Question(shownAt: time.source.now())
         time.advance(by: .seconds(1))
         await watch.look()
@@ -425,7 +425,7 @@ struct QuietWatchTests {
     func lost() async {
         let playback = Playback(), silencer = Silencer(playback), id = UUID()
         do {
-            let watch = QuietWatch(playback, silencer: silencer, for: id)
+            let watch = QuietWatch(playback, silencer: silencer, for: id, longestLook: .seconds(60), clock: ManualTimeSource().source)
             await watch.start()
             #expect(await watch.obstacle() == nil)
         }
@@ -434,7 +434,7 @@ struct QuietWatchTests {
 
     @Test("nobody looks after the time it was given")
     func aLifetime() async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, every: .milliseconds(1), clock: time.source)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, every: .milliseconds(1), longestLook: .seconds(60), clock: time.source)
         await watch.start(for: .seconds(10))
         #expect(await waitUntil { playback.looks > 3 })
         time.advance(by: .seconds(11))
@@ -447,9 +447,9 @@ struct QuietWatchTests {
 
     @Test("a sound never taken is not given back")
     func untouched() async {
-        let playback = Playback(), silencer = Silencer(playback)
+        let time = ManualTimeSource(), playback = Playback(), silencer = Silencer(playback)
         playback.stop()
-        let watch = QuietWatch(playback, silencer: silencer)
+        let watch = QuietWatch(playback, silencer: silencer, longestLook: .seconds(60), clock: time.source)
         #expect(await watch.obstacle() == nil)
         await watch.end()
         #expect(await silencer.silent.isEmpty)

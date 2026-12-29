@@ -228,7 +228,7 @@ public final class NotchOverlay: Overlay {
         guard presentedToken != nil else { return true }
         switch event {
         case .mouseMoved: return false
-        case .mouseClicked:
+        case .mouseClicked, .scrollWheel:
             guard buttons.isVisible, let top = NSScreen.screens.first?.frame.maxY else { return true }
             return Self.clickInterrupts(mouseDown, panel: buttons.frame, primaryTop: top)
         default: return true

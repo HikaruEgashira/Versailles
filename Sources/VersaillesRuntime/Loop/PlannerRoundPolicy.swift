@@ -493,11 +493,65 @@ enum PlannerRoundPolicy {
         }
     }
 
-    /// Said when the model only waited, again and again, and nothing came.
-    static func waitedForNothingMessage(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        SpokenMessages.isPortuguese(preferredLanguages)
-            ? "Esperei, mas a tela não mudou. Parei sem terminar o pedido."
-            : "I waited, but the screen did not change. I stopped without finishing the request."
+    /// Said when the model only waited, again and again, and nothing came. When a step already worked, says what was done
+    /// and that completion could not be confirmed instead of saying it stopped.
+    static func waitedForNothingMessage(
+        after last: RepeatedStepGuard.Worked? = nil,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> String {
+        let pt = SpokenMessages.isPortuguese(preferredLanguages)
+        guard let last else {
+            return pt
+                ? "Esperei, mas a tela não mudou. Parei sem terminar o pedido."
+                : "I waited, but the screen did not change. I stopped without finishing the request."
+        }
+        let summary = workedStepSummary(last, portuguese: pt)
+        return pt
+            ? "\(summary), mas a tela não mudou mais. Não consegui confirmar se o pedido terminou."
+            : "\(summary), but the screen stopped changing. I couldn't confirm whether the request finished."
+    }
+
+    /// Said aloud and published when the model waited twice after a worked step: never carries names read from the screen.
+    static func waitedForNothingSpokenMessage(
+        after last: RepeatedStepGuard.Worked? = nil,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> String {
+        guard last != nil else { return waitedForNothingMessage(after: nil, preferredLanguages: preferredLanguages) }
+        return SpokenMessages.isPortuguese(preferredLanguages)
+            ? "Fiz o último passo, mas a tela não mudou mais. Não consegui confirmar se o pedido terminou."
+            : "I did the last step, but the screen stopped changing. I couldn't confirm whether the request finished."
+    }
+
+    private static func workedStepSummary(_ step: RepeatedStepGuard.Worked, portuguese pt: Bool) -> String {
+        func trimmedName(_ raw: String?) -> String? {
+            guard let raw else { return nil }
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return nil }
+            return clean.count <= 40 ? clean : String(clean.prefix(39)) + "…"
+        }
+        switch step.action {
+        case .click, .performElementAction:
+            if let name = trimmedName(step.scene.targetName) {
+                return pt ? "Cliquei em “\(name)”" : "I clicked “\(name)”"
+            }
+            return pt ? "Fiz o último passo" : "I did the last step"
+        case let .openApplication(name):
+            let app = trimmedName(name) ?? (pt ? "o aplicativo" : "the app")
+            return pt ? "Abri \(app)" : "I opened \(app)"
+        case let .openURL(url):
+            let host = trimmedName(url.host) ?? (pt ? "a página" : "the page")
+            return pt ? "Abri \(host)" : "I opened \(host)"
+        case .typeText, .setValue:
+            return pt ? "Escrevi no campo" : "I wrote in the field"
+        case .press:
+            return pt ? "Apertei a tecla" : "I pressed the key"
+        case .scroll:
+            return pt ? "Rolei a tela" : "I scrolled"
+        case .drag:
+            return pt ? "Arrastei o item" : "I dragged the item"
+        default:
+            return pt ? "Fiz o último passo" : "I did the last step"
+        }
     }
 
     /// Said when a step failed after the long text was written: the text is there, the rest is not.

@@ -157,8 +157,10 @@ final class FakeWakeHandler: WakeActivationHandler, @unchecked Sendable {
     let levels = Box<[Float]>([])
     let dismissed = Box(0)
     let windows = Box<[Bool]>([])
+    let reading = Box<[Duration]>([])
 
     func prepareVoiceMode(_ call: WakeActivation) async { prepared.update { $0.append(call) } }
+    func voiceReading(for duration: Duration) async { reading.update { $0.append(duration) } }
     func voiceLevelChanged(_ level: Float) { levels.update { $0.append(level) } }
     func dismissPreparedVoiceMode() async { dismissed.update { $0 += 1 } }
     func runWhileSaid(_ order: WakeActivation) async { orders.update { $0.append(order) } }

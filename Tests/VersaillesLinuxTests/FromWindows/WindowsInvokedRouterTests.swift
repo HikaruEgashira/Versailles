@@ -80,4 +80,20 @@ import VersaillesTestSupport
         #expect(try await words { $0.directTextStream(instruction: "continua", rewriting: old, goingOn: true, locale: "pt-BR") } == "O mar é azul.")
         #expect(try await words { $0.directTextStream(instruction: "corrige", revising: old, isAgain: false, locale: "pt-BR") } == "O mar é azul.")
     }
+
+    @Test("Linux's router reads requests seen done, skipping the extra call for 1, 2 and 3 parts")
+    func readsSeenDoneOnLinux() async throws {
+        let now = Date(timeIntervalSince1970: 0)
+        let app: any TurnRouter = router()
+        let reader = try #require(app as? any RequestReading)
+        func ask(_ text: String) -> Transcript {
+            Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                       providerID: FastPathEngine.typedProviderID, origin: .typed)
+        }
+        #expect(reader.seenDone(ask("faz 12 vezes 8")) != nil)
+        #expect(reader.seenDone(ask("abre o Ardia e escreve bom dia")) != nil)
+        #expect(reader.seenDone(ask("abre o Ardia, abre o example.com e clica em Continuar")) != nil)
+        #expect(reader.seenDone(ask("abre o Ardia")) == nil)
+        #expect(reader.seenDone(ask("para")) == nil)
+    }
 }

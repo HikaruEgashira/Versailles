@@ -5,8 +5,9 @@ Uma vez só, com a pasta `relay` já na `main`.
 ## 1. Chave do GitHub
 
 No GitHub: **Settings** › **Developer settings** › **Fine-grained tokens** › **Generate new token**.
-Nome `versailles-relatos`, **Only select repositories** › `Versailles`, só **Issues** em
-**Read and write**, até 366 dias (anote: vencida, os relatos param). Ela só aparece uma vez.
+Nome `versailles-relatos`, **Resource owner** `Grasel-Labs`, **Only select repositories** ›
+`Versailles`, só **Issues** em **Read and write**, até 366 dias (anote: vencida, os relatos param).
+Ela só aparece uma vez.
 
 ## 2. Criar o serviço
 
@@ -33,7 +34,7 @@ Repita a última linha até ver `"status":"active"`. Então:
 
 ```sh
 R=$(guara projects/$P/services -d @<(printf '{"name":"relatos","build_method":"dockerfile",
-  "github_repo_url":"https://github.com/graseeel/Versailles","github_branch":"main",
+  "github_repo_url":"https://github.com/Grasel-Labs/Versailles","github_branch":"main",
   "github_root_directory":"/relay","dockerfile_path":"Dockerfile","port":3000,
   "service_type":"web","is_public":true,"auto_deploy":false,
   "env_vars":{"ADDRESS_HEADER":"cf-connecting-ip","CHECK_ADDRESS":"1","GITHUB_TOKEN":"%s"}}' "$GH"))

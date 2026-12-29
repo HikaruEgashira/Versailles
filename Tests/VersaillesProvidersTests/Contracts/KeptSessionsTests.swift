@@ -24,7 +24,10 @@ struct KeptSessionsTests {
         #expect(!KeptSessions.shared.holds(used))
         used.letGo()
         #expect(KeptSessions.shared.holds(used))
-        for _ in 0..<100_000 where listener != nil { await Task.yield() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+        while listener != nil, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         #expect(listener == nil)
     }
 
@@ -39,7 +42,10 @@ struct KeptSessionsTests {
         weak let session = transport?.live.current.session
         transport = nil
         // Whoever told the end of the answer may still hold it.
-        for _ in 0..<100_000 where connections != nil { await Task.yield() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+        while connections != nil, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         #expect(connections == nil)
         #expect(session != nil)
     }

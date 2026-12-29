@@ -345,6 +345,12 @@ public enum SpokenMessages: Sendable {
             : "The question timed out and nothing was done. Ask again."
     }
 
+    /// The person spoke while another request was in the way, and it could not be kept until the end of that one.
+    public static func spokeOverARequest(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Não ouvi o que você disse durante o outro pedido. Fale de novo."
+            : "I didn't hear what you said during the other request. Say it again."
+    }
+
     /// The microphone opened for a request, and nobody spoke.
     public static func heardNoRequest(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         isPortuguese(preferredLanguages) ? "Não ouvi nenhum pedido. Segure o atalho e fale de novo."

@@ -20,6 +20,7 @@ public enum ShortcutPhase: Equatable, Sendable {
 /// - Over the typing field with nothing written, a hold listens in its place, and a tap closes it as it always did.
 /// - Pressed again while what was said before still becomes text, it cancels nothing: a request leaves the press without
 ///   effect, an answer lets the next one wait for it.
+/// - Pressed again while what was said before waits for a request to end, it listens too: both are one request.
 ///
 /// Opening takes a moment (permissions, recognizer, session), and the keys can come up before the pill is open:
 /// the release is kept and applied when it opens. A press that began a hold also owns its release when the pill
@@ -68,6 +69,8 @@ public struct ShortcutHold: Sendable {
     private var phase: Phase = .idle
     /// The press took the place of a typing field: a tap leaves nothing on the screen.
     private var tapCloses = false
+    /// What was said with the press before goes with this one, and a tap takes nothing of it back.
+    private var followsSpeech = false
     private let tapLimit: Duration
 
     public init(tapLimit: Duration = ShortcutHold.tapLimit) {
@@ -108,8 +111,16 @@ public struct ShortcutHold: Sendable {
             return .none
         }
         phase = .opening(pressedAt: now, pending: .none)
-        self.tapCloses = tapCloses
+        (self.tapCloses, followsSpeech) = (tapCloses, false)
         return .open
+    }
+
+    /// Pressed while what was said before still waits for a request to end. False: nothing waits, and it is a press like any other.
+    public mutating func pressInLine(at now: ContinuousClock.Instant) -> Bool {
+        guard case .opening(_, .end(.talk), _) = phase else { return false }
+        phase = .opening(pressedAt: now, pending: .none)
+        followsSpeech = true
+        return true
     }
 
     /// Somebody else took the press: neither it nor its release does anything.
@@ -120,6 +131,14 @@ public struct ShortcutHold: Sendable {
     /// Called off while it opened: there is no pill to open any more.
     public var isCalledOff: Bool {
         if case .opening(_, .cancel, _) = phase { true } else { false }
+    }
+
+    /// Something is said with it, or was: neither a tap nor called off.
+    public var isSpeech: Bool {
+        switch phase {
+        case .opening(_, .none, _), .opening(_, .end(.talk), _), .open: true
+        case .idle, .opening, .answering, .closedWhileHeld: false
+        }
     }
 
     /// How long the keys have been down. Nil when no hold is being prepared or open, or it was let go already.
@@ -159,7 +178,7 @@ public struct ShortcutHold: Sendable {
             phase = .opening(pressedAt: pressedAt, pending: pending)
             return .none
         case let .opening(pressedAt, _, false):
-            phase = .opening(pressedAt: pressedAt, pending: .cancel)
+            phase = .opening(pressedAt: pressedAt, pending: followsSpeech ? .end(.talk) : .cancel)
             return .none
         case .open:
             phase = .closedWhileHeld
@@ -200,6 +219,7 @@ public struct ShortcutHold: Sendable {
 
     private func ending(_ pressedAt: ContinuousClock.Instant, _ now: ContinuousClock.Instant) -> Action {
         let kind = kind(pressedAt, now)
+        if followsSpeech { return .end(.talk) }
         return kind == .tap && tapCloses ? .cancel : .end(kind)
     }
 

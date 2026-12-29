@@ -17,6 +17,7 @@ struct RouterSessionContextTests {
             observationMetadata: ObservationMetadata())
         full.pictureCheck = ScreenPictureCheck { true }
         full.audioPlaying = true
+        full.otherAppMayPlay = true
         full.mediaPosition = 70
         full.pointer = Point(x: 3, y: 4)
         full.chosenItem = ItemButtonFinder(PostScreens.feed()).items(for: .like).first

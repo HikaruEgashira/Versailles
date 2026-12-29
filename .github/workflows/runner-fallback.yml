@@ -1,0 +1,216 @@
+name: Recover an unclaimed runner
+on:
+  workflow_run:
+    workflows: [CI Mac, CI Linux, CI Linux imports]
+    types: [requested, completed]
+
+# Runs from main without checking out code. Only read annotations to identify an unassigned hosted Mac.
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  recover:
+    name: Recover ${{ github.event.workflow_run.id }} (${{ github.event.action }} ${{ github.event.workflow_run.run_attempt }})
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'pull_request' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) &&
+      ((github.event.action == 'requested' && github.event.workflow_run.run_attempt == 1) ||
+       (github.event.action == 'completed' && github.event.workflow_run.name == 'CI Mac' &&
+        github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt < 5))
+    concurrency:
+      group: recover-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      ACTION: ${{ github.event.action }}
+      WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      EVENT: ${{ github.event.workflow_run.event }}
+    steps:
+      - name: Retry only work that never reached the build
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run="$api/runs/$RUN"
+          latest() {
+            # Pushes on main own their runs. A pull request only needs its newest commit.
+            if [[ $EVENT == push ]]; then
+              gh api "$run" --jq '[.id, .run_attempt] | join(":")'
+              return
+            fi
+            gh api -X GET "$api/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" -F per_page=1 \
+              --jq '.workflow_runs[0] | [.id, .run_attempt] | join(":")'
+          }
+          # Other workflows in this repository share the graphical Mac. A queued or
+          # cancelled request that never got a machine is not evidence of activity.
+          last_mac_use() {
+            # Include a run that queued for up to a day before its 40-minute job.
+            local ids id seen last=0
+            ids=$(gh api --paginate -X GET "$api/runs" -F per_page=100 -f created=">=$(date -u -d '25 hours ago' +%FT%TZ)" |
+              jq -r --arg run "$RUN" '.workflow_runs[] | select((.id | tostring) != $run)
+                | select(.status == "in_progress" or (.updated_at | fromdateiso8601) > now - 600) | .id') || return 1
+            for id in $ids; do
+              seen=$(gh api --paginate "$api/runs/$id/jobs?per_page=100&filter=all" |
+                jq -sr '[.[].jobs[] | select((.labels // []) | index("offstage-macos-gui"))
+                  | select((.runner_id // 0) > 0 or (.runner_name // "") != "" or (.steps | length) > 0)
+                  | if .status == "in_progress" then (now | floor)
+                    elif .completed_at then (.completed_at | fromdateiso8601) else empty end] | max // 0') || return 1
+              if (( seen > last )); then last=$seen; fi
+              if (( last >= $(date +%s) )); then break; fi
+            done
+            echo "$last"
+          }
+          # A runner assignment or even one step rules out retrying the entire matrix.
+          job() {
+            local state
+            state=$(gh api "$run/attempts/$ATTEMPT/jobs?per_page=100" | jq -er '
+              def started: (.runner_id // 0) != 0 or (.runner_name // "") != "" or (.steps | length) > 0 or .status == "in_progress";
+              def mac: (.labels // []) | index("offstage-macos-gui") != null;
+              def external: mac or ((.labels // []) | any(startswith("instabox-")));
+              def refused: .status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out");
+              def interrupted:
+                ((.steps // []) | map(.name) | index("Wait for the queue decision")) as $gate |
+                external and .conclusion == "cancelled" and $gate != null and
+                all(.steps[]?; .conclusion != "failure") and
+                (.steps[$gate].conclusion == "cancelled" or
+                  (.steps[$gate].conclusion == "skipped" and any(.steps[:$gate][]; .conclusion == "cancelled")));
+              if .total_count != (.jobs | length) then "incomplete"
+              elif .total_count == 0 then "waiting"
+              elif .total_count == 1 and (.jobs[0] | interrupted) then "at-gate"
+              elif .total_count == 1 and (.jobs[0] | started and external and .conclusion == "cancelled") then "interrupted"
+              elif all(.jobs[]; started) then "stop"
+              elif any(.jobs[]; started) then "partial"
+              elif .total_count == 1 and .jobs[0].conclusion == "cancelled" and
+                   (.jobs[0].labels | index("xcode-27")) then "hosted:" + (.jobs[0].id | tostring)
+              elif any(.jobs[]; external | not) then "stop"
+              elif all(.jobs[]; refused) then "refused"
+              elif all(.jobs[]; refused or .conclusion == "cancelled") then "cancelled"
+              elif any(.jobs[]; .status != "queued" and (refused | not)) then "stop"
+              elif any(.jobs[]; refused) then "expired"
+              else (.jobs | map(.created_at | fromdateiso8601) | min) as $created |
+                if now < $created + 600 then "waiting"
+                elif any(.jobs[]; mac) and now < $created + 2400 then "mac:" + (($created + 2400) | tostring)
+                else "expired" end
+              end') || return 1
+            case "$state" in
+              partial) echo "::warning::Part of run $RUN started. Leaving the matrix alone." >&2 ;;
+              incomplete) echo "::warning::Cannot verify every job in run $RUN. Leaving it alone." >&2 ;;
+            esac
+            echo "$state"
+          }
+          # Check for a newer push, a manual rerun or a lost response before every write.
+          rerun() {
+            local expected=$1 delay newest current
+            for delay in 0 5 10; do
+              if (( delay )); then sleep "$delay"; fi
+              newest=$(latest) || continue
+              [[ $newest =~ ^[0-9]+:[0-9]+$ ]] || continue
+              [[ $newest == "$RUN:$((ATTEMPT + 1))" ]] && return 0
+              [[ $newest == "$RUN:$ATTEMPT" ]] || exit 0
+              current=$(job) || continue
+              # A refusal may arrive between the final read and the cancel request.
+              case "$expected:$current:$confirmed" in
+                cancelled:refused:*) ;;
+                cancelled:at-gate:yes) echo "::warning::Run $RUN was cancelled during setup, before the build." ;;
+                cancelled:interrupted:*|cancelled:at-gate:no)
+                  echo "::error::Run $RUN was cancelled after assignment. Inspect the steps before retrying."
+                  exit 1 ;;
+                *) [[ $current == "$expected" ]] || exit 0 ;;
+              esac
+              if timeout 15s gh api -X POST "$run/rerun"; then return 0; fi
+            done
+            [[ $(latest) == "$RUN:$((ATTEMPT + 1))" ]] && return 0
+            echo "::error::Could not restart run $RUN after three tries. Check attempt $ATTEMPT and rerun it manually if still unclaimed."
+            exit 1
+          }
+          confirmed=no
+          # Only the completion event owns a hosted cancellation. A manual cancellation has no such annotation.
+          if [[ $ACTION == completed ]]; then
+            state=$(job)
+            [[ $state == hosted:* && $ATTEMPT -lt 5 ]] || exit 0
+            messages=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/${state#hosted:}/annotations" --jq '.[].message')
+            [[ $messages == *"not acquired by Runner of type hosted"* ]] || exit 0
+            rerun "$state"
+            # GitHub does not send another requested event on rerun. Watch the third attempt ourselves.
+            [[ $ATTEMPT == 2 ]] || exit 0
+            ATTEMPT=3
+            for i in {1..20}; do
+              newest=$(latest) || newest=''
+              if [[ $newest == "$RUN:3" ]]; then break; fi
+              if [[ $newest =~ ^[0-9]+:[0-9]+$ && $newest != "$RUN:2" ]]; then exit 0; fi
+              sleep 3
+            done
+            [[ $newest == "$RUN:3" ]] || { echo "::error::Cannot confirm attempt 3 of run $RUN."; exit 1; }
+          fi
+          # Report a persistent loss of activity data even if backup succeeds.
+          unreadable=no
+          trap 'if [[ $unreadable == yes ]]; then echo "::error::Could not confirm Mac activity for run $RUN."; exit 1; fi' EXIT
+          while true; do
+            status=$(job)
+            case "$status" in
+              waiting) sleep 30 ;;
+              refused) break ;;
+              mac:*|expired)
+                if [[ $status == mac:* ]]; then
+                  deadline=${status#mac:}
+                  if last=$(last_mac_use); then
+                    unreadable=no
+                    next=$((last + 600))
+                  else
+                    unreadable=yes
+                    echo "::warning::Cannot read Mac activity. Checking again in a minute."
+                    next=$(($(date +%s) + 60))
+                  fi
+                  if (( next > deadline )); then next=$deadline; fi
+                  delay=$((next - $(date +%s)))
+                  # Release a late runner promptly without rescanning the other runs.
+                  if (( delay > 0 )); then
+                    while (( delay > 0 )); do
+                      sleep "$((delay < 15 ? delay : 15))"
+                      current=$(job)
+                      case "$current" in
+                        mac:*) delay=$((delay - 15)) ;;
+                        refused|expired) break ;;
+                        *) exit 0 ;;
+                      esac
+                    done
+                    continue
+                  fi
+                fi
+                newest=$(latest)
+                [[ $newest == "$RUN:$ATTEMPT" ]] || exit 0
+                current=$(job)
+                if [[ $current == refused ]]; then status=refused; break; fi
+                [[ $current == "$status" || $current == expired ]] || exit 0
+                if (( SECONDS > 2520 )); then
+                  echo "::error::Too little time left to cancel and retry run $RUN safely."
+                  exit 1
+                fi
+                # The server may have accepted a cancellation even if its response was lost.
+                if timeout 15s gh api -X POST "$run/cancel" > /dev/null; then
+                  confirmed=yes
+                else
+                  echo "::warning::No confirmation for cancellation of run $RUN. Checking its state before retrying."
+                fi
+                status=cancelled
+                break ;;
+              *) exit 0 ;;
+            esac
+          done
+          # Leave enough time for the retry even if cancellation or the API stalls.
+          until=$((SECONDS + 72))
+          while (( SECONDS < until )); do
+            if [[ $(timeout 10s gh api "$run" --jq .status) == completed ]]; then
+              rerun "$status"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Run $RUN did not finish cancelling. Check attempt $ATTEMPT before retrying."
+          exit 1

@@ -89,6 +89,17 @@ struct ClockQuestionTests {
         ("What time is it in Tokyo?", .time, "tokyo"), ("Versailles, can you tell me what time it is in New York please", .time, "new york"),
         ("what time is it right now in London", .time, "london"), ("what's the date today", .date, nil),
         ("what day is it", .date, nil), ("what day of the week is it today", .weekday, nil),
+        ("já é dia quanto", .date, nil), ("hoje é dia quanto", .date, nil),
+        ("já é que dia", .date, nil), ("já é que data", .date, nil),
+        ("já é dia quanto em Tóquio", .date, "toquio"), ("já é que dia da semana", .weekday, nil),
+        ("que horas deu aí", .time, nil), ("que hora deu aí", .time, nil),
+        ("que horas que deu", .time, nil), ("que horas já são", .time, nil),
+        ("já são que horas", .time, nil), ("já é que horas", .time, nil),
+        ("que horas deu aí em Londres", .time, "londres"),
+        ("how late is it getting", .time, nil), ("how late is it", .time, nil),
+        ("what day are we on", .date, nil), ("what date are we on", .date, nil),
+        ("what day of the month is it", .date, nil), ("what day of the month are we on", .date, nil),
+        ("what day of the week are we on", .weekday, nil), ("what day are we on in Tokyo", .date, "tokyo"),
     ])
     func asked(_ said: String, _ kind: ClockQuestion.Kind, _ place: String?) {
         let question = ClockQuestion.read(said, wakeWords: ["versailles"])
@@ -100,6 +111,8 @@ struct ClockQuestionTests {
         "que horas começa o jogo", "que horas eram em Lisboa quando ele ligou", "que dia é o Natal", "que dia é amanhã",
         "que horas você chega", "que horas são no", "qual é o horário", "what time does the game start",
         "what time was it in Lisbon", "what day is Christmas", "what's the time difference to Tokyo", "abre o relógio",
+        "que horas é a reunião", "que horas deu a reunião", "que dia é a reunião",
+        "what day is the party", "what day are we meeting", "how late is it open", "how late is the meeting",
         "",
     ])
     func leftToTheModel(_ said: String) {
@@ -271,7 +284,22 @@ struct ClockRoutingTests {
         #expect(calls == 0)
     }
 
-    @Test(arguments: ["que horas começa o jogo", "que horas são no relógio da foto", "que horas são na Austrália", "que dia é o Natal"])
+    @Test(arguments: [
+        ("já é dia quanto", "Terça-feira, 22 de dezembro de 2026"),
+        ("que horas deu aí", "20:12"),
+        ("how late is it getting", "20:12"),
+        ("what day are we on", "Terça-feira, 22 de dezembro de 2026"),
+    ])
+    func otherPhrasingsNeedNoModel(_ said: String, _ expected: String) async throws {
+        let (steps, calls) = try await route(said)
+        #expect(steps == [.control(.answer(PlannerAnswer(text: expected, readsScreen: false, byTheApp: true)))])
+        #expect(calls == 0)
+    }
+
+    @Test(arguments: [
+        "que horas começa o jogo", "que horas são no relógio da foto", "que horas são na Austrália", "que dia é o Natal",
+        "que horas é a reunião", "what day is the party",
+    ])
     func theRestStillGoesToTheModel(_ said: String) async throws {
         #expect(try await route(said).1 == 1)
     }

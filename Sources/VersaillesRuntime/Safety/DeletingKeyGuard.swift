@@ -118,6 +118,27 @@ enum DeletingKeyGuard {
             || metadata.secureElementIDs.contains(field.id) || metadata.ownVersaillesElementIDs.contains(field.id) ? nil : field
     }
 
+    /// Whether the key the person named takes away the last character only: the delete key (Backspace) with nothing held.
+    static func deletesOneCharacter(_ combo: KeyCombo) -> Bool {
+        combo.key == "delete" && combo.modifiers.isEmpty
+    }
+
+    /// Where `combo` lands when the request is "apaga o ponto" and the text before the cursor ends with the full stop that the request
+    /// before typed there: on the field with the focus. Nil when it does not end with that stop, or when what was typed before is not right
+    /// before the cursor.
+    static func landing(
+        forTheStop combo: KeyCombo, asked request: String?, typed typedBefore: String?, in field: ScreenElement, holding there: FieldText,
+        on observation: ObservationUpdate
+    ) -> Landing? {
+        guard deletesOneCharacter(combo), AskedDeletion.isOfTheStop(request), let typed = typedBefore, typed.hasSuffix("."),
+              let selected = there.selected, selected.isEmpty, let live = same(field, in: observation.snapshot),
+              textField(on: observation)?.id == live.id else { return nil }
+        // What the request before typed is right before the cursor, as the field has it now, and it ends with the stop.
+        guard let place = TypedText.place(of: typed, in: there.whole, allowing: .aWord), place.upperBound == selected.lowerBound
+        else { return nil }
+        return Landing(holder: live, item: live)
+    }
+
     /// Where the key may land when this request acted on no item, by the person's words (`AskedDeletion`): "apaga a última estrofe"
     /// on the text its own keys selected in `field`, while that field keeps the focus; "apaga isso", as the first thing the
     /// request does, on the only item selected in the list with the focus. A list not read whole may have more of them selected.

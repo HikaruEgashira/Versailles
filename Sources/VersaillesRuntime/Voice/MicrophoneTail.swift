@@ -124,6 +124,8 @@ public final class MicrophoneTail: @unchecked Sendable {
         var isToStop = false
         /// The microphone that joins was open already, and somebody else listened to it.
         var changesHands = false
+        /// Nor is it for what is said with the shortcut, which still waits for its turn.
+        var leavesThePress = false
         var repliesPlaying = 0
         var quietAt: UInt64 = 0
         var waiting: [AsyncStream<Void>.Continuation] = []
@@ -224,12 +226,20 @@ public final class MicrophoneTail: @unchecked Sendable {
 
     /// The shortcut came up. Who listens for what was said with it, if not ready yet, gets nothing said after it.
     public func endAtTheRelease(at stamp: UInt64? = nil) {
-        let released = stamp ?? now(), ends = released + UInt64((Self.afterTheRelease + latency()) / .nanoseconds(1))
+        let released = stamp ?? now(), ends = end(ofAReleaseAt: released)
         withState {
             $0.releasedAt = released
             if $0.isPressed { $0.ends = ends }
         }
     }
+
+    /// What was heard since the press, or just before it, by the microphone that is open.
+    func sinceThePress() -> (from: UInt64, heard: [Heard]) {
+        withState { state in (state.begins, state.line.compactMap { $0.since(state.begins) }) }
+    }
+    /// Nothing heard after this was said with the shortcut held; nil while it is down.
+    var endOfThePress: UInt64? { releasedAt.map(end(ofAReleaseAt:)) }
+    private func end(ofAReleaseAt moment: UInt64) -> UInt64 { moment + UInt64((Self.afterTheRelease + latency()) / .nanoseconds(1)) }
 
     /// When the shortcut came up; nil while it is down.
     public var releasedAt: UInt64? { withState { $0.releasedAt } }
@@ -261,11 +271,12 @@ public final class MicrophoneTail: @unchecked Sendable {
 
     /// `microphone` is about to open, or somebody else starts to listen to it (`changesHands`). `toStop`: only for "pare", which is
     /// worth hearing even with a hole after it.
-    public func opening(_ microphone: Microphone, toStop: Bool = false, changesHands: Bool = false) {
+    public func opening(_ microphone: Microphone, toStop: Bool = false, changesHands: Bool = false, leavesThePress: Bool = false) {
         withState { state in
             state.joining = microphone
             state.isToStop = toStop
             state.changesHands = changesHands
+            state.leavesThePress = leavesThePress
             if microphone == .request { state.limit = nil }
             state.aside = []
             state.asideAtTheLast = 0
@@ -445,6 +456,7 @@ public final class MicrophoneTail: @unchecked Sendable {
             state.gaveTheCall = (before + own).first.map { $0.start < callEnd } ?? false
             state.callEnd = nil
         }
+        guard !state.leavesThePress else { return before + own }
         let ends = state.ends
         (state.isPressed, state.ends) = (false, nil)
         // A release from before the call that opened this one is not its own.

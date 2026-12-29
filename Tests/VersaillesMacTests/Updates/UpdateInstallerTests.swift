@@ -110,10 +110,30 @@ struct UpdateInstallerTests {
         #expect(place.version == "0.2.2")
     }
 
+    private static let sharedImageLock = NSLock()
+    nonisolated(unsafe) private static var sharedImage: URL?
+
+    /// Builds the 0.2.3 HFS+ UDZO image once for all disk-image tests, then hands each test its own copy.
+    private static func copySharedImage(to destination: URL) throws {
+        let source = try sharedImageLock.withLock {
+            if let existing = sharedImage, FileManager.default.fileExists(atPath: existing.path) {
+                return existing
+            }
+            let folder = try TinyApp.temporary()
+            let files = folder.appending(path: "files", directoryHint: .isDirectory)
+            let image = folder.appending(path: "image.dmg")
+            try TinyApp.make("0.2.3", at: files.appending(path: "Versailles.app"), script: "echo 0.2.3", signed: false)
+            // The format the release is published in.
+            try TinyApp.createImage(from: files, at: image, filesystem: "HFS+", volumeName: "Tiny")
+            sharedImage = image
+            return image
+        }
+        try FileManager.default.copyItem(at: source, to: destination)
+    }
+
     @Test func takesTheAppOutOfARealImage() throws {
-        let place = try Place(), files = place.base.appending(path: "files"), image = place.base.appending(path: "image.dmg")
-        try TinyApp.make("0.2.3", at: files.appending(path: "Versailles.app"), script: "echo 0.2.3", signed: false)
-        try TinyApp.run("/usr/bin/hdiutil", ["create", "-srcfolder", files.path, "-format", "UDZO", "-volname", "Tiny", image.path])
+        let place = try Place(), image = place.base.appending(path: "image.dmg")
+        try Self.copySharedImage(to: image)
         let version = try #require(AppVersionNumber("0.2.3"))
         try installer(place).prepare(image, version: version)
         #expect(installer(place).readyVersion() == version && place.left == ["ready"])
@@ -129,11 +149,8 @@ struct UpdateInstallerTests {
     /// Something else of the system may be on the disk when it is closed: reading it for a moment, or with a file open.
     @Test(arguments: [false, true])
     func aDiskBusyWhenClosedDoesNotStayAttached(fileOpenInside: Bool) throws {
-        let place = try Place(), files = place.base.appending(path: "files"), image = place.base.appending(path: "image.dmg")
-        try TinyApp.make("0.2.3", at: files.appending(path: "Versailles.app"), script: "echo 0.2.3", signed: false)
-        // The format the release is published in.
-        try TinyApp.run("/usr/bin/hdiutil", ["create", "-srcfolder", files.path, "-fs", "HFS+", "-format", "UDZO",
-                                             "-volname", "Tiny", image.path])
+        let place = try Place(), image = place.base.appending(path: "image.dmg")
+        try Self.copySharedImage(to: image)
         var device = "", held: Int32 = -1
         let released = DispatchSemaphore(value: 0)
         // Whatever fails on the way, nothing of the test stays held or attached.

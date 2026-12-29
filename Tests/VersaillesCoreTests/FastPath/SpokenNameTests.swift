@@ -52,6 +52,9 @@ struct ClaudeNameTests {
         ("Vai no terminal e abre o cloud.", "Vai no terminal e abre o Claude."), ("abre o terminal e roda o cloud", "abre o terminal e roda o Claude"),
         ("agora abre o cloud code", "agora abre o Claude Code"), ("abre o cloud no terminal", "abre o Claude no terminal"),
         ("fecha o cloud code", "fecha o Claude Code"), ("Cloud Code.", "Claude Code."), ("abre o cloud code na direita", "abre o Claude Code na direita"),
+        ("fecha o cloud", "fecha o Claude"), ("fecha o cloud.", "fecha o Claude."), ("Fecha o Claudy", "Fecha o Claude"),
+        ("encerra o cloud", "encerra o Claude"), ("close cloud", "close Claude"), ("quit cloud.", "quit Claude."),
+        ("abre o Claudê", "abre o Claude"), ("fecha o Claudê", "fecha o Claude"), ("Claudê Code.", "Claude Code."),
     ])
     func isTheName(heard: String, written: String) { #expect(ClaudeName.restored(in: heard, terminalInFront: false) == written) }
 
@@ -60,6 +63,7 @@ struct ClaudeNameTests {
         "salva na cloud", "it is in the cloud", "abre a cloud", "anota: abre o cloud", "manda uma mensagem dizendo abre o cloud",
         "escreve que o cloud code caiu", "o cloud code é bom", "abre o Cláudio", "abre o cloudflare", "abre o cloud do google",
         "pesquisa google cloud", "cloud", "abre o cloud e o Safari",
+        "fecha o iCloud", "fecha o Google Cloud", "fecha o cloud do google", "fecha o cloud storage", "fecha o Cloudflare",
     ])
     func isLeftAlone(heard: String) {
         #expect(ClaudeName.restored(in: heard, terminalInFront: false) == heard)
@@ -67,7 +71,8 @@ struct ClaudeNameTests {
     }
 
     @Test func typingItIsTheNameOnlyWithATerminalInFront() {
-        for (heard, written) in [("digita cloud", "digita Claude"), ("Digite cloud.", "Digite Claude."), ("escreve cloud code", "escreve Claude Code")] {
+        for (heard, written) in [("digita cloud", "digita Claude"), ("Digite cloud.", "Digite Claude."), ("escreve cloud code", "escreve Claude Code"),
+                                 ("Digita Claudê.", "Digita Claude.")] {
             #expect(ClaudeName.restored(in: heard, terminalInFront: true) == written)
             #expect(ClaudeName.restored(in: heard, terminalInFront: false) == heard)
         }

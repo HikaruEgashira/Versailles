@@ -29,6 +29,8 @@ export const PROGRAMS = '/usr/lib/versailles/';
 const BACK_SOON_MS = 2000;
 // Events of the virtual devices this soon after one of ours are ours.
 const OWN_INPUT_MS = 250;
+// Minimum interval between reported wheel scroll events so touchpad bursts stay bounded.
+const SCROLL_AGAIN_MS = 100;
 // Shift, Ctrl, Caps Lock, Meta, Alt, Super and Hyper of both sides, and AltGr.
 const MODIFIERS = new Set([Clutter.KEY_ISO_Level3_Shift, ...Array.from({length: 14}, (_, i) => Clutter.KEY_Shift_L + i)]);
 
@@ -250,6 +252,7 @@ export default class Versailles extends Extension {
         if (this._captured) global.stage.disconnect(this._captured);
         if (this._active) global.backend.get_core_idle_monitor().remove_watch(this._active);
         this._captured = this._active = 0;
+        this._lastScroll = undefined;
         if (!on) return;
         this._captured = global.stage.connect('captured-event', (_stage, event) => {
             this._sawEvent(event);
@@ -292,23 +295,29 @@ export default class Versailles extends Extension {
 
     _sawEvent(event) {
         if (event.type() === Clutter.EventType.MOTION) return this._sawMotion(event);
-        const kinds = {[Clutter.EventType.KEY_PRESS]: 'key', [Clutter.EventType.BUTTON_PRESS]: 'click'};
+        const kinds = {[Clutter.EventType.KEY_PRESS]: 'key', [Clutter.EventType.BUTTON_PRESS]: 'click', [Clutter.EventType.SCROLL]: 'scroll'};
         let kind = kinds[event.type()];
         if (!kind) return;
         if (this._isOwnInput(event)) return;
         // The hand that clicks may shake: what moves counts from the click.
         if (kind === 'click') this._movement?.put(...event.get_coords());
-        this._ui?.joinShortcut(event);
+        if (kind !== 'scroll') this._ui?.joinShortcut(event);
         // Ctrl alone says nothing yet.
         if (kind === 'key' && MODIFIERS.has(event.get_key_symbol())) return;
         // What the person says with it held may be running already.
         if (kind === 'key' && this._ui?.isOfTheShortcut(event)) return;
         if (kind === 'key' && event.get_key_symbol() === Clutter.KEY_Escape) kind = 'escape';
         if (kind === 'escape') this._ui?.escaped();
-        const [x, y] = kind === 'click' ? event.get_coords() : global.get_pointer();
+        if (kind === 'key' && this._ui?.holdsQuestionFocus) return;
+        const [x, y] = kind === 'click' || kind === 'scroll' ? event.get_coords() : global.get_pointer();
         // What is done on the pill or in the bar is said by them.
         if (this._ui?.holds(x, y)) return;
-        this._touched = GLib.get_monotonic_time();
+        if (kind === 'scroll') {
+            const nowMs = GLib.get_monotonic_time() / 1000;
+            if (this._lastScroll !== undefined && nowMs - this._lastScroll < SCROLL_AGAIN_MS) return;
+            this._lastScroll = nowMs;
+        }
+        if (kind !== 'scroll') this._touched = GLib.get_monotonic_time();
         for (const program of this._watchers) program.tell(kind, {x, y});
     }
 

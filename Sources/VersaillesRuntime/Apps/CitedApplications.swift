@@ -56,6 +56,19 @@ public struct CitedApplicationFinder: Sendable {
         return CitedApplication(displayName: application.displayName, bundleID: application.bundleID, isOpen: openBundleIDs().contains(application.bundleID))
     }
 
+    /// The only open application that `piece` ("calcu" for "Calculadora") names, by the same pieces the opening reads: one open app that
+    /// answers to it, and no other. Nil when none is open, or when more than one open app answers alike.
+    func openApplication(named piece: String) -> CitedApplication? {
+        let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let open = openBundleIDs()
+        let tied = applications.tiedApplications(for: trimmed)
+        let candidates = tied.isEmpty ? [applications.resolveApplication(named: trimmed)].compactMap { $0 } : tied
+        let openOnes = candidates.filter { open.contains($0.bundleID) }
+        guard openOnes.count == 1, let application = openOnes.first else { return nil }
+        return CitedApplication(displayName: application.displayName, bundleID: application.bundleID, isOpen: true)
+    }
+
     /// "The browser": the one in front, and with none there the one of the system, which may be closed.
     func browser(front: AppRef?) -> CitedApplication? {
         if let front, let bundleID = front.bundleID, KnownApplications.isBrowser(bundleID) {

@@ -484,7 +484,7 @@ import VersaillesTestSupport
         #expect(heard == [Self.chunk(9)])
         #expect(await voice.network.isGone())
         // What the cloud was asked for is let go of: its sound would come on top of the one heard.
-        for _ in 0..<1_000 where voice.cloud.repliesGivenUp == 0 { await Task.yield() }
+        _ = await SignalWait.poll { voice.cloud.repliesGivenUp > 0 }
         #expect(voice.cloud.repliesGivenUp == 1)
     }
 
@@ -612,7 +612,7 @@ import VersaillesTestSupport
         #expect(heard == [Data([1, 0])])
         #expect(system.recordedRequests().isEmpty)
         // The cloud request was let go: its late sound would come on top of nothing.
-        for _ in 0..<1_000 where voice.cloud.repliesGivenUp == 0 { await Task.yield() }
+        _ = await SignalWait.poll { voice.cloud.repliesGivenUp > 0 }
         #expect(voice.cloud.repliesGivenUp == 1)
     }
 

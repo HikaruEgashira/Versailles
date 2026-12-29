@@ -342,6 +342,7 @@ public enum CalledByName {
         // "who won the game". After a pause it goes on about the name: "Versailles, who lost two to nil, …".
         case "who": return asks || (!paused && !next.isEmpty)
         case "which": return asks
+        case "vai": return OpenMicrophoneFilter.asksHowMuch(words)
         default: return false
         }
     }

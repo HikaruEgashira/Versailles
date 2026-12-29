@@ -250,6 +250,15 @@ public enum ComposerNeighborhood {
         return !SafetyTextAnalysis.containsAnyTerm(hints, addressBarTerms)
     }
 
+    /// Whether `element` is a browser's own address/URL bar (outside any web page).
+    public static func isAddressBar(_ element: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
+        guard textRoles.contains(element.role), element.role != .textArea, element.isEnabled,
+              !Ancestors(snapshot).isInsidePage(element) else { return false }
+        let hints = SafetyTextAnalysis.normalized([element.label, element.title, element.placeholder, element.help]
+            .compactMap { $0 }.joined(separator: " "))
+        return SafetyTextAnalysis.containsAnyTerm(hints, addressBarTerms)
+    }
+
     /// A button that sends comes at the end of the field: past its middle, and not above it. What is before or above a
     /// text is its toolbar. One drawn over the field belongs to it.
     private static func isAfter(_ button: Rect, _ field: Rect) -> Bool {
@@ -345,5 +354,5 @@ public enum ComposerNeighborhood {
     private static let textRoles: Set<ElementRole> = [.textField, .textArea, .comboBox]
     private static let containerRoles: Set<ElementRole> = [.window, .scrollArea]
     private static let agreeingLabels: Set<String> = ["ok", "ir", "go", "pronto", "concluir", "continuar", "done", "continue"]
-    private static let addressBarTerms: [String] = ["address", "url", "endereco", "location", "omnibox"]
+    private static let addressBarTerms: [String] = ["address", "url", "endereco", "enderecos", "location", "omnibox"]
 }

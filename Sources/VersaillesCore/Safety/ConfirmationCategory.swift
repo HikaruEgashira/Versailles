@@ -128,6 +128,12 @@ public enum ConfirmationCategoryPolicy {
         RequestIntent(requestText).categories
     }
 
+    /// Whether the person's own words ask to close or quit something (not negated, not quoted).
+    package static func asksToCloseOrQuit(in requestText: String?) -> Bool {
+        let intent = RequestIntent(requestText)
+        return intent.categories.contains(.closeOrQuit) || intent.namesWhatToClose
+    }
+
     /// The name of the one program the words in force ask to close, for the loop to find it (`RequestIntent.nameToClose`). None of a text with
     /// quotes, double or single ones that open a word: the words may be somebody else's.
     package static func nameToClose(in requestText: String?) -> String? {

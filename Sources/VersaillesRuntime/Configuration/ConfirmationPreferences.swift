@@ -143,7 +143,9 @@ public enum ConfirmationPreferencesStrings: Sendable {
     }
 
     public static func stopOnInputDetail(locale: OnboardingLocale) -> String {
-        locale == .ptBR ? "Esc e “Versailles, para” sempre param." : "Esc and “Versailles, stop” always stop it."
+        locale == .ptBR
+            ? "Desligado, o pedido continua de onde a tela estiver depois que você usar o mouse ou o teclado. Esc e “Versailles, para” sempre param."
+            : "When off, the request goes on from the screen as you left it after using the mouse or the keyboard. Esc and “Versailles, stop” always stop it."
     }
 
     public static func blockedTitle(locale: OnboardingLocale) -> String {

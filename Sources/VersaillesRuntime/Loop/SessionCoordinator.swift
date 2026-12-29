@@ -128,8 +128,9 @@ public actor SessionCoordinator {
     public struct Dependencies: Sendable {
         public var controls: SystemControls
         public var router: any TurnRouter
-        /// Whether the `claude` program is on this computer, answered at once (`ClaudeName`; the app is asked of the resolver).
-        public var claudeIsHere: @Sendable () -> Bool = { false }
+        /// Whether the `claude` program is on this computer, in the usual folders or in the person's shell PATH (`ClaudeName`; the app
+        /// is asked of the resolver).
+        public var claudeIsHere: @Sendable () async -> Bool = { false }
         public var gate: any StepGate
         public var executor: any StepExecutor
         public var observer: any Observer
@@ -260,6 +261,7 @@ public actor SessionCoordinator {
         case declined
         case expired
         case cancelled
+        case intervened
     }
 
     private struct PendingConfirmation {
@@ -358,6 +360,7 @@ public actor SessionCoordinator {
         case stopTurnCleanly
         case stopTurnInterrupted
         case stopTurnLimitReached
+        case intervened(effectApplied: Bool, succeeded: Bool = false)
         /// `targetChanged`: nothing was done because the approved element is no longer there, so the
         /// request can be decided again from the new observation.
         /// `refused`: the step was turned down before anyone was asked, and the person must hear why.
@@ -671,6 +674,12 @@ public actor SessionCoordinator {
     private var currentSpeaker = RequestSpeaker.person
     /// The stop-only microphone open for a request made without holding the shortcut, and the turn it serves.
     private var requestStop: (generation: UInt64, transcript: Transcript, activity: StopListeningActivity, task: Task<Void, Never>)?
+    /// What is being heard was said long ago, and is asked about before it is done (``LateRequest``). Then, the turn that asks.
+    private var isHearingLate = false, lateTurn: UInt64?
+    /// An open question that what is being heard must not answer, because it was said before that question was asked.
+    private var skippedOpenQuestion: UUID?
+    /// Who waits in ``whenTheRequestEnds()``.
+    private(set) var nextInLine = 0
     /// What the assistant is saying aloud now, so a stop word of its own is not taken for the person's.
     private var speakingNow: String?
     /// A reply is being read aloud, and nothing is asked: whoever calls now wants to speak, as after it ended.
@@ -746,12 +755,14 @@ public actor SessionCoordinator {
     private var turnOpenedWhileSpeaking: AppRef?
     /// The local steps this turn did.
     private var turnLocalSteps: [Action] = []
+    /// The single program this turn's completed steps acted in, whether local or planned.
+    private var turnProgram = TurnProgram()
     /// Successful actions of this request, including those before the planner. Waits only spend the step budget.
     private var turnActionsDone = 0
 
     /// What a turn did, for the session that goes on with it (`Transcript.continuesLastAction`): on the Mac each call has its own.
     public struct TurnDone: Sendable {
-        fileprivate var steps: [Action], baseline: UUID?, opening: Opening?
+        fileprivate var steps: [Action], baseline: UUID?, opening: Opening?, program: TurnProgram
         fileprivate var asked: [ItemAct?]
         fileprivate var goBack: @Sendable () async -> Bool
         fileprivate var ways: WaysBack
@@ -773,7 +784,7 @@ public actor SessionCoordinator {
         }
     }
     public var lastTurnDid: TurnDone {
-        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, asked: turnAsked, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
+        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, program: turnProgram, asked: turnAsked, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
             let isBack = await ways.takeBack(with: dependencies)
             diagnostics?("taken back at a pause=\(isBack)")
             return isBack
@@ -792,7 +803,7 @@ public actor SessionCoordinator {
         return ways
     }
     /// The next request is the rest of the sentence whose beginning `turn` did.
-    public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline, openingBefore) = (turn.steps, turn.baseline, turn.opening) }
+    public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline, openingBefore, turnProgram) = (turn.steps, turn.baseline, turn.opening, turn.program) }
 
     /// An application that a request brought, and what was there before it.
     fileprivate struct Opening {
@@ -815,6 +826,8 @@ public actor SessionCoordinator {
     private var openingToTakeBack: (request: UUID, opening: Opening)?
     /// The person's last click or key: an app they touched is theirs, and is not closed for them.
     private var lastTouch: Date?
+    /// Tracks real clicks, keys and scrolls while stop-on-input is off.
+    private let personIntervention = PersonIntervention()
 
     /// M8: the kind of new item the turn's request asks for, when it asks for one (`NewItemRequest.requestedKind`).
     private var turnRequestedNewItem: NewItemKind?
@@ -1074,13 +1087,19 @@ public actor SessionCoordinator {
         await dependencies.overlay.hide()
     }
 
-    /// Triggers listening mode and runs parallel warm-up (observer + router) without blocking listening.
-    public func beginListening(locale: String? = nil) async {
+    /// Triggers listening mode and runs parallel warm-up (observer + router) without blocking listening. False: a request said
+    /// meanwhile goes on, and the microphone did not open (``whenTheRequestEnds()``). Any other failure is told on the pill.
+    /// `cutsARequest`: also the one that runs already. Without it, only a reply being read aloud gives way.
+    /// `isLate`: what will be heard was said long ago (``LateRequest``).
+    /// `answersOpenQuestion`: false when what will be heard began before the open question was asked.
+    @discardableResult
+    public func beginListening(locale: String? = nil, cutsARequest: Bool = true, isLate: Bool = false, answersOpenQuestion: Bool = true) async -> Bool {
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("listening skipped: session is not present")
-            return
+            return true
         }
-        guard !hasStopped else { return }
+        guard !hasStopped else { return true }
+        guard cutsARequest || activeTurnTask == nil || isReadingAloud else { return false }
         // New turn opens: fence off any detached terminal cleanup still in flight from a
         // previous turn so its late steps never reach the shared ports (L-R5-3).
         invalidateTerminalCleanups()
@@ -1099,12 +1118,14 @@ public actor SessionCoordinator {
         if activeTurnTask != nil {
             await cancelActiveTurnAndWait()
             // Asked meanwhile, a request goes on: no listening opens over it. Nor over a session that closed.
-            guard activeTurnTask == nil, !hasStopped else { return }
+            guard activeTurnTask == nil, !hasStopped else { return hasStopped }
         }
         // A continuous loop's stop-only microphone is closed before the request microphone opens.
         if continuousRun != nil { await dependencies.stopListener?.close() }
 
         panelSpeechWasCancelled = false
+        isHearingLate = isLate
+        skippedOpenQuestion = answersOpenQuestion ? nil : openQuestion?.id
         let turnID = UUID()
         let startedAt = ContinuousClock().now
         activeTurnID = turnID
@@ -1139,9 +1160,12 @@ public actor SessionCoordinator {
         do {
             try await openMicrophone(locale: targetLocale)
         } catch is CancellationError {
+            // A listening that gave up late is no longer the one being heard: the marks of the newer one stay as they are.
+            if activeTurnGeneration == generation { (isHearingLate, skippedOpenQuestion) = (false, nil) }
             await transition(to: .idle, detail: nil, expectedGeneration: generation)
         } catch {
-            guard canContinueGeneration(generation) else { return }
+            if activeTurnGeneration == generation { (isHearingLate, skippedOpenQuestion) = (false, nil) }
+            guard canContinueGeneration(generation) else { return true }
             let specific = dependencies.voiceFailureMessage?(error)
             await publishFailure(
                 error,
@@ -1150,6 +1174,7 @@ public actor SessionCoordinator {
                 expectedGeneration: generation
             )
         }
+        return true
     }
 
     /// ``stop()`` closes only a microphone that is open: one on its way would open after it, with nobody left to close it.
@@ -1157,6 +1182,22 @@ public actor SessionCoordinator {
         guard !hasStopped else { throw CancellationError() }
         try await dependencies.voice.startListening(locale: locale, format: configuration.defaultAudioFormat)
         if hasStopped { await dependencies.voice.stopListening() }
+    }
+
+    /// A request runs, or still ends.
+    public var hasRequest: Bool { activeTurnTask != nil }
+
+    /// Returns when no request runs any more, for somebody whose next one is being said already: the reply of this one is only written.
+    /// Also when the caller is cancelled.
+    public func whenTheRequestEnds() async {
+        while let task = activeTurnTask, !Task.isCancelled {
+            let (running, end) = AsyncStream<Void>.makeStream()
+            Task { await task.value; end.finish() }
+            nextInLine += 1
+            for await _ in running {}
+            nextInLine -= 1
+            guard activeTurnTask != task else { return }
+        }
     }
 
     /// Goes on listening after a request ended, unless another one started meanwhile. False when it did not.
@@ -1169,6 +1210,8 @@ public actor SessionCoordinator {
     /// Nobody said anything else: the microphone closes, and nothing is told to be interrupted.
     public func endListening() async {
         guard state == .listening else { return }
+        // What was said while listening is over: a request that comes after is no late one.
+        (isHearingLate, skippedOpenQuestion) = (false, nil)
         let generation = activeTurnGeneration
         await dependencies.voice.stopListening()
         guard activeTurnGeneration == generation, state == .listening else { return }
@@ -1374,6 +1417,7 @@ public actor SessionCoordinator {
     private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String) async {
         endVerification()
         interruptions &+= 1
+        (isHearingLate, skippedOpenQuestion) = (false, nil)
         // Ahead of the guards: what placed the window is over by then.
         Task { [executor = dependencies.executor] in await executor.forgetWindows() }
         guard isInterruptibleState || activeTurnTask != nil else { return }
@@ -1483,9 +1527,92 @@ public actor SessionCoordinator {
         }
 
         // A click or a key while the system asks is the person answering it, not taking over.
+        if !dependencies.stopsOnUserInput() {
+            guard activeTurnTask != nil,
+                  !isAwaitingPermission,
+                  state == .acting || state == .thinking || state == .awaitingConfirmation,
+                  PersonIntervention.isIntervention(event),
+                  !personIntervention.shouldIgnore(event, at: timeSource.now()) else { return }
+            await recordPersonIntervention()
+            return
+        }
         let atWork = (state == .acting || state == .thinking) && workingGeneration == activeTurnGeneration
         guard atWork, !isAwaitingPermission, let source = interruptDetector.consume(event) else { return }
         await interrupt(source: source)
+    }
+
+    private func recordPersonIntervention() async {
+        personIntervention.record(at: timeSource.now())
+        clearPendingApprovals()
+        if let early = earlyRound {
+            earlyRound = nil
+            early.call.drop(.changed)
+        }
+        cancelPendingConfirmation(as: .intervened)
+        Task { [router = dependencies.router] in await router.cancelSpeculation() }
+    }
+
+    private func clearPendingApprovals() {
+        lastApproved = nil
+        lastYes = nil
+        approvedItemStep = nil
+        approvedCount = nil
+        turnDialogChanged = false
+    }
+
+    private func settleAfterIntervention(turnDeadline: ContinuousClock.Instant, generation: UInt64) async -> Bool {
+        clearPendingApprovals()
+        if let early = earlyRound {
+            earlyRound = nil
+            early.call.drop(.changed)
+        }
+        await dependencies.router.cancelSpeculation()
+        do {
+            while true {
+                guard canContinueGeneration(generation) else { return false }
+                let outcome = try await personIntervention.waitUntilSettled(clock: timeSource, turnDeadline: turnDeadline)
+                guard canContinueGeneration(generation) else { return false }
+                switch outcome {
+                case let .settled(settledRevision):
+                    if let reason = dependencies.executor.outOfReach {
+                        _ = await stopOutOfReach(reason, generation: generation)
+                        return false
+                    }
+                    guard let fresh = try? await dependencies.observer.readNow() else {
+                        guard canContinueGeneration(generation) else { return false }
+                        launchDetachedTeardownIfActive(generation: generation)
+                        await presentFailure(appText("Não consegui observar a tela.", "I couldn't read the screen."), generation: generation)
+                        guard canContinueGeneration(generation) else { return false }
+                        await emitTiming(stage: .turnFinished, detail: "failed")
+                        await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                        return false
+                    }
+                    guard canContinueGeneration(generation) else { return false }
+                    if personIntervention.hasChanged(since: settledRevision) { continue }
+                    currentObservation = fresh
+                    await emitTiming(stage: .snapshotUpdated, detail: "intervention")
+                    return true
+                case .ceilingReached:
+                    launchDetachedTeardownIfActive(generation: generation)
+                    await presentFailure(PersonIntervention.ceilingReachedMessage(), generation: generation)
+                    guard canContinueGeneration(generation) else { return false }
+                    await emitTiming(stage: .turnFinished, detail: "intervention-ceiling")
+                    await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                    return false
+                case .turnDeadlineReached:
+                    reachTimeLimit(generation: generation)
+                    return false
+                }
+            }
+        } catch is CancellationError {
+            launchDetachedTeardownIfActive(generation: generation)
+            await emitTiming(stage: .turnFinished, detail: cancellationFinishDetail(generation: generation))
+            return false
+        } catch {
+            launchDetachedTeardownIfActive(generation: generation)
+            await emitTiming(stage: .turnFinished, detail: cancellationFinishDetail(generation: generation))
+            return false
+        }
     }
 
     /// Handles a fatal listening failure from `VoiceIO.errors` (microphone/STT died
@@ -1828,8 +1955,8 @@ public actor SessionCoordinator {
         }
         if !transcript.isFinal {
             // The draft starts from the words the final will be read as.
-            let isAnswer = pendingConfirmation != nil || openQuestion != nil
-            await handlePartialTranscript(isAnswer ? transcript : FastPathEngine(appResolver: applicationResolver).asAnOrder(FastPathEngine().restored(commandWords(transcript))))
+            let isAnswer = pendingConfirmation != nil || openQuestion.map { $0.id != skippedOpenQuestion } == true
+            await handlePartialTranscript(isAnswer ? transcript : FastPathEngine(appResolver: applicationResolver).asAnOrder(FastPathEngine().restored(await commandWords(transcript))))
             return
         }
 
@@ -2062,15 +2189,16 @@ public actor SessionCoordinator {
 
         // A yes to the model's question goes through the same door. One that does not approve still answers, as words that may have come out
         // of this computer: whatever the request does then is asked about.
+        let answerableQuestion = openQuestion.flatMap { $0.id == skippedOpenQuestion ? nil : $0 }
         var isProven = true
-        if !isUnaddressed, way == nil, whichOne == nil, !pausesPlayer, let asked = openQuestion, ConfirmationMatcher.beginsAsAYes(transcript.text) {
+        if !isUnaddressed, way == nil, whichOne == nil, !pausesPlayer, let asked = answerableQuestion, ConfirmationMatcher.beginsAsAYes(transcript.text) {
             isProven = await isProvenAnswer(transcript, during: span, to: asked)
             guard openQuestion?.id == asked.id, !hasStopped else { return diagnose("answer ignored reason=theQuestionIsGone") }
         }
         // 3. Remaining stop phrases (e.g. "cancela", "pode parar") interrupt when no confirmation is pending.
         // Said to the model's question, "cancela" and "espera" drop the request: the turn says so and ends.
         // Words that may be for somebody else are no answer, and the question still waits for one.
-        let continuedQuestion = isUnaddressed || way != nil ? nil : openQuestion.flatMap { asked -> OpenQuestion? in
+        let continuedQuestion = isUnaddressed || way != nil ? nil : answerableQuestion.flatMap { asked -> OpenQuestion? in
             let engine = FastPathEngine(appResolver: applicationResolver)
             if let offer = asked.offer, RecentConversation.isAnotherOrder(transcript, than: offer, with: engine) { return nil }
             guard timeSource.now() < asked.expiresAt,
@@ -2082,7 +2210,7 @@ public actor SessionCoordinator {
         }
         let refusesQuestion = continuedQuestion != nil && RequestRefusal.dropsRequest(transcript.text)
         if !pausesPlayer, !refusesQuestion, whichOne == nil, stops {
-            openQuestion = nil
+            (openQuestion, skippedOpenQuestion) = (nil, nil)
             await dependencies.eventBus.publish(.transcript(transcript))
             if isInterruptibleState || activeTurnTask != nil {
                 await interrupt(source: .voice, keepsMicrophone: transcript.providerID == LiveSpeechCoordinator.clauseProviderID || dependencies.keepsMicrophoneOnVoiceStop?() == true)
@@ -2093,11 +2221,11 @@ public actor SessionCoordinator {
         }
 
         // M17: a request right after the model's question is its answer; the turn goes on with what was asked.
-        if !isUnaddressed, way == nil { openQuestion = nil }
+        if !isUnaddressed, way == nil { (openQuestion, skippedOpenQuestion) = (nil, nil) }
 
         // "Resumo que está escrito aqui": from here on, the model and the safety gate read it as it was said. The answer to a
         // question stays as it was heard.
-        let said = continuedQuestion == nil && whichOne == nil ? commandWords(rightAfter(transcript)) : transcript
+        let said = continuedQuestion == nil && whichOne == nil ? await commandWords(rightAfter(transcript)) : transcript
         // Nor is an order read into words that nobody knows whom they are for.
         let goesOn = isUnaddressed || continuedQuestion == nil && !pausesPlayer && whichOne == nil
             && dependencies.recentRequest.conversation.mayAnswer(transcript.text, locale: transcript.locale, now: timeSource.now())
@@ -2138,6 +2266,10 @@ public actor SessionCoordinator {
 
         activeTurnGeneration &+= 1
         let generation = activeTurnGeneration
+        if isHearingLate {
+            isHearingLate = false
+            if transcript.origin == .shortcut { lateTurn = generation }
+        }
         let previousTurnTask = activeTurnTask
         // Reuse the speculative clock only when there is no prior root turn. During barge-in
         // the existing clock belongs to the turn being cancelled and must never be recycled.
@@ -2179,6 +2311,7 @@ public actor SessionCoordinator {
                 )
             }
         }
+        personIntervention.beginTurn(isTyped: transcript.origin == .typed, at: timeSource.now())
         activeTurnTask = turnTask
 
         if awaitCompletion {
@@ -2299,15 +2432,23 @@ public actor SessionCoordinator {
 
     /// The words of a command a recognizer wrote as others that sound the same (`ClaudeName`, `EnterKey`). Not what was typed,
     /// nor what may be the loudspeaker's. Claude's name only where Claude is, and no application is called "cloud".
-    private func commandWords(_ transcript: Transcript) -> Transcript {
+    private func commandWords(_ transcript: Transcript) async -> Transcript {
         guard transcript.origin != .typed, transcript.origin.isDeliberate || !transcript.mayBeTheLoudspeaker else { return transcript }
         var said = transcript
         said.text = EnterKey.restored(in: said.text)
-        if applicationResolver?.application(wholeNamed: "cloud") == nil,
-           dependencies.claudeIsHere() || applicationResolver?.application(wholeNamed: "claude") != nil {
+        if applicationResolver?.application(wholeNamed: "cloud") == nil, ClaudeName.mayName(in: said.text), await claudeIsAtHand() {
             said.text = ClaudeName.restored(in: said.text, terminalInFront: KnownApplications.isTerminal(applicationResolver?.frontBundleID(), on: system))
         }
         return said
+    }
+
+    /// Whether a program called Claude is here: the `claude` program on this computer (`claudeIsHere`) or an application named
+    /// Claude, installed or running.
+    private func claudeIsAtHand() async -> Bool {
+        if await dependencies.claudeIsHere() { return true }
+        if applicationResolver?.application(wholeNamed: "claude") != nil { return true }
+        let running = (try? await dependencies.applications?.runningApplications()) ?? []
+        return running.contains { TextNormalizer.normalize($0.name) == "claude" }
     }
 
     /// Whether a yes to the model's question passes `AnswerGate`.
@@ -3198,6 +3339,7 @@ public actor SessionCoordinator {
         if activeTurnGeneration == generation {
             await stoppedTurnTask?.value
             turnStoppedHalfway = false
+            personIntervention.reset()
         }
 
         await emitSpeechEndedOnce(detail: "final")
@@ -3382,6 +3524,13 @@ public actor SessionCoordinator {
     ) async {
         defer { returnedTurnGeneration = generation }
         var transcript = transcript, preparedRoute = preparedRoute
+        if lateTurn == generation {
+            lateTurn = nil
+            guard await isStillWanted(transcript, turnID: turnID, generation: generation) else { return }
+            // Drafted for the screen there was before the question.
+            preparedRoute = nil
+            await dependencies.router.cancelSpeculation()
+        }
         let openedBefore = openingOfThisSentence(transcript)
         turnPlaces = openedBefore.flatMap { opening in
             WindowRequest.onlyPlaces(opening.app, transcript.text, applications: applicationResolver, on: system) ? opening : nil
@@ -3465,6 +3614,7 @@ public actor SessionCoordinator {
             turnJournalBaseline = await dependencies.journal.entries().last?.id
             turnStepsDoneWhileSpeaking = []
             turnLocalSteps = []
+            turnProgram = TurnProgram()
             turnWaysBack = WaysBack(turn: transcript.id, recent: dependencies.recentRequest.moment)
             turnAsked = []
             turnWasOnMoney = false
@@ -3521,6 +3671,8 @@ public actor SessionCoordinator {
             readRequest(as: transcript, generation: generation)
             preparedRoute = nil
             await dependencies.router.cancelSpeculation()
+        } else if !isUnaddressed, !transcript.continuesLastAction {
+            dependencies.recentRequest.note(program: nil, at: timeSource.now())
         }
 
         let isANewRequest = createdItemApplication == nil && turnConversation == nil && whichOne == nil && !transcript.continuesLastAction && !isUnaddressed
@@ -3797,7 +3949,7 @@ public actor SessionCoordinator {
                 let player = need == .position && !isAGuess ? PlayerControls.likelyPlayer(in: initialObservation.snapshot)
                     : PlayerControls.player(in: initialObservation.snapshot)
                 if let player {
-                    for action in PlayerControls.reveal(over: player, in: initialObservation.snapshot) {
+                    revealLoop: for action in PlayerControls.reveal(over: player, in: initialObservation.snapshot) {
                         let step = ActionStep(
                             id: UUID(), action: action, origin: .fastPath,
                             provenance: TurnRouterEngine.provenance(
@@ -3813,6 +3965,32 @@ public actor SessionCoordinator {
                         case .stopTurnInterrupted:
                             launchDetachedTeardownIfActive(generation: generation)
                             return .turnOver
+                        case let .intervened(effectApplied, succeeded):
+                            if !succeeded && effectApplied {
+                                launchDetachedTeardownIfActive(generation: generation)
+                                await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
+                                guard canContinueGeneration(generation) else { return .turnOver }
+                                await emitTiming(stage: .turnFinished, turnID: turnID, detail: "target-changed")
+                                await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                                return .turnOver
+                            }
+                            guard await settleAfterIntervention(turnDeadline: turnDeadline, generation: generation) else {
+                                return .turnOver
+                            }
+                            guard let fresh = currentObservation else {
+                                launchDetachedTeardownIfActive(generation: generation)
+                                await presentFailure(PersonIntervention.stoppedAfterInputMessage(), generation: generation)
+                                guard canContinueGeneration(generation) else { return .turnOver }
+                                await emitTiming(stage: .turnFinished, turnID: turnID, detail: "stopped")
+                                await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                                return .turnOver
+                            }
+                            routingObservation = fresh
+                            observationLacksPicture = true
+                            route = nil
+                            await dependencies.router.cancelSpeculation()
+                            if succeeded { revealed = true }
+                            break revealLoop
                         case .stopTurnCleanly, .stopTurnLimitReached:
                             launchDetachedTeardownIfActive(generation: generation)
                             await emitTiming(stage: .turnFinished, turnID: turnID,
@@ -3984,7 +4162,7 @@ public actor SessionCoordinator {
         turnSawItStarted = false
         turnAwaitsItsBar = false
         turnSkip = nil
-        if pausesPlayer { dependencies.recentRequest.pause.spend() }
+        if pausesPlayer { dependencies.recentRequest.pause.invalidateAttempt() }
         noteWhatIsAsked(continuedQuestion == nil && !pausesPlayer ? transcript : nil)
         turnEarlier = whatCameBefore(transcript)
         turnTexts = turnEarlier.compactMap(\.text)
@@ -4302,6 +4480,7 @@ public actor SessionCoordinator {
         observation: ObservationUpdate,
         preparedRoute: PreparedRoute?,
         redecisionReason: String? = nil,
+        interventionNote: String? = nil,
         turnDeadline: ContinuousClock.Instant,
         executedSteps: inout Int,
         generation: UInt64
@@ -4375,6 +4554,13 @@ public actor SessionCoordinator {
         routingContext.pictureCheck = pictureCheck(for: pictured)
         if PlayerControls.playsOrPauses(transcript) {
             routingContext.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
+            if routingContext.audioPlaying == true {
+                if await dependencies.players?.openPlayer() == .playing {
+                    routingContext.otherAppMayPlay = true
+                } else if let open = await openPrograms() {
+                    routingContext.otherAppMayPlay = open.contains { $0 != observation.snapshot.app.pid }
+                }
+            }
         }
         if FastPathEngine().saysResumeAlone(transcript) {
             routingContext.openPlayer = await openPlayer()
@@ -4395,20 +4581,60 @@ public actor SessionCoordinator {
         turnMediaPosition = await mediaPosition(on: observation.snapshot)
         routingContext.mediaPosition = turnMediaPosition
         routingContext.plannerHint = await newItemHint(for: transcript, generation: generation)
+        routingContext.plannerNote = PlannerRoundPolicy.joinedNotes(routingContext.plannerNote, interventionNote)
         try Task.checkCancellation()
 
+        let routeRevision = personIntervention.currentRevision
         let route: TurnRoute
         do {
-            route = try await dependencies.router.route(
-                transcript: transcript,
-                context: routingContext,
-                preparedRoute: preparedRoute
-            )
+            let router = dependencies.router
+            let contextSnapshot = routingContext
+            let routePrepared = preparedRoute
+            let routeResult = try await personIntervention.runInterruptible(revision: routeRevision) {
+                try await router.route(
+                    transcript: transcript,
+                    context: contextSnapshot,
+                    preparedRoute: routePrepared
+                )
+            }
+            switch routeResult {
+            case let .completed(value):
+                route = value
+            case .intervened:
+                guard await settleAfterIntervention(turnDeadline: turnDeadline, generation: generation),
+                      let fresh = currentObservation else { return nil }
+                return try await routeAndExecute(
+                    transcript: transcript,
+                    turnID: turnID,
+                    observation: fresh,
+                    preparedRoute: nil,
+                    redecisionReason: redecisionReason,
+                    interventionNote: PersonIntervention.plannerNote,
+                    turnDeadline: turnDeadline,
+                    executedSteps: &executedSteps,
+                    generation: generation
+                )
+            }
         } catch let reason as ScreenOutOfReach where !(transcript.goesOn == .perhaps && state == .idle) {
             await endHeld(by: reason, generation: generation)
             return nil
         }
         try Task.checkCancellation()
+        if personIntervention.hasChanged(since: routeRevision) {
+            guard await settleAfterIntervention(turnDeadline: turnDeadline, generation: generation),
+                  let fresh = currentObservation else { return nil }
+            return try await routeAndExecute(
+                transcript: transcript,
+                turnID: turnID,
+                observation: fresh,
+                preparedRoute: nil,
+                redecisionReason: redecisionReason,
+                interventionNote: PersonIntervention.plannerNote,
+                turnDeadline: turnDeadline,
+                executedSteps: &executedSteps,
+                generation: generation
+            )
+        }
 
         switch route {
         case .ignore:
@@ -4467,7 +4693,8 @@ public actor SessionCoordinator {
                 executedSteps: &executedSteps,
                 // A second decision is the turn's one new attempt, whichever route it lands on.
                 mayReplanAfterFailure: redecisionReason == nil,
-                generation: generation
+                generation: generation,
+                initialInterventionRevision: routeRevision
             )
 
         case let .continuous(request):
@@ -4672,9 +4899,17 @@ public actor SessionCoordinator {
         var displaysBefore = 0
         let several = steps.first?.rationale == SeveralSums.rationale ? SeveralSums.read(transcript.text) : nil
         let volumeDone = volumeDoneWhileSpeaking(of: steps)
-        for (index, step) in steps.enumerated() {
+        var steps = steps
+        var plannedScreen = currentObservation?.snapshot
+        var completedOffset = 0
+        var index = 0
+        while index < steps.count {
+            let step = steps[index]
             guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
-            if volumeDone.map({ index < $0 }) ?? wasDoneWhileSpeaking(step) { continue }
+            if volumeDone.map({ completedOffset + index < $0 }) ?? wasDoneWhileSpeaking(step) {
+                index += 1
+                continue
+            }
             let isTheSum = results != nil && index == steps.count - 1
             if isTheSum, let results, let screen = currentObservation?.snapshot { displaysBefore = SeenDone.displays(of: results, on: screen) }
             if [TabCommands.closeRationale, NamedClose.inFrontRationale].contains(step.rationale) {
@@ -4756,6 +4991,8 @@ public actor SessionCoordinator {
             }
             switch result {
             case .continueTurn:
+                plannedScreen = currentObservation?.snapshot ?? plannedScreen
+                index += 1
                 continue
             case .stopTurnCleanly, .stopTurnLimitReached:
                 launchDetachedTeardownIfActive(generation: generation)
@@ -4765,7 +5002,39 @@ public actor SessionCoordinator {
             case .stopTurnInterrupted:
                 launchDetachedTeardownIfActive(generation: generation)
                 return nil
-            case let .failure(reason, userMessage, true, _) where (mayRedecide || handsOff) && index == 0:
+            case let .intervened(effectApplied, succeeded):
+                if succeeded && index + 1 >= steps.count {
+                    plannedScreen = currentObservation?.snapshot ?? plannedScreen
+                    index += 1
+                    continue
+                }
+                if !succeeded && effectApplied {
+                    launchDetachedTeardownIfActive(generation: generation)
+                    await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
+                    guard canContinueGeneration(generation) else { return nil }
+                    await emitTiming(stage: .turnFinished, detail: "target-changed")
+                    await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                    return nil
+                }
+                let nextIndex = succeeded ? index + 1 : index
+                guard await settleAfterIntervention(turnDeadline: turnDeadline, generation: generation) else { return nil }
+                guard let before = plannedScreen, let fresh = currentObservation,
+                      let carried = PersonIntervention.carryRemainingLocalSteps(
+                          Array(steps[nextIndex...]), from: before, to: fresh.snapshot, generation: fresh.generation ?? 0
+                      ) else {
+                    launchDetachedTeardownIfActive(generation: generation)
+                    await presentFailure(PersonIntervention.localTargetGoneMessage(), generation: generation)
+                    guard canContinueGeneration(generation) else { return nil }
+                    await emitTiming(stage: .turnFinished, detail: "target-changed")
+                    await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                    return nil
+                }
+                completedOffset += nextIndex
+                steps = carried
+                plannedScreen = fresh.snapshot
+                index = 0
+                continue
+            case let .failure(reason, userMessage, true, _) where (mayRedecide || handsOff) && completedOffset + index == 0:
                 turnUntoldFailure = userMessage
                 return reason
             case let .failure(_, userMessage, _, _):
@@ -6102,6 +6371,16 @@ public actor SessionCoordinator {
             return true
         case .stopTurnInterrupted:
             launchDetachedTeardownIfActive(generation: generation)
+        case let .intervened(effectApplied, succeeded):
+            if succeeded { return true }
+            launchDetachedTeardownIfActive(generation: generation)
+            await presentFailure(
+                effectApplied ? PersonIntervention.localTargetGoneMessage() : PersonIntervention.stoppedAfterInputMessage(),
+                generation: generation
+            )
+            guard canContinueGeneration(generation) else { return false }
+            await emitTiming(stage: .turnFinished, detail: effectApplied ? "target-changed" : "stopped")
+            await transition(to: .idle, detail: nil, expectedGeneration: generation)
         case .stopTurnCleanly, .stopTurnLimitReached:
             launchDetachedTeardownIfActive(generation: generation)
             await emitTiming(stage: .turnFinished, detail: result.isStopTurnLimitReached ? "limit" : "stopped")
@@ -6244,13 +6523,15 @@ public actor SessionCoordinator {
         mayReplanAfterFailure: Bool,
         // The model answers once; when that does not finish the request, this is what the person is told.
         onlyAnswer: String? = nil,
-        generation: UInt64
+        generation: UInt64,
+        initialInterventionRevision: UInt64? = nil
     ) async {
         var iteration = 0
         defer { closeEarlyRound(iteration + 1, turn: generation) }
         let asksAhead = dependencies.observer is any EarlyReadingObserver && dependencies.router is any EarlyRoundPlanning
         var currentStream: AsyncThrowingStream<PlannedStep, Error>? = initialStream
         var streamScreenTextInPrompt = initialScreenTextInPrompt
+        var streamRevision = initialInterventionRevision ?? personIntervention.currentRevision
         var failureReplanUsed = !mayReplanAfterFailure
         // A step of this request ran while the person still spoke: something was done, though no step runs now.
         var foundDoneWhileSpeaking = false
@@ -6368,6 +6649,7 @@ public actor SessionCoordinator {
             }
 
             var sawTerminal = false
+            var sawIntervention = false
             var shouldAskAndListen = false
             // The model's question, for the pill: what is spoken is also written.
             var askedQuestion: String?
@@ -6383,7 +6665,8 @@ public actor SessionCoordinator {
             waits.see(screenWhenAnswered)
             ends.asked(round: iteration, on: screenWhenAnswered)
             // Read ahead only where the next round can be asked for early.
-            let answer = asksAhead ? PlannerAnswerAhead(stream) : nil
+            let (guardedStream, waitForStreamReader) = PersonIntervention.guarded(stream, by: personIntervention, revision: streamRevision)
+            let answer = asksAhead ? PlannerAnswerAhead(guardedStream) : nil
             var stepsTaken = 0
             // Steps the model wrote in THIS answer that started on the screen (the request's own local steps do not
             // count: they are in the history the new try is asked with). While it is 0, a late answer can be asked
@@ -6411,10 +6694,14 @@ public actor SessionCoordinator {
             // Every `return` in the reading of the answer ends the turn; one that gets to its end, or asks for the answer again, says so.
             var afterReading = AnswerEnd.turnOver
             let read: (inout Int) async -> Void = { [self] executedSteps in do {
-                reading: for try await plannedStep in answer?.steps ?? stream {
+                reading: for try await plannedStep in answer?.steps ?? guardedStream {
                     stepsTaken += 1
                     try Task.checkCancellation()
                     guard activeTurnGeneration == generation else { return }
+                    if personIntervention.hasChanged(since: streamRevision) {
+                        sawIntervention = true
+                        break reading
+                    }
 
                     if activeTurnClock?.sawFirstPlannerLine == false {
                         activeTurnClock?.sawFirstPlannerLine = true
@@ -6723,13 +7010,41 @@ public actor SessionCoordinator {
                             shouldReplan = true
                             return .goesOn
                         }
-                        if step.origin == .planner, !keptStepIDs.contains(step.id), RepeatedStepGuard.refuses(
-                            step.action, scene: scene(of: step.action, on: currentObservation),
-                            focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
-                            request: transcript.text
-                        ) || ends.repeats(step.action, scene: scene(of: step.action, on: currentObservation),
-                                          element: Self.elementReferences(in: step.action).first,
-                                          focusTakesText: focusTakesText, after: worked, round: iteration) {
+                        let currentScene = step.origin == .planner ? scene(of: step.action, on: currentObservation) : StepScene()
+                        let guardRefusal: RepeatedStepGuard.Refusal?
+                        let repeatsEnd: Bool
+                        if step.origin == .planner, !keptStepIDs.contains(step.id) {
+                            let snapshot = currentObservation?.snapshot
+                            var cachedTarget: ScreenElement??
+                            func guardTarget() -> ScreenElement? {
+                                if let cachedTarget { return cachedTarget }
+                                let found: ScreenElement? = switch step.action {
+                                case let .typeText(_, .element(id)?): snapshot?.elements.first { $0.id == id }
+                                case .typeText: implicitFocusedElement(for: step.action, observation: currentObservation)
+                                default: nil
+                                }
+                                cachedTarget = found
+                                return found
+                            }
+                            guardRefusal = RepeatedStepGuard.refusal(
+                                step.action, scene: currentScene,
+                                focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
+                                request: transcript.text,
+                                windowOrigin: Self.windowOrigin(of: snapshot),
+                                fieldValue: guardTarget()?.value,
+                                fieldShowsError: RepeatedStepGuard.screenShowsError(snapshot),
+                                isSearchOrAddressBar: RepeatedStepGuard.isSearchOrAddressBar(
+                                    target: guardTarget(), in: snapshot, on: system)
+                            )
+                            repeatsEnd = guardRefusal == nil && ends.repeats(
+                                step.action, scene: currentScene,
+                                element: Self.elementReferences(in: step.action).first,
+                                focusTakesText: focusTakesText, after: worked, round: iteration)
+                        } else {
+                            guardRefusal = nil
+                            repeatsEnd = false
+                        }
+                        if guardRefusal != nil || repeatsEnd {
                             // Never run and never in the journal: the history already has the step, as done.
                             let verb = LoopDiagnostics.verb(of: step.action)
                             if repeatRefused {
@@ -6740,9 +7055,13 @@ public actor SessionCoordinator {
                                 return .goesOn
                             }
                             repeatRefused = true
-                            diagnose("step refused action=\(verb) reason=repeated; one new round")
+                            let isToggle = guardRefusal == .toggle
+                            let differentValue = guardRefusal == .differentValue
+                            let reason = isToggle ? "toggle" : differentValue ? "differentValue" : "repeated"
+                            diagnose("step refused action=\(verb) reason=\(reason); one new round")
                             pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
-                                pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text)
+                                pendingPlannerNote,
+                                RepeatedStepGuard.note(for: step.action, request: transcript.text, differentValue: differentValue, isToggle: isToggle)
                             )
                             shouldReplan = true
                             return .goesOn
@@ -6880,7 +7199,8 @@ public actor SessionCoordinator {
                                 worked.append(RepeatedStepGuard.Worked(
                                     action: step.action, scene: turnScenes[step.id] ?? StepScene(),
                                     changedScreen: lastStepChangedScreen, pictureChange: currentObservation?.changeRatio,
-                                    round: iteration, byModel: step.origin != .fastPath, stepID: step.id
+                                    round: iteration, byModel: step.origin != .fastPath, stepID: step.id,
+                                    windowOrigin: Self.windowOrigin(of: screenBeforeStep)
                                 ))
                                 actedThisAnswer = true
                                 // An address it was let open is the one of what was asked for.
@@ -6948,7 +7268,8 @@ public actor SessionCoordinator {
                                 turnOnlyChecks = !isTheEnd
                             }
                             // Also after a wait: the page asked for may have been still loading.
-                            if isTheEnd || OnePressRequest.isDone(transcript.text, by: worked.last, on: screenBeforeLastActed,
+                            if canContinueGeneration(generation),
+                               isTheEnd || OnePressRequest.isDone(transcript.text, by: worked.last, on: screenBeforeLastActed,
                                                                   leaving: currentObservation?.snapshot, system: system) {
                                 diagnose("planner round=\(iteration) the one press asked for is done; turn finished")
                                 launchDetachedTeardownIfActive(generation: generation)
@@ -7065,6 +7386,9 @@ public actor SessionCoordinator {
                         case .stopTurnInterrupted:
                             launchDetachedTeardownIfActive(generation: generation)
                             return .turnOver
+                        case .intervened:
+                            sawIntervention = true
+                            return .goesOn
                         case let .failure(reason, userMessage, _, refused):
                             return await stepFailed(reason, userMessage, refused)
                         }
@@ -7077,15 +7401,21 @@ public actor SessionCoordinator {
                         }
                     }
 
-                    if sawTerminal || shouldReplan {
+                    if sawTerminal || shouldReplan || sawIntervention {
                         break
                     }
                 }
             } catch is CancellationError {
+                if !sawIntervention, !personIntervention.hasChanged(since: streamRevision) {
+                    await waitForStreamReader()
+                }
                 launchDetachedTeardownIfActive(generation: generation)
                 await emitTiming(stage: .turnFinished, detail: cancellationFinishDetail(generation: generation))
                 return
             } catch VersaillesError.cancelled {
+                if !sawIntervention, !personIntervention.hasChanged(since: streamRevision) {
+                    await waitForStreamReader()
+                }
                 launchDetachedTeardownIfActive(generation: generation)
                 await emitTiming(stage: .turnFinished, detail: cancellationFinishDetail(generation: generation))
                 return
@@ -7152,12 +7482,46 @@ public actor SessionCoordinator {
             switch afterReading {
             case .wasRead: break
             case .askedAgain: continue
-            case .turnOver: return
+            case .turnOver:
+                if !sawIntervention, !personIntervention.hasChanged(since: streamRevision),
+                   Task.isCancelled || activeTurnGeneration != generation {
+                    await waitForStreamReader()
+                }
+                return
             }
 
             // Release the consumed stream promptly before starting the next iteration.
             currentStream = nil
             answer?.stop()
+            if Task.isCancelled, !sawIntervention, !personIntervention.hasChanged(since: streamRevision) {
+                await waitForStreamReader()
+                launchDetachedTeardownIfActive(generation: generation)
+                await emitTiming(stage: .turnFinished, detail: cancellationFinishDetail(generation: generation))
+                return
+            }
+            if sawIntervention || personIntervention.hasChanged(since: streamRevision) {
+                closeEarlyRound(iteration, turn: generation)
+                heldAfterUnreadable.removeAll()
+                pendingKeptSteps = nil
+                sawTerminal = false
+                shouldReplan = true
+                consecutiveNoProgress = 0
+                streamExecutableActions = 0
+                let nextIteration = iteration + 1
+                guard let (nextStream, nextTextInPrompt, nextRevision) = await nextPlannerStreamAfterIntervention(
+                    transcript: transcript, nextIteration: nextIteration, executedSteps: executedSteps,
+                    isUnaddressed: isUnaddressed, turnDeadline: turnDeadline, generation: generation
+                ) else { return }
+                iteration = nextIteration
+                roundReplanReason = nil
+                roundPlannerNote = PersonIntervention.plannerNote
+                roundKeptSteps = nil
+                currentStream = nextStream
+                streamScreenTextInPrompt = nextTextInPrompt
+                streamRevision = nextRevision
+                if !isUnaddressed { await transition(to: .thinking, detail: nil, expectedGeneration: generation) }
+                continue
+            }
             // Not for it, or an answer with nothing in it. One that could not be read says neither: asked for again, as any other, and unseen.
             if isUnaddressed, unreadableLines.isEmpty || timeSource.now() >= turnDeadline { return await endUnaddressed(refused: true, generation: generation) }
 
@@ -7169,7 +7533,7 @@ public actor SessionCoordinator {
             }
 
             // The model wrote no `done`, and none is needed: it ends as if it had.
-            if !sawTerminal, !shouldReplan, unreadableLines.isEmpty, actedThisAnswer, untoldRefusal == nil, unrecoveredFailure == nil,
+            if !sawTerminal, !shouldReplan, canContinueGeneration(generation), unreadableLines.isEmpty, actedThisAnswer || waitedThisAnswer, untoldRefusal == nil, unrecoveredFailure == nil,
                pendingPlannerNote == nil, isSeenDone(parts, worked, before: screenBeforeLastActed), doubt(.done, ends, worked: worked) == nil {
                 diagnose("planner round=\(iteration) every part of the request was seen done; turn finished")
                 sawTerminal = true
@@ -7523,13 +7887,13 @@ public actor SessionCoordinator {
                     await finishHere(telling: whatIsNotDone(isOpen: isOpen, asksToPlay: soundBefore == false, worked), generation: generation)
                     return
                 }
-                await presentFailure(
-                    asked ? PlaybackRequest.notPlayingMessage(opened: !opened.isEmpty)
-                        : PlannerRoundPolicy.waitedForNothingMessage(),
-                    generation: generation
-                )
+                let failureMessage = asked ? PlaybackRequest.notPlayingMessage(opened: !opened.isEmpty)
+                    : PlannerRoundPolicy.waitedForNothingMessage(after: worked.last)
+                let failureSpoken = asked ? failureMessage
+                    : PlannerRoundPolicy.waitedForNothingSpokenMessage(after: worked.last)
+                await presentFailure(failureMessage, spoken: failureSpoken, generation: generation)
                 guard canContinueGeneration(generation) else { return }
-                await emitTiming(stage: .turnFinished, detail: "nothing-done")
+                await emitTiming(stage: .turnFinished, detail: worked.isEmpty ? "nothing-done" : "unconfirmed")
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return
             }
@@ -7604,10 +7968,32 @@ public actor SessionCoordinator {
             defer { closeEarlyRound(nextIteration, turn: generation) }
 
             do {
-                guard let nextStream = try await dependencies.router.continuePlanner(
-                    transcript: transcript,
-                    context: nextContext
-                ) else {
+                let roundRevision = personIntervention.currentRevision
+                let router = dependencies.router
+                let contextForRound = nextContext
+                let roundResult = try await personIntervention.runInterruptible(revision: roundRevision) {
+                    try await router.continuePlanner(transcript: transcript, context: contextForRound)
+                }
+                let nextStream: AsyncThrowingStream<PlannedStep, Error>?
+                switch roundResult {
+                case .intervened:
+                    guard let (freshStream, freshTextInPrompt, freshRevision) = await nextPlannerStreamAfterIntervention(
+                        transcript: transcript, nextIteration: nextIteration, executedSteps: executedSteps,
+                        isUnaddressed: isUnaddressed, turnDeadline: turnDeadline, generation: generation
+                    ) else { return }
+                    iteration = nextIteration
+                    roundReplanReason = nil
+                    roundPlannerNote = PersonIntervention.plannerNote
+                    roundKeptSteps = nil
+                    currentStream = freshStream
+                    streamScreenTextInPrompt = freshTextInPrompt
+                    streamRevision = freshRevision
+                    if !isUnaddressed { await transition(to: .thinking, detail: nil, expectedGeneration: generation) }
+                    continue
+                case let .completed(value):
+                    nextStream = value
+                }
+                guard let nextStream else {
                     if let end = ends.takeBack() {
                         currentStream = AsyncThrowingStream { $0.yield(end); $0.finish() }
                         continue
@@ -7655,6 +8041,7 @@ public actor SessionCoordinator {
                     currentStream = nextStream
                 }
                 streamScreenTextInPrompt = nextStreamScreenTextInPrompt
+                streamRevision = roundRevision
                 if !isUnaddressed { await transition(to: .thinking, detail: nil, expectedGeneration: generation) }
             } catch is CancellationError {
                 launchDetachedTeardownIfActive(generation: generation)
@@ -7693,6 +8080,60 @@ public actor SessionCoordinator {
         return currentObservation.map { $0.snapshot.isPageUnread || $0.snapshot.showsNoPage && UnreadPage.namesAVideo(transcript) } == true
     }
 
+    private func nextPlannerStreamAfterIntervention(
+        transcript: Transcript, nextIteration: Int, executedSteps: Int, isUnaddressed: Bool,
+        turnDeadline: ContinuousClock.Instant, generation: UInt64
+    ) async -> (AsyncThrowingStream<PlannedStep, Error>, Bool, UInt64)? {
+        while true {
+            guard await settleAfterIntervention(turnDeadline: turnDeadline, generation: generation) else { return nil }
+            let roundRevision = personIntervention.currentRevision
+            guard await pageIsRead(for: transcript, acted: executedSteps > 0, byPicture: !isUnaddressed, generation: generation) else { return nil }
+            if personIntervention.hasChanged(since: roundRevision) { continue }
+            var (nextContext, nextTextInPrompt) = await plannerRoundContext(
+                iteration: nextIteration, replanReason: nil, note: PersonIntervention.plannerNote,
+                executedSteps: executedSteps, turnDeadline: turnDeadline
+            )
+            if isUnaddressed { (nextContext.isInDoubt, nextContext.screenImage, nextContext.screenImageFrameInPoints, nextContext.pictureCheck) = (true, nil, nil, nil) }
+            if personIntervention.hasChanged(since: roundRevision) { continue }
+            let router = dependencies.router
+            let contextForRound = nextContext
+            do {
+                switch try await personIntervention.runInterruptible(revision: roundRevision, {
+                    try await router.continuePlanner(transcript: transcript, context: contextForRound)
+                }) {
+                case .intervened:
+                    continue
+                case let .completed(stream):
+                    guard let stream else {
+                        launchDetachedTeardownIfActive(generation: generation)
+                        await presentFailure(SpokenMessages.plannerGaveNoAction(), generation: generation)
+                        guard canContinueGeneration(generation) else { return nil }
+                        await emitTiming(stage: .turnFinished, detail: "nothing-done")
+                        await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                        return nil
+                    }
+                    return (stream, nextTextInPrompt, roundRevision)
+                }
+            } catch is CancellationError {
+                launchDetachedTeardownIfActive(generation: generation)
+                return nil
+            } catch {
+                guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
+                if let reason = error as? ScreenOutOfReach {
+                    await endHeld(by: reason, generation: generation)
+                    return nil
+                }
+                launchDetachedTeardownIfActive(generation: generation)
+                await publishFailure(
+                    error, detail: appText("Não consegui continuar o pedido.", "I couldn't continue the request."),
+                    message: SpokenMessages.textModelFailure(error, on: system), expectedGeneration: generation
+                )
+                await emitTiming(stage: .turnFinished, detail: "error")
+                return nil
+            }
+        }
+    }
+
     /// Reads the screen again, now. `currentObservation()` answers with what was last read while it is recent, so
     /// a wait for a page goes through the reading that follows an action.
     private func readScreenAnew(generation: UInt64) async -> Bool {
@@ -7719,7 +8160,7 @@ public actor SessionCoordinator {
     private func isSeenDone(_ parts: SeenDone?, _ worked: [RepeatedStepGuard.Worked], before: AccessibilitySnapshot?) -> Bool {
         (observationIsPartial || currentObservation?.snapshot.isPageUnread != true)
             && parts?.isDone(.init(local: turnLocalSteps, worked: worked, written: lastStepWrittenField, opened: turnOpenedApplication,
-                                   before: before, now: currentObservation?.snapshot)) == true
+                                   newItem: turnItem?.isLost == false ? turnItem?.application : nil, before: before, now: currentObservation?.snapshot)) == true
     }
 
     /// Whether the screen in front is the one an answer that went on by name was written for (`NamesAhead`).
@@ -7999,6 +8440,10 @@ public actor SessionCoordinator {
     }
 
     /// Hidden first, then cut: half of a key or of a document number is no longer recognized as one.
+    private static func windowOrigin(of snapshot: AccessibilitySnapshot?) -> Point? {
+        snapshot?.elements.first { $0.role == .window }?.frame?.origin
+    }
+
     private static func typedInScene(_ text: String) -> String {
         String(PrivacyRedactor().redactText(text).text.prefix(80))
     }
@@ -8075,10 +8520,15 @@ public actor SessionCoordinator {
         next: NextRoundAhead? = nil,
         asking question: String? = nil,
         mayDecideAgain: Bool = false,
-        approved: AskedAboutSending? = nil
+        approved: AskedAboutSending? = nil,
+        interventionRevision: UInt64? = nil
     ) async -> StepFlowResult {
+        let stepRevision = interventionRevision ?? personIntervention.currentRevision
         guard !Task.isCancelled, activeTurnGeneration == generation else {
             return .stopTurnInterrupted
+        }
+        if personIntervention.hasChanged(since: stepRevision) {
+            return .intervened(effectApplied: false)
         }
 
         if timeSource.now() >= turnDeadline {
@@ -8131,6 +8581,15 @@ public actor SessionCoordinator {
         // that app is in front (waited for by event, never a fixed sleep).
         if let refusal = await ensureOpenedApplicationInFront(before: step, generation: generation) {
             return refusal
+        }
+        if let expected = step.expectedApplication,
+           !Self.sameApplication(currentObservation?.metadata?.focusedApp ?? currentObservation?.snapshot.app, expected) {
+            let reason = "\(expected.name) left the front before closing"
+            let outcome: ActionOutcome = .failed(reason: reason)
+            await dependencies.journal.record(step: step, outcome: outcome, duration: .zero, effectApplied: false)
+            await dependencies.eventBus.publish(.stepFinished(step, outcome))
+            diagnose("step refused action=\(LoopDiagnostics.verb(of: step.action)) origin=fastPath reason=expectedAppLeftFront")
+            return .failure(reason: reason, userMessage: SpokenMessages.openedApplicationNotInFront(expected.name), refused: true)
         }
 
         // 1. Validate action and @eN references against the current snapshot.
@@ -8256,7 +8715,7 @@ public actor SessionCoordinator {
             of: step, on: resolvedElement, scroll: scroll, metadata: resolvedMetadata, dragged: dragged,
             pageDeadline: pageDeadline, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
             screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
-            asking: question, mayDecideAgain: mayDecideAgain, approved: approved)
+            asking: question, mayDecideAgain: mayDecideAgain, approved: approved, interventionRevision: stepRevision)
     }
 
     /// The second part of `runSingleStep`: what the step writes, what that takes the place of, and what a deleting key lands on.
@@ -8277,7 +8736,8 @@ public actor SessionCoordinator {
         next: NextRoundAhead?,
         asking question: String?,
         mayDecideAgain: Bool,
-        approved: AskedAboutSending?
+        approved: AskedAboutSending?,
+        interventionRevision stepRevision: UInt64
     ) async -> StepFlowResult {
         var step = step
         // 1a''. The order itself is never what is written: "chama de Viagem" gives a name, and "responde que eu topo" the words after it.
@@ -8320,6 +8780,14 @@ public actor SessionCoordinator {
             return .failure(reason: ExistingTextProtection.lossReason, userMessage: SpokenMessages.newTextLeftSomeOut(), refused: true)
         }
 
+        // 1b'''. A short numeric value in a one-line non-search, non-code/phone field replaces the existing one.
+        if !step.replacesFieldText, step.textPlacement == nil, case let .typeText(text, _) = step.action,
+           let field = resolvedElement,
+           ActionExecutor.replacesShortNumericValue(text: text, in: field),
+           !ActionExecutor.requestAsksToAppend(currentRequestText, value: text, to: field.value) {
+            step.replacesFieldText = true
+        }
+
         // 1b''. The Return after a field of a bar is for that field, and none of the model's takes the place of what is selected in a text.
         if await returnFallsInTheText(step, focused: resolvedElement) {
             guard activeTurnGeneration == generation else { return .stopTurnInterrupted }
@@ -8355,7 +8823,8 @@ public actor SessionCoordinator {
                 diagnose("deleting key replaced by the item's own action")
                 return await runSingleStep(
                     own, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
-                    screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next)
+                    screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
+                    interventionRevision: stepRevision)
             }
             guard let landing else {
                 diagnose("step refused action=press reason=deletingKeyOffSubject subject="
@@ -8368,11 +8837,12 @@ public actor SessionCoordinator {
             deletingKeyLanding = landing
         }
 
+        if personIntervention.hasChanged(since: stepRevision) { return .intervened(effectApplied: false) }
         return await judge(
             step, on: resolvedElement, scroll: scroll, metadata: resolvedMetadata, dragged: dragged, deletingKeyLanding: deletingKeyLanding,
             pageDeadline: pageDeadline, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
             screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
-            asking: question, mayDecideAgain: mayDecideAgain, approved: approved)
+            asking: question, mayDecideAgain: mayDecideAgain, approved: approved, interventionRevision: stepRevision)
     }
 
     /// The third part of `runSingleStep`: the gate judges the step, once more on a whole reading where the first one was held on less.
@@ -8394,7 +8864,8 @@ public actor SessionCoordinator {
         next: NextRoundAhead?,
         asking question: String?,
         mayDecideAgain: Bool,
-        approved: AskedAboutSending?
+        approved: AskedAboutSending?,
+        interventionRevision stepRevision: UInt64
     ) async -> StepFlowResult {
         // 2. SafetyGate evaluation with the complete raw-facts context available to the loop.
         // Point actions (click .point, drag endpoints) first resolve the raw-tree hit so the
@@ -8420,7 +8891,8 @@ public actor SessionCoordinator {
                 .map { ListItemName.named($0, in: currentObservation?.snapshot) },
             screenTextInPrompt: screenTextInPrompt,
             pointHits: pointHits,
-            dragStart: endpointHits.first??.id
+            dragStart: endpointHits.first??.id,
+            dragDestination: DragByReference.destination(approved: approvedDropTarget, named: dragged[1], in: currentObservation?.snapshot)
         )
         let isAnItem = step.rationale == ItemDeletion.rationale
         if isAnItem, let turnChosenName, gateContext.again?.selectedItems == nil {
@@ -8476,6 +8948,9 @@ public actor SessionCoordinator {
         guard !Task.isCancelled, activeTurnGeneration == generation else {
             return .stopTurnInterrupted
         }
+        if personIntervention.hasChanged(since: stepRevision) {
+            return .intervened(effectApplied: false)
+        }
 
         // The glance may only let a step go. Held, refused or asked about, it is judged again on the whole screen.
         if observationIsGlance, !Self.isAllow(decision) {
@@ -8489,7 +8964,7 @@ public actor SessionCoordinator {
             return await runSingleStep(
                 step, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                 screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next, asking: question,
-                mayDecideAgain: mayDecideAgain)
+                mayDecideAgain: mayDecideAgain, interventionRevision: stepRevision)
         }
 
         // So may the screen from before the typing: Return names no element, so it is judged again on what is there now.
@@ -8505,7 +8980,7 @@ public actor SessionCoordinator {
             return await runSingleStep(
                 step, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                 screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next, asking: question,
-                mayDecideAgain: mayDecideAgain)
+                mayDecideAgain: mayDecideAgain, interventionRevision: stepRevision)
         }
 
         // The controls alone may only let a step go, too. Another reading numbers its elements anew, so the request is
@@ -8552,12 +9027,13 @@ public actor SessionCoordinator {
         let given = question
         let question = await questionOfAll(step, heldBy: decision, in: gateContext) ?? itsQuestion
         guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
+        if personIntervention.hasChanged(since: stepRevision) { return .intervened(effectApplied: false) }
         return await obey(
             decision, for: step, on: resolvedElement, scroll: scroll, metadata: resolvedMetadata,
             approvedTarget: approvedTarget, approvedDropTarget: approvedDropTarget, gateContext: gateContext, deleted: deleted,
             turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
             screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
-            given: given, asking: question, mayDecideAgain: mayDecideAgain, approved: approved)
+            given: given, asking: question, mayDecideAgain: mayDecideAgain, approved: approved, interventionRevision: stepRevision)
     }
 
     /// The fourth part of `runSingleStep`: what the gate said is done, and the person is asked where it asks.
@@ -8582,7 +9058,8 @@ public actor SessionCoordinator {
         given: String?,
         asking question: String?,
         mayDecideAgain: Bool,
-        approved: AskedAboutSending?
+        approved: AskedAboutSending?,
+        interventionRevision stepRevision: UInt64
     ) async -> StepFlowResult {
         switch decision {
         case .allow:
@@ -8629,6 +9106,10 @@ public actor SessionCoordinator {
             guard !Task.isCancelled, activeTurnGeneration == generation else {
                 return .stopTurnInterrupted
             }
+            if personIntervention.hasChanged(since: stepRevision) {
+                clearPendingApprovals()
+                return .intervened(effectApplied: false)
+            }
             switch outcome {
             case .approved:
                 let judgeWhatChanged: (AskedAboutSending, inout Int) async -> StepFlowResult = { [self] sending, executedSteps in
@@ -8647,7 +9128,7 @@ public actor SessionCoordinator {
                     return await runSingleStep(
                         step, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                         screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
-                        mayDecideAgain: mayDecideAgain, approved: sending)
+                        mayDecideAgain: mayDecideAgain, approved: sending, interventionRevision: stepRevision)
                 }
                 if let sending, sending != approved, await hasChanged?() == true { return await judgeWhatChanged(sending, &executedSteps) }
                 // "OK" does what its dialog asks, and the yes was for what that one said: another may have taken its place, with a button just like it.
@@ -8679,7 +9160,7 @@ public actor SessionCoordinator {
                     return await runSingleStep(
                         again, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                         screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
-                        asking: isTheSame ? given : nil, mayDecideAgain: mayDecideAgain)
+                        asking: isTheSame ? given : nil, mayDecideAgain: mayDecideAgain, interventionRevision: stepRevision)
                 }
                 if let dialog { return await answerTheDialog(dialog, &executedSteps) }
                 (lastApproved, lastYes) = ((step.id, asked.summary), evaluation)
@@ -8690,7 +9171,8 @@ public actor SessionCoordinator {
                     approvedItemStep = (step.id, evaluation)
                     return await runSingleStep(
                         again, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
-                        screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next, asking: given)
+                        screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next, asking: given,
+                        interventionRevision: stepRevision)
                 }
                 if let deleted {
                     guard let again = await onWhatItDeletes(step, deleted, generation: generation) else {
@@ -8700,7 +9182,7 @@ public actor SessionCoordinator {
                     return await runSingleStep(
                         again, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                         screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
-                        asking: given, mayDecideAgain: mayDecideAgain)
+                        asking: given, mayDecideAgain: mayDecideAgain, interventionRevision: stepRevision)
                 }
             case .declined:
                 let skipped: ActionOutcome = .skipped(reason: "confirmation declined")
@@ -8728,6 +9210,9 @@ public actor SessionCoordinator {
                 return .stopTurnCleanly
             case .cancelled:
                 return .stopTurnInterrupted
+            case .intervened:
+                clearPendingApprovals()
+                return .intervened(effectApplied: false)
             }
 
         case let .block(reason):
@@ -8738,7 +9223,7 @@ public actor SessionCoordinator {
             approvedTarget: approvedTarget, approvedDropTarget: approvedDropTarget, gateContext: gateContext, deleted: deleted,
             turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
             screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
-            asking: question, mayDecideAgain: mayDecideAgain)
+            asking: question, mayDecideAgain: mayDecideAgain, interventionRevision: stepRevision)
     }
 
     /// The fifth part of `runSingleStep`: the step runs, and what it did is written down.
@@ -8760,7 +9245,8 @@ public actor SessionCoordinator {
         afterwards: AfterStep,
         next: NextRoundAhead?,
         asking question: String?,
-        mayDecideAgain: Bool
+        mayDecideAgain: Bool,
+        interventionRevision stepRevision: UInt64
     ) async -> StepFlowResult {
         let mayBreakTheLine = await mayBreakTheLine(before: step, in: resolvedElement)
 
@@ -8845,23 +9331,40 @@ public actor SessionCoordinator {
         // What was heard before the key tells a pause from a resume.
         let heardBeforeTheKey = marked.action == ScreenIntentResolver.mediaKey ? await dependencies.mediaPlayback?.isAudioPlaying() : nil
         let permission = waitForPermission(on: step.action)
-        var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
-            await dependencies.executor.executeLastStep(
-                marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
-                approvedApplication: gateContext.focusedApp, openURLWith: urlApplication(for: step),
-                scrollPoint: scroll?.point
-            )
-        } else {
-            await dependencies.executor.executeStep(
-                marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
-                approvedApplication: gateContext.focusedApp, openURLWith: urlApplication(for: step),
-                scrollPoint: scroll?.point
-            )
+        let markedStep = marked
+        let stepExecutor = dependencies.executor
+        let stepDrop = approvedDropTarget
+        let stepApp = step.expectedApplication ?? gateContext.focusedApp
+        let stepOpenURLWith = urlApplication(for: step)
+        let stepScrollPoint = scroll?.point
+        let isLastClick = reobserveAfter && afterwards.endsTheRequest && AfterStep.isClick(step.action)
+        let maybeResult = await personIntervention.runStep(revision: stepRevision) {
+            if isLastClick {
+                await stepExecutor.executeLastStep(
+                    markedStep, approvedTarget: target, approvedDropTarget: stepDrop,
+                    approvedApplication: stepApp, openURLWith: stepOpenURLWith,
+                    scrollPoint: stepScrollPoint
+                )
+            } else {
+                await stepExecutor.executeStep(
+                    markedStep, approvedTarget: target, approvedDropTarget: stepDrop,
+                    approvedApplication: stepApp, openURLWith: stepOpenURLWith,
+                    scrollPoint: stepScrollPoint
+                )
+            }
         }
+        guard let maybeResult else {
+            isExecutingStep = false
+            permission?.cancel()
+            isAwaitingPermission = false
+            clearPendingApprovals()
+            return .intervened(effectApplied: false)
+        }
+        var executionResult = maybeResult
         isExecutingStep = false
         permission?.cancel()
         isAwaitingPermission = false
-        if !executionResult.hiddenBehind.isEmpty, case .click(.element, _, _) = step.action, let hidden = approvedTarget {
+        if !personIntervention.hasChanged(since: stepRevision), !executionResult.hiddenBehind.isEmpty, case .click(.element, _, _) = step.action, let hidden = approvedTarget {
             if let clicked = await clickFromUnder(
                 executionResult.hiddenBehind, step: step, target: hidden, application: gateContext.focusedApp,
                 turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) {
@@ -8889,10 +9392,20 @@ public actor SessionCoordinator {
         let observationBefore = currentObservation
         turnScenes[step.id] = scene(of: step.action, element: resolvedElement, on: observationBefore)
         lastStepChangedScreen = true
-        lastStepWrittenField = executionResult.writtenField
         if case .wait = step.action {} else {
+            lastStepWrittenField = executionResult.writtenField
             lastStepOpened = executionResult.openedApplication
             if executionResult.outcome == .success, activeTurnGeneration == generation { turnActionsDone += 1 }
+            if activeTurnGeneration == generation, executionResult.outcome == .success || executionResult.effectApplied {
+                turnProgram.record(
+                    step.action,
+                    resultApp: executionResult.openedApplication,
+                    front: gateContext.focusedApp ?? observationBefore?.metadata?.focusedApp ?? observationBefore?.snapshot.app,
+                    element: resolvedElement,
+                    system: system,
+                    closesTab: step.rationale == TabCommands.closeRationale || TurnProgram.isTabCloseRequest(currentRequestText)
+                )
+            }
         }
         executedSteps += 1
         noteTurnLocalProgress(step: step, result: executionResult, frontApplication: gateContext.focusedApp)
@@ -8939,6 +9452,11 @@ public actor SessionCoordinator {
             return .stopTurnInterrupted
         }
 
+        if personIntervention.hasChanged(since: stepRevision), !executionResult.stoppedHalfway {
+            clearPendingApprovals()
+            return .intervened(effectApplied: executionResult.effectApplied, succeeded: executionResult.outcome == .success)
+        }
+
         if executionResult.outcome == .cancelled {
             return .stopTurnInterrupted
         }
@@ -8957,7 +9475,7 @@ public actor SessionCoordinator {
             return await runSingleStep(
                 again, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                 screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
-                asking: question, mayDecideAgain: mayDecideAgain)
+                asking: question, mayDecideAgain: mayDecideAgain, interventionRevision: stepRevision)
         }
 
         // Half of a change is there: nothing else of the request may go on over it.
@@ -9090,6 +9608,9 @@ public actor SessionCoordinator {
                 if case let .openApplication(name) = step.action,
                    let specific = ApplicationOpenFailure.userMessage(appName: name, reason: reason) {
                     message = specific
+                } else if let name = ApplicationOpenFailure.noWindowName(in: reason),
+                          let specific = ApplicationOpenFailure.userMessage(appName: name, reason: reason) {
+                    message = specific
                 } else if ActionExecutor.isTextNotKept(reason) {
                     // N3: written, and gone right after; said simply, never "Pronto".
                     message = SpokenMessages.textNotKept()
@@ -9115,10 +9636,28 @@ public actor SessionCoordinator {
     /// Where a deleting key may land when this turn acted on no item. The selection is asked about once more: it may be gone since
     /// the screen was read. An application that does not say leaves the turn's own keys as the proof.
     private func landingAsked(of combo: KeyCombo, isFirst: Bool) async -> DeletingKeyGuard.Landing? {
-        guard let landing = currentObservation.flatMap({
+        if let landing = currentObservation.flatMap({
             DeletingKeyGuard.landing(of: combo, asked: currentRequestText, selectedIn: turnSelectedField, isFirst: isFirst, on: $0, of: system)
-        }), await dependencies.executor.isSelected(landing.item) != false else { return nil }
-        return landing
+        }) {
+            return await dependencies.executor.isSelected(landing.item) != false ? landing : nil
+        }
+        return await landingOfTheStopTypedBefore(combo)
+    }
+
+    /// "Apaga o ponto.", right after a dictation that ended in one: the key lands on the field with the focus, when what is right before
+    /// the cursor is still the full stop the request before typed there. Anything else before the cursor is no stop, and nothing goes.
+    private func landingOfTheStopTypedBefore(_ combo: KeyCombo) async -> DeletingKeyGuard.Landing? {
+        guard let observation = currentObservation, let field = DeletingKeyGuard.textField(on: observation),
+              let typed = typedBeforeEndingInTheStop(in: field.app ?? observation.snapshot.app),
+              let there = await dependencies.executor.text(in: field) else { return nil }
+        return DeletingKeyGuard.landing(forTheStop: combo, asked: currentRequestText, typed: typed, in: field, holding: there, on: observation)
+    }
+
+    /// What the last request typed, when it was the person's dictation in `app` and it ended in a full stop.
+    private func typedBeforeEndingInTheStop(in app: AppRef) -> String? {
+        guard let text = turnEarlier.last(where: { $0.text != nil })?.text, text.isDictated, text.whole.hasSuffix(".") else { return nil }
+        guard let typedIn = text.app else { return text.whole }
+        return Self.sameApplication(typedIn, app) ? text.whole : nil
     }
 
     /// A target that other windows hide whole and that takes only a real click: the page is scrolled until it comes out
@@ -9194,7 +9733,13 @@ public actor SessionCoordinator {
         case .some: false
         case nil: request.map { PlaybackRequest.asks($0.text, opened: []) } ?? false
         }
-        if turnIsMedia, request.map(FastPathEngine().saysResumeAlone) != true { dependencies.recentRequest.pause.spend() }
+        if turnIsMedia, request.map(FastPathEngine().saysResumeAlone) != true {
+            if turnIntent == .media(.pause) {
+                dependencies.recentRequest.pause.invalidateAttempt()
+            } else {
+                dependencies.recentRequest.pause.spend()
+            }
+        }
         turnFollowUpLine = decision.flatMap { FollowUpRequest.line(of: $0, saying: request?.text ?? "") }
     }
 
@@ -9517,6 +10062,12 @@ public actor SessionCoordinator {
             diagnose("continuous step failed")
             await presentFailure(userMessage, generation: generation)
             return .stopped
+        case let .intervened(effectApplied, succeeded):
+            await presentFailure(
+                !succeeded && effectApplied ? PersonIntervention.localTargetGoneMessage() : PersonIntervention.stoppedAfterInputMessage(),
+                generation: generation
+            )
+            return .stopped
         case .stopTurnCleanly, .stopTurnInterrupted, .stopTurnLimitReached:
             return .stopped
         }
@@ -9588,6 +10139,12 @@ public actor SessionCoordinator {
         case let .failure(_, userMessage, _, _):
             diagnose("continuous step failed")
             await presentFailure(userMessage, generation: generation)
+            return .stopped
+        case let .intervened(effectApplied, succeeded):
+            await presentFailure(
+                !succeeded && effectApplied ? PersonIntervention.localTargetGoneMessage() : PersonIntervention.stoppedAfterInputMessage(),
+                generation: generation
+            )
             return .stopped
         case .stopTurnCleanly, .stopTurnInterrupted, .stopTurnLimitReached:
             return .stopped
@@ -9853,7 +10410,8 @@ public actor SessionCoordinator {
         resolvedElement: ScreenElement?,
         screenTextInPrompt: Bool,
         pointHits: [ObservedHit] = [],
-        dragStart: ElementID? = nil
+        dragStart: ElementID? = nil,
+        dragDestination: ScreenElement? = nil
     ) async -> StepGateContext {
         let observation = currentObservation
         let snapshot = observation?.snapshot
@@ -9935,12 +10493,16 @@ public actor SessionCoordinator {
         context.frontApplicationWasCopiedFromByThisRequest = turnCopiedIn.map { Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0) } ?? false
         if case .press = step.action, let front = (metadata?.focusedApp ?? snapshot?.app)?.bundleID, let applicationResolver,
            let name = ConfirmationCategoryPolicy.nameToClose(in: currentRequestText) {
-            context.frontApplicationWasNamedToClose = name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
+            let appWords: Set<String> = ["app", "aplicativo", "programa", "application", "program"]
+            context.frontApplicationWasNamedToClose =
+                name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
+                : appWords.contains(name) ? !KnownApplications.isFileManager(front)
                 : CommandGrammar(appResolver: applicationResolver, system: system).applicationSaidToClose(name)?.bundleID
                     .caseInsensitiveCompare(front) == .orderedSame
         }
         if case .drag = step.action {
             context.dragStartElementID = dragStart
+            context.dragDestination = dragDestination
             context.screens = await dependencies.executor.pointerSurroundings().screens
         }
         context.linkAddress = enrichment?.linkAddress
@@ -10183,6 +10745,21 @@ public actor SessionCoordinator {
             hasTitle: ScreenTree(snapshot).page(of: target) == nil)
     }
 
+    /// Asks about a request that waited too long (``LateRequest``). False: it is not done, the person was told, and the turn is over.
+    private func isStillWanted(_ transcript: Transcript, turnID: UUID, generation: UInt64) async -> Bool {
+        let timeout = Double(configuration.confirmationTimeout / .seconds(1))
+        let outcome = await runConfirmation(request: LateRequest.question(transcript.text, expiresAt: Date().addingTimeInterval(timeout)),
+                                            evaluation: nil, expectedTerms: [], generation: generation, isAboutALateRequest: true)
+        guard canContinueGeneration(generation) else { return false }
+        if outcome == .approved { return true }
+        launchDetachedTeardownIfActive(generation: generation)
+        await presentNotice(outcome == .declined ? Self.declinedMessage : LateRequest.notDone(), generation: generation)
+        guard canContinueGeneration(generation) else { return false }
+        await emitTiming(stage: .turnFinished, turnID: turnID, detail: "declined")
+        await transition(to: .idle, detail: nil, expectedGeneration: generation)
+        return false
+    }
+
     private func watchFields(of sending: AskedAboutSending?) async -> (@Sendable () async -> Bool)? {
         guard let sending else { return nil }
         return await dependencies.observer.watchFields(sending.fields, title: sending.hasTitle)
@@ -10192,14 +10769,15 @@ public actor SessionCoordinator {
         request asked: ConfirmationRequest,
         evaluation: SafetyEvaluation?,
         expectedTerms: [String],
-        generation: UInt64
+        generation: UInt64,
+        isAboutALateRequest: Bool = false
     ) async -> ConfirmationOutcome {
         // The command that asks went on before the whole verdict of its words: no question of it is asked before that.
         if let held = questionsHeld, held.request == turnRequest?.transcript.id, await held.verdict.saysSo() {
             diagnose("confirmation not asked reason=loudspeaker")
             return .cancelled
         }
-        guard configuration.asksForConfirmation else {
+        guard configuration.asksForConfirmation || isAboutALateRequest else {
             diagnose("confirmation not asked reason=off")
             return .approved
         }
@@ -10290,7 +10868,7 @@ public actor SessionCoordinator {
 
         endedQuestion = (request.id, outcome, act)
         noteTheEnd(of: request.id)
-        turnAsked.append(act)
+        if outcome != .intervened { turnAsked.append(act) }
         Task { await quiet?.end() }
         overlayTask.cancel()
         invitation.cancel()
@@ -10303,7 +10881,7 @@ public actor SessionCoordinator {
         await dependencies.voice.stopSpeaking()
         speakingNow = nil
 
-        if outcome == .expired {
+        if outcome == .expired || outcome == .intervened {
             // Dismissal is best-effort and deliberately not awaited: even an overlay that ignores
             // cancellation cannot keep the turn alive past its own confirmation deadline.
             Task.detached(priority: .userInitiated) {
@@ -10376,8 +10954,8 @@ public actor SessionCoordinator {
         if pastQuestions.count > Self.pastQuestionsKept { pastQuestions.removeFirst() }
     }
 
-    private func cancelPendingConfirmation() {
-        if let id = pendingConfirmation?.id { resolveConfirmation(id, .cancelled) }
+    private func cancelPendingConfirmation(as outcome: ConfirmationOutcome = .cancelled) {
+        if let id = pendingConfirmation?.id { resolveConfirmation(id, outcome) }
     }
 
     private func clearPendingConfirmation(id: UUID) {
@@ -10857,6 +11435,7 @@ public actor SessionCoordinator {
         guard system == .mac, let front, let keys = WindowRequest.placement(of: front, transcript.text, applications: applicationResolver, on: system) else { return }
         turnActionsDone += 1
         turnLocalSteps.append(.press(keys))
+        turnProgram.recordPlacement(in: front)
         turnWaysBack.leavesAWindowPlaced = true
     }
 
@@ -11201,6 +11780,21 @@ public actor SessionCoordinator {
                 return .stopped
             case .stopTurnInterrupted:
                 launchDetachedTeardownIfActive(generation: generation)
+                return .stopped
+            case let .intervened(effectApplied, succeeded):
+                launchDetachedTeardownIfActive(generation: generation)
+                if succeeded {
+                    await emitTiming(stage: .turnFinished, detail: "done")
+                    await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                    return .stopped
+                }
+                await presentFailure(
+                    effectApplied ? PersonIntervention.localTargetGoneMessage() : PersonIntervention.stoppedAfterInputMessage(),
+                    generation: generation
+                )
+                guard canContinueGeneration(generation) else { return .stopped }
+                await emitTiming(stage: .turnFinished, detail: effectApplied ? "target-changed" : "stopped")
+                await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return .stopped
             case let .failure(reason, _, _, _) where reason.contains(ExistingTextProtection.lineBreakReason):
                 await tell(.maySend(text), asked: asked, generation: generation)
@@ -11767,22 +12361,12 @@ public actor SessionCoordinator {
             opened: opening.map { .init(app: $0.app, launchedSince: $0.launchedSince, frontBefore: $0.frontBefore) }, at: timeSource.now())
     }
 
-    /// What "fecha ele" may be of, said next: the one program this request opened, or whose window it placed, when that is all it did.
+    /// What "fecha ele" may be of, said next: the one program every completed step of this turn happened in,
+    /// when nothing inside it was opened or created.
     private func keepProgram(generation: UInt64) {
         guard activeTurnGeneration == generation else { return }
-        var opened = 0
-        // A step of the model counts as done and is none of the local ones: after it, "ele" may be of what it did.
-        let isOnlyThat = !turnLocalSteps.isEmpty && turnActionsDone <= turnLocalSteps.count
-            && turnLocalSteps.allSatisfy { action in
-                switch action {
-                case .openApplication: opened += 1; return true
-                case let .press(keys): return WindowPlace(keys) != nil
-                default: return false
-                }
-            }
-        // A window placed is the one that was in front when the request began: the screen after the key may not be read yet.
-        let app = opened == 0 ? turnFrontBefore : turnOpenedApplication
-        dependencies.recentRequest.note(program: isOnlyThat && opened < 2 ? app : nil, at: timeSource.now())
+        let program = turnCreatedItemApplication == nil && turnItem == nil && turnRequestedNewItem == nil ? turnProgram.single : nil
+        dependencies.recentRequest.note(program: program, at: timeSource.now())
     }
 
     /// "Agora fecha ele", with the program of the request before still in front and nothing open over it: "fecha o <programa>", which is read, and
@@ -12709,7 +13293,7 @@ public actor SessionCoordinator {
         workingGeneration = nil
         await dependencies.eventBus.publish(.assistantSpeech(trimmed))
         // Nor over the person, whose microphone would hear it.
-        guard configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
+        guard nextInLine == 0, configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return }
         speakingNow = trimmed
         await say(trimmed)

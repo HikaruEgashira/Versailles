@@ -106,6 +106,9 @@ public enum StopPhrases: Sendable {
     public static func onlyStopsTheWork(_ text: String, config: FastPathConfig = .default) -> Bool {
         let name = Addressing.lengthOfTheName(TextNormalizer.words(TextNormalizer.normalize(text)), config: config)
         let asked = Courtesy.without(text, name: name, isWhole: true), said = LiveSpeechTokens(asked)
+        if let rest = withoutLeadingNo(said, after: name) {
+            return onlyStopsTheWork(rest, config: config)
+        }
         let words = withoutTheName(TextNormalizer.words(TextNormalizer.normalize(asked)), config: config).words.map { recognizerSpellings[$0] ?? $0 }
         guard let first = words.first, !["pausa", "pausar", "pause"].contains(first) else { return false }
         // "Cancela o pedido e abre o Notas": what is asked after the stop has its turn. "Cancela tudo, para" is two stops.
@@ -131,9 +134,26 @@ public enum StopPhrases: Sendable {
         guard let next = named.first else { return true }
         // "Tudo da minha agenda" and "tudo que eu tenho amanhã" are of theirs; "isso que eu pedi" is what runs.
         if whichOne.contains(next), named.count > 1 { return false }
-        if ["eu", "i"].contains(next), let verb = named.dropFirst().first { return requesting.contains(verb) || notAThing.contains(verb) }
+        if ["eu", "i"].contains(next), let verb = named.dropFirst().first {
+            if requesting.contains(verb) || notAThing.contains(verb) { return true }
+            if ["quero", "queria", "preciso", "want", "wanted", "need"].contains(verb) { return !opensWithAWish(Array(named)) }
+            return false
+        }
         return !cancelsSomethingElse(["cancela"] + named) && !opensWithAnOrder(Array(named))
     }
+
+    /// Strips leading "não" / "no" (including "não não," or "não, não,") when followed by punctuation,
+    /// so a correction before a stop stays a stop while "não cancela" and "não para de tocar" stay negated verbs.
+    private static func withoutLeadingNo(_ said: LiveSpeechTokens, after start: Int = 0) -> String? {
+        var index = start
+        while index < said.tokens.count, ["nao", "no"].contains(said.tokens[index].word) {
+            guard let end = said.tokens[index...].firstIndex(where: { !["nao", "no"].contains($0.word) }),
+                  said.tokens[end - 1].punctuationAfter else { return nil }
+            index = end
+        }
+        return index == start ? nil : said.text(from: index)
+    }
+
     private static let requesting: Set<String> = ["pedi", "falei", "disse", "mandei", "mudei", "desisti", "asked", "said", "told", "changed", "made"]
     private static let takingBack: Set<String> = [
         "cancela", "cancele", "cancelar", "cancel", "interrompe", "interrompa", "interromper", "interrupt", "aborta", "aborte", "abortar", "abort", "halt",
@@ -144,9 +164,64 @@ public enum StopPhrases: Sendable {
         "on", "up", "a", "just", "sec", "second", "minute", "moment", "bit", "little", "now", "there",
     ]
 
+    /// Whether `words` are a cancel prefix before a pause that can be followed by a new wish ("Cancela, eu queria o Safari").
+    /// Only cancel verbs count, never "para/pare/stop".
+    static func isWorkStopPrefix(_ words: [String]) -> Bool {
+        guard let first = words.first, cancelPrefixes.contains(first) else { return false }
+        let prefixTail: Set<String> = ["isso", "isto", "tudo", "ai", "aqui", "agora", "ja", "it", "that", "this", "everything", "now", "please", "por", "favor"]
+        return words.dropFirst().allSatisfy(prefixTail.contains)
+    }
+
+    private static let cancelPrefixes: Set<String> = ["cancela", "cancele", "cancelar", "cancel"]
+    private static let appNamesForWish: Set<String> = Set(FastPathConfig.defaultAppAliases.keys)
+        .union(FastPathConfig.windowsAppAliases.keys)
+        .union([
+            "notas", "notes", "mapas", "maps", "calendario", "calendar", "lembretes", "reminders",
+            "fotos", "photos", "musica", "music", "mensagens", "messages", "arquivos", "files",
+            "navegador", "browser", "email", "e-mail", "chrome", "edge", "firefox", "brave",
+            "slack", "discord", "telegram", "notion", "figma", "vscode", "code", "whatsapp", "safari", "spotify",
+        ])
+    private static let appActionVerbs: Set<String> = [
+        "abrir", "abre", "fechar", "fecha", "ver", "mostrar", "mostra", "tocar", "toca", "pausar", "pausa",
+        "rolar", "rola", "escrever", "escreve", "digitar", "digita", "anotar", "anota", "ler", "resumir",
+        "traduzir", "procurar", "buscar", "pesquisar", "criar", "apagar", "enviar", "mandar", "copiar",
+        "colar", "salvar", "imprimir", "clicar", "arrastar", "mudar", "aumentar", "diminuir",
+        "open", "close", "see", "show", "play", "pause", "scroll", "write", "type", "note", "read",
+        "summarize", "translate", "search", "find", "create", "delete", "send", "copy", "paste",
+        "save", "print", "click", "drag", "change", "increase", "decrease",
+    ]
+
+    /// Whether `words` after a cancel comma open a positive wish for something the app does ("eu queria o Safari", "I want to open Notes").
+    /// Household wishes ("eu queria ir embora", "quero um café", "I want to go home") and refusals return false.
+    static func opensWithAWish(_ words: [String]) -> Bool {
+        let openings: [[String]] = [
+            ["eu", "quero"], ["eu", "queria"], ["eu", "preciso"], ["eu", "gostaria", "de"], ["quero"], ["queria"], ["preciso"], ["gostaria", "de"],
+            ["i", "want"], ["i", "wanted"], ["i'd", "like"], ["i", "would", "like"], ["i", "need"],
+        ]
+        guard let opening = openings.first(where: { words.starts(with: $0) }) else { return false }
+        var rest = words.dropFirst(opening.count)
+        guard let first = rest.first else { return false }
+        if first == "to" {
+            rest = rest.dropFirst()
+            return rest.first.map(appActionVerbs.contains) == true
+        }
+        if appActionVerbs.contains(first) { return true }
+        let leadWords: Set<String> = ["o", "a", "os", "as", "the", "my", "meu", "minha", "app", "aplicativo", "programa"]
+        let named = rest.drop(while: leadWords.contains)
+        guard !named.isEmpty else { return false }
+        let politeTail: Set<String> = ["agora", "por", "favor", "now", "please"]
+        return (1...min(named.count, 3)).contains { len in
+            appNamesForWish.contains(named.prefix(len).joined(separator: " "))
+                && named.dropFirst(len).allSatisfy(politeTail.contains)
+        }
+    }
+
     /// Whether `text` only stops, however politely: "chega", "cancela isso", "can you stop, please". With nothing running there is
     /// nothing to stop, and no model is asked about it. "Pode cancelar esse" and "chega mais pra cá" say something else too.
     public static func onlyStops(_ text: String) -> Bool {
+        if let rest = withoutLeadingNo(LiveSpeechTokens(text)) {
+            return onlyStops(rest)
+        }
         let words = TextNormalizer.words(TextNormalizer.normalize(text)).map { recognizerSpellings[$0] ?? $0 }
         if isStopSaidAlone(words) || FastPathConfig.defaultStopPhrases.contains(words.joined(separator: " ")) { return true }
         let said = words.filter { stopVerbs.contains($0) || !(asking.contains($0) || insisting.contains($0) || misheardStopTail.contains($0)) }
@@ -495,6 +570,10 @@ public enum StopPhrases: Sendable {
         // "Já chega, para a música", "enough, I got it".
         if lengthOfEnough(words) != nil { return isAtWork || !isRequestAtRest(normalized: joined, config: config, isQuestion: isQuestion) }
         let tail = words.joined(separator: " ")
+
+        // "para aí que o telefone está tocando", "para, o telefone tá tocando", "stop, the phone is ringing":
+        // with a request running, stopping the app comes first; at rest, it pauses what is playing.
+        if MediaCommands.pausesForThePhone(words) { return isAtWork }
 
         // "para" as preposition: followed by pronoun/article+name it is not
         // the verb, except when it is the whole utterance or precedes a verb.

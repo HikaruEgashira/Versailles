@@ -86,6 +86,10 @@ public protocol MenuCommandPressing: Sendable {
     /// Whether that ends as the item of the menu does for `app`, so that it comes first: it is the faster of the two.
     func movesWindowsFirst(of app: AppRef) async -> Bool
 
+    /// Whether `app` has a window of its own now: nil when the platform cannot tell, false for one running with none (a program in the tray,
+    /// a Mac app closed to the Dock). One with no window gets one before a place is tried (`ActionExecutor`), and the router leaves the place
+    /// for the loop instead of pressing a menu that has no window to act on.
+    func hasWindow(of app: AppRef) async -> Bool?
     /// Why the last window placement failed, when the system can tell. Nil when it went, when nobody knows, and `.taken` when the person
     /// took the window in the hand: that is not a failure to tell of (`WindowPlace.place`).
     func lastPlacementFailure() async -> WindowPlacementFailure?
@@ -111,6 +115,8 @@ extension MenuCommandPressing {
     public func forgetWindows() async {}
 
     public func movesWindowsFirst(of app: AppRef) async -> Bool { false }
+
+    public func hasWindow(of app: AppRef) async -> Bool? { nil }
 
     public func lastPlacementFailure() async -> WindowPlacementFailure? { nil }
 }

@@ -156,4 +156,12 @@ struct WindowsWordsTests {
         #expect(message.contains("Windows"), "\(message)")
         #expect(MacWords.found(in: message).isEmpty, "\(message)")
     }
+
+    @Test("A program that opens with no window is said in one sentence, with no Mac word", arguments: [["pt-BR"], ["en-US"], ["pt-BR", "en-US"]])
+    func aProgramWithNoWindow(languages: [String]) throws {
+        let reason = ApplicationOpenFailure.noWindowReason("Ardia")
+        let message = try #require(ApplicationOpenFailure.userMessage(appName: "Ardia", reason: reason, preferredLanguages: languages))
+        #expect(MacWords.found(in: message).isEmpty, "\(message)")
+        #expect(languages.first == "pt-BR" ? message == "O Ardia está aberto, mas não abriu uma janela." : message == "Ardia is open, but it didn't open a window.")
+    }
 }

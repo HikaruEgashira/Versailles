@@ -38,6 +38,8 @@ public struct StepSurroundings: Sendable, Hashable {
     /// What a button that deletes, ends, accepts or cancels does it to (`ConfirmationQuestion.actsOnAnItem`): the event of the popover, the card
     /// or the row around it, what is selected. Nil when it may be another. Only drawn: it is never said nor kept.
     public var itemActedOn: SelectedItems?
+    /// Where a drag ends, when known. Only chooses the words of the question.
+    public var dragDestination: ScreenElement?
 
     public init() {}
 

@@ -4,7 +4,7 @@ Versailles is free and open source — nothing that exists today will be locked 
 
 The Windows installer **does not have a paid certificate** (the paid digital signature that confirms to Windows who published the app). Because of that, your browser and Windows show warnings before letting the installer open. This is normal and expected — it does not mean the file contains a virus.
 
-Follow the steps below only if you downloaded the installer straight from the [official Versailles releases page](https://github.com/graseeel/Versailles/releases).
+Follow the steps below only if you downloaded the installer straight from the [official Versailles releases page](https://github.com/Grasel-Labs/Versailles/releases).
 
 **What it takes:** Windows 10 version 1709 or later, or Windows 11, on a PC with a 64-bit Intel or AMD processor. With an ARM processor, it needs Windows 11. On a PC that cannot run it, the installer says so and installs nothing.
 
@@ -67,7 +67,7 @@ On some newer Windows 11 PCs, a feature called **Smart App Control** comes turne
 - there is **no "Run anyway" button**;
 - there is **no way** to allow just one app through.
 
-If this happens on your PC, **do not turn off your antivirus or Windows protection**. On that PC Versailles cannot be installed yet, and we want to hear about it: open a report at [github.com/graseeel/Versailles/issues](https://github.com/graseeel/Versailles/issues).
+If this happens on your PC, **do not turn off your antivirus or Windows protection**. On that PC Versailles cannot be installed yet, and we want to hear about it: open a report at [github.com/Grasel-Labs/Versailles/issues](https://github.com/Grasel-Labs/Versailles/issues).
 
 ---
 

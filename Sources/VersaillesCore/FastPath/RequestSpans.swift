@@ -110,6 +110,11 @@ package struct RequestSpans: Sendable {
                     if gap.contains(where: ".!?…".contains), gap.last?.isWhitespace == true { keyVerb = verb }
                 }
             }
+            // "Digita ls e dá Enter": a connector and the verb of the key end the dictation, and the key is the last thing said (before
+            // any courtesy).
+            if keyVerb == nil, let original, let verb = self.keyVerbAfterConnector(words, original: original) {
+                keyVerb = verb
+            }
             // "Write hello and save": a separate imperative can follow the text, outside quotes.
             let next = words.indices.dropFirst(2).first { index in
                 guard CompoundRequest.connectors.contains(words[index]), !holds(index) else { return false }
@@ -119,6 +124,52 @@ package struct RequestSpans: Sendable {
             }
             ranges.append(1..<(next ?? keyVerb ?? words.count))
         }
+    }
+
+    /// Where the verb of a key said right after the dictation with a connector begins: "Digita ls e dá Enter", "digita ls e aperta enter",
+    /// "type ls and press enter". Only when the key is the last thing said, before any courtesy: "digita ls e dá para todos" is text.
+    private func keyVerbAfterConnector(_ words: [String], original: String) -> Int? {
+        let said = Courtesy.without(original, isWhole: true).trimmingCharacters(in: .whitespacesAndNewlines)
+        let tokens = LiveSpeechTokens(said), heard = tokens.words
+        guard heard.count > 2, heard.count == words.count else { return nil }
+        // Between quotes what looks like a key is the text.
+        guard !holds(heard.count - 1), !holds(heard.count - 2) else { return nil }
+        // The key is the last word before the courtesy: "e dá enter", "e aperta o enter", "and press the enter key".
+        var at = heard.count - 1
+        if ["key", "tecla"].contains(heard[at]) { at -= 1 }
+        guard at > 0, Self.keyNames.contains(heard[at]), let verbIndex = heard.lastIndex(where: Self.keyVerbs.contains),
+              verbIndex > 1, verbIndex < at else { return nil }
+        // Between the verb and the key only its article: "dá o enter", "aperta um enter".
+        guard heard[(verbIndex + 1)..<at].allSatisfy({ ["o", "a", "um", "uma", "the", "key", "tecla"].contains($0) }),
+              CompoundRequest.connectors.contains(heard[verbIndex - 1]), !holds(verbIndex) else { return nil }
+        // The same words, in the same order, at the end of what was said.
+        guard words.count - verbIndex <= 3 else { return nil }
+        return verbIndex
+    }
+
+    /// Whether `words` end with a key joined to what comes before by a connector: "digita ls e aperta enter", "type ls and press enter".
+    static func keyAfterConnector(_ words: [String]) -> Bool {
+        guard words.count > 3, let at = keyNameIndex(in: words) else { return false }
+        // The key is the last word, or the last before "key"/"tecla"; the verb before it is one of the key's, and before that a connector.
+        let verb = keyVerbIndex(in: words, before: at)
+        return verb.map { $0 > 1 && CompoundRequest.connectors.contains(words[$0 - 1]) } == true
+    }
+    private static let keyVerbs: Set<String> = ["da", "de", "aperta", "aperte", "pressiona", "pressione", "press", "hit", "tecla"]
+    private static let keyNames: Set<String> = ["enter", "return", "tab", "esc", "escape"]
+
+    private static func keyNameIndex(in words: [String]) -> Int? {
+        var at = words.count - 1
+        if ["key", "tecla"].contains(words[at]) { at -= 1 }
+        guard at > 0, keyNames.contains(words[at]) else { return nil }
+        return at
+    }
+
+    /// Where the verb before the key is, with only the key's article between them: "aperta enter", "dá o enter", "press the enter".
+    private static func keyVerbIndex(in words: [String], before at: Int) -> Int? {
+        let articles: Set<String> = ["o", "a", "um", "uma", "the"]
+        var index = at - 1
+        while index > 0, articles.contains(words[index]) { index -= 1 }
+        return keyVerbs.contains(words[index]) ? index : nil
     }
 
     /// Pair delimiters before marking anything. A contraction such as "don't" neither opens nor closes a pair.

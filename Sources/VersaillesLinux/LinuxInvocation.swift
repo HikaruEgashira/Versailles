@@ -4,7 +4,7 @@ import VersaillesPlatform
 import VersaillesRuntime
 
 /// How the field of the bar is. Never what is written in it.
-enum InvocationField: String, Sendable {
+enum InvocationField: String, Decodable, Sendable {
     /// Nothing in it, with the keyboard.
     case blank
     /// Typed into, and there is still nothing to read in it.
@@ -32,6 +32,8 @@ final class LinuxInvocation: Sendable {
         /// Whoever counts how long the microphone waits.
         var hears: (@Sendable (VoiceEvent) -> Void)?
         var clickedElsewhere: (@Sendable () -> Void)?
+        /// Tells the person that a request was in the way of what they said.
+        var missedWords: (@Sendable () -> Void)?
         /// Ends the answer being said, before the session that asked goes.
         var settlesTheAnswer: (@Sendable () async -> Void)?
     }
@@ -88,6 +90,8 @@ extension WindowsSessionAssembly {
 
     func hearsForTheBar(_ heard: @escaping @Sendable (VoiceEvent) -> Void) { invocation.withLock { $0.hears = heard } }
     func whenClickedElsewhere(_ clicked: @escaping @Sendable () -> Void) { invocation.withLock { $0.clickedElsewhere = clicked } }
+    func whenWordsAreMissed(_ tell: @escaping @Sendable () -> Void) { invocation.withLock { $0.missedWords = tell } }
+    func missedWords() { invocation.withLock { $0.missedWords }?() }
     func settlesTheAnswer(_ settle: @escaping @Sendable () async -> Void) { invocation.withLock { $0.settlesTheAnswer = settle } }
     func answerSettles() async { await invocation.withLock { $0.settlesTheAnswer }?() }
 

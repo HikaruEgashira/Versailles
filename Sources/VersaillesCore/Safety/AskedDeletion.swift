@@ -9,6 +9,11 @@ public enum AskedDeletion {
         RequestIntent(requestText).asksToDeleteText(besides: listed)
     }
 
+    /// The full stop that closes the text: "apaga o ponto", "apaga o ponto final", "delete the period", "delete the full stop".
+    public static func isOfTheStop(_ requestText: String?) -> Bool {
+        RequestIntent(requestText).asksToDeleteTheStop
+    }
+
     /// A thing that is kept on its own, and so never the text of a field: "apaga a nota Compras", "delete this email", one of `listed`.
     public static func isOfAnItem(_ requestText: String?, among listed: [String]) -> Bool {
         RequestIntent(requestText).asksToDeleteAnItem(among: listed)

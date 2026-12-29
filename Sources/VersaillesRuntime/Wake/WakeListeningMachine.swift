@@ -23,9 +23,11 @@ public struct WakeTimings: Hashable, Sendable {
     public var verifyWindow: Duration
     /// The longest request captured after the phrase before it is sent as is.
     public var captureLimit: Duration
-    /// After the end of speech, how long to wait for the recognizer's final text before using
-    /// the last partial.
+    /// After the end of speech, how long to wait for the recognizer's final text when nothing is left to read.
     public var finalDrain: Duration
+    /// While the recognizer still reads the sentence (or its final text is on its way), how long to wait after the end of speech
+    /// before acting on a complete known order or asking the person to repeat. Extended by any audio buffered while loading.
+    public var readingLimit: Duration
     /// After the name, or in the open window, the text stopped growing for this long: the utterance is over, whatever the
     /// sound around does. Apple's recognizer writes in blocks of about a second (measured: 0.91 to 1.01 s between two
     /// while somebody speaks without a stop), so less than this would cut a sentence in the middle.
@@ -46,6 +48,7 @@ public struct WakeTimings: Hashable, Sendable {
         verifyWindow: Duration = .seconds(3),
         captureLimit: Duration = .seconds(15),
         finalDrain: Duration = .milliseconds(800),
+        readingLimit: Duration = .seconds(5),
         stillText: Duration = .milliseconds(1_300),
         midSentence: Duration = .milliseconds(1_200),
         riseWindow: Duration = .milliseconds(2_500),
@@ -57,6 +60,7 @@ public struct WakeTimings: Hashable, Sendable {
         self.verifyWindow = verifyWindow
         self.captureLimit = captureLimit
         self.finalDrain = finalDrain
+        self.readingLimit = readingLimit
         self.stillText = stillText
         self.midSentence = midSentence
         self.riseWindow = riseWindow
@@ -115,8 +119,8 @@ public struct WakeActivation: Hashable, Sendable {
     public var isByTheSound = false
     /// How much its sound is that of the name.
     public var nameScore: Float = 0
-    /// Somebody called, and no recognizer wrote what they asked (`SecondHearing.isACallMisheard`): the pill that was showing asks
-    /// for it once more.
+    /// Somebody called, and no recognizer wrote what they asked (`SecondHearing.isACallMisheard`), or none finished in time:
+    /// the pill asks for it once more.
     public var isNotUnderstood = false
     /// When the voice of ``isByTheSound`` began, on the clock of `AudioChunk.hostTimeNanos`, as ``wordTimes``.
     public var voiceBegan: UInt64?
@@ -291,6 +295,8 @@ public struct WakeListeningMachine: Sendable {
         var shown: WakeActivation?
         var tookBack = false
         var prepared: Bool { shown != nil }
+        /// Audio that waited while the voice model loaded before reaching this session, capped when extending `readingLimit`.
+        var heldAudio: Duration = .zero
         var drainingSince: ContinuousClock.Instant?
         /// Heard a second time, because what was written stopped in the middle of a sentence: those words, and since when
         /// the rest of them is waited for. Nil again once the person goes on.
@@ -365,6 +371,12 @@ public struct WakeListeningMachine: Sendable {
     private let mayRunAlready: (@Sendable (String, [String]) -> String?)?
     /// Whether this computer is known to have been quiet since the voice began.
     var isKnownToBeQuiet = false
+    /// The recognizer was asked for the end of the sentence and has not read it all, or its final text is already on its way.
+    private var isStillReading = false
+    private var isFinalHere = false
+    private var readAt: ContinuousClock.Instant?
+    /// Age of buffered audio seen just before recognition began, transferred into `Recognition.heldAudio`.
+    private var pendingHeldAudio: Duration = .zero
     /// The call that ran at the last pause and all that was written of it, while the person may still go on with its sentence.
     private var ranAtAPause: (call: WakeActivation, text: String)?
     private let clock: any WakeClock
@@ -453,6 +465,38 @@ public struct WakeListeningMachine: Sendable {
         phase = .resting
         rest = .dormant
         return [.startListening]
+    }
+
+    mutating func readingBegan() { (isStillReading, readAt, isFinalHere) = (true, nil, false) }
+    mutating func readingEnded() { (isStillReading, readAt) = (false, clock.now) }
+    /// The recognizer that was reading is gone, and the audio that waited for its reading is not owed to the next one.
+    mutating func readingForgotten() {
+        (isStillReading, readAt, isFinalHere) = (false, nil, false)
+        pendingHeldAudio = .zero
+    }
+    /// The recognizer's final text arrived and is being handed over: ticks must not drop it meanwhile.
+    mutating func finalArrived() { isFinalHere = true }
+
+    /// Records how long the utterance's audio waited before being delivered (for example while a model loaded).
+    mutating func noteHeldAudio(_ duration: Duration) {
+        let clamped = min(max(duration, .zero), .seconds(30))
+        if case .recognizing(var recognition) = phase {
+            recognition.heldAudio = max(recognition.heldAudio, clamped)
+            phase = .recognizing(recognition)
+        } else {
+            pendingHeldAudio = max(pendingHeldAudio, clamped)
+        }
+    }
+
+    var isReadingNow: Bool { isStillReading || isFinalHere }
+
+    var readingWaitLimit: Duration {
+        guard case .recognizing(let recognition) = phase else { return timings.readingLimit }
+        return effectiveReadingLimit(of: recognition)
+    }
+
+    private func effectiveReadingLimit(of recognition: Recognition) -> Duration {
+        timings.readingLimit + recognition.heldAudio
     }
 
     public mutating func handle(_ event: WakeEvent) -> [WakeEffect] {
@@ -716,6 +760,8 @@ public struct WakeListeningMachine: Sendable {
         var inFollowUp = ranAtAPause != nil
         if case .followUp = rest { inFollowUp = true }
         var recognition = Recognition(startedAt: clock.now, inFollowUp: inFollowUp, wasRise: rise != nil, asksTheSound: asksTheSound)
+        recognition.heldAudio = pendingHeldAudio
+        pendingHeldAudio = .zero
         if let ran = ranAtAPause { (recognition.restOf, recognition.lastText, recognition.isBehind) = (ran.call, ran.text, true) }
         ranAtAPause = nil
         phase = .recognizing(recognition)
@@ -768,7 +814,7 @@ public struct WakeListeningMachine: Sendable {
         switch phase {
         case .ignoring:
             changedBy = .silence
-            phase = .resting
+            enterRest()
             return closeExpiredWindow()
         case .recognizing(var recognition):
             guard recognition.drainingSince == nil else { return [] }
@@ -1152,6 +1198,12 @@ public struct WakeListeningMachine: Sendable {
         return refusals
     }
 
+    /// Back at rest, the audio that waited for a reading is not owed to the next one: it would stretch that wait.
+    private mutating func enterRest() {
+        phase = .resting
+        pendingHeldAudio = .zero
+    }
+
     /// Stops the recognizer for an utterance that is not a call while the voice goes on.
     private mutating func abandon(_ recognition: Recognition, by reason: WakeChangeReason) -> [WakeEffect] {
         changedBy = reason
@@ -1166,10 +1218,58 @@ public struct WakeListeningMachine: Sendable {
         if voiceActive {
             phase = .ignoring
         } else {
-            phase = .resting
+            enterRest()
             effects += closeExpiredWindow()
         }
         return effects
+    }
+
+    /// At `readingLimit`, still run a complete known order or bare stop; otherwise ask the person to repeat when called.
+    private mutating func readingTimedOut(_ recognition: Recognition) -> [WakeEffect] {
+        guard recognition.ran.isEmpty else { return abandon(recognition, by: .failure) }
+        // A call begun before a pause, or a request made at one, and no word written since: the rest is noise, and nothing is asked
+        // (as in `main`). Words written after it are not answered yet, so the person is told then.
+        if recognition.isBehind, wasCalled(recognition) { return abandon(recognition, by: .failure) }
+        guard !recognition.isBehind, recognition.restOf == nil else { return giveUp(recognition) }
+        let known = recognition.unfinished ?? ""
+        let text = WakeText.tokens(in: recognition.lastText).count < WakeText.tokens(in: known).count ? known : recognition.lastText
+        if recognition.inFollowUp {
+            let request = detector.removingLeadingPhrase(from: text)
+            var phrase: String?
+            if case .match(let heard, _) = detector.evaluate(text, isFinal: true) { phrase = heard }
+            if !request.isEmpty, StopPhrases.stopsTheAssistant(request) || mayRunAtAPause?(request, phrase != nil) == true {
+                changedBy = .failure
+                var call = WakeActivation(source: .followUp, phrase: phrase, request: request)
+                call.wasTakenBack = recognition.tookBack
+                return openApp(call)
+            }
+        } else if case .match(let phrase, let request?) = detector.evaluate(text, isFinal: true),
+                  !request.isEmpty,
+                  StopPhrases.stopsTheAssistant(request) || mayRunAtAPause?(request, true) == true {
+            changedBy = .failure
+            var call = WakeActivation(source: .wakePhrase, phrase: phrase, request: request)
+            call.wasTakenBack = recognition.tookBack
+            return openApp(call)
+        }
+        return giveUp(recognition)
+    }
+
+    /// Whether the person already called: a name or a request began, in the open window, or by the sound.
+    private func wasCalled(_ recognition: Recognition) -> Bool {
+        recognition.shown != nil || recognition.heardPhrase || recognition.restOf != nil
+            || recognition.inFollowUp && recognition.hasWords || hasTheNameInTheSound(recognition)
+    }
+
+    /// The sentence was not read within ``WakeTimings/readingLimit``. Whoever called is told to repeat it; silence stays silent.
+    private mutating func giveUp(_ recognition: Recognition) -> [WakeEffect] {
+        guard recognition.ran.isEmpty else { return abandon(recognition, by: .failure) }
+        guard wasCalled(recognition) else { return refuse(recognition, by: .failure) }
+        changedBy = .failure
+        var call = WakeActivation(source: recognition.restOf?.source ?? (recognition.inFollowUp ? .followUp : .wakePhrase),
+                                  phrase: recognition.shown?.phrase ?? recognition.restOf?.phrase, request: nil)
+        call.isNotUnderstood = true
+        call.wasTakenBack = recognition.tookBack
+        return openApp(call)
     }
 
     private mutating func recognizerFailed() -> [WakeEffect] {
@@ -1256,7 +1356,7 @@ public struct WakeListeningMachine: Sendable {
                 phase = .disabled
                 return nil
             }
-            phase = .resting
+            enterRest()
             return [.startListening]
         // What is being said now goes on, and it began with no window.
         case .resting, .ignoring: return wasTyped ? [] : nil
@@ -1278,7 +1378,7 @@ public struct WakeListeningMachine: Sendable {
             var effects: [WakeEffect] = [.cancelRecognizer]
             if recognition.prepared { effects.append(.dismissPreparedVoiceMode) }
             effects.append(.followUpClosed)
-            phase = voiceActive ? .ignoring : .resting
+            if voiceActive { phase = .ignoring } else { enterRest() }
             return effects
         case .disabled, .busy:
             return []
@@ -1290,6 +1390,13 @@ public struct WakeListeningMachine: Sendable {
         switch phase {
         case .recognizing(let recognition):
             if let since = recognition.drainingSince {
+                // While the recognizer still reads (or its final is already being handed over), wait up to `readingLimit`
+                // plus any held audio so a busy computer does not drop the request at `finalDrain`.
+                if isStillReading || isFinalHere {
+                    return now - since >= effectiveReadingLimit(of: recognition) ? readingTimedOut(recognition) : []
+                }
+                // Read only after the usual wait: what it wrote last may still be on its way here.
+                if let readAt, readAt - since >= timings.finalDrain, now - readAt < timings.finalDrain { return [] }
                 // Of a sentence that went on only the start is known, and half a request is another request.
                 if recognition.isBehind { return now - since >= timings.finalDrain * 2 ? abandon(recognition, by: .failure) : [] }
                 return now - since >= timings.finalDrain ? conclude(recognition) : []

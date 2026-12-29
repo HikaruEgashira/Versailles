@@ -138,24 +138,28 @@ actor CountingHands: StepExecutor {
 /// The app's own session and what the extension tells of the keys, with a microphone, a service and hands that are not there.
 @Suite("Holding the shortcut to talk", .timeLimit(.minutes(1))) struct HoldToTalkTests {
     /// Stays in the middle of the reply without ever sending a sample to the speakers.
-    private final class SilentReading: TextToSpeechProvider {
+    final class SilentReading: TextToSpeechProvider {
         let id = ProviderID(rawValue: "silent"), kind = ProviderKind.textToSpeech, displayName = "silent"
         let capabilities: Set<Capability> = [.textToSpeech]
         let reply = AsyncThrowingStream<AudioChunk, Error>.makeStream()
         func synthesize(_ text: String, voice: String?, locale: String) -> AsyncThrowingStream<AudioChunk, Error> { reply.stream }
     }
 
-    private struct App {
-        let bench: Bench, assembly: WindowsSessionAssembly, transport = MockHTTPTransport(), hands = CountingHands(), host: LinuxUIHost, overlay = FakeOverlay()
+    struct App {
+        let bench: Bench, assembly: WindowsSessionAssembly, transport = MockHTTPTransport(), hands = CountingHands(), host: LinuxUIHost, overlay: FakeOverlay
         /// `keys`: of the services, which a session asks for as it is built.
         let gate = Gate(), keys = Gate(), microphone: SpokenMicrophone
         /// Far enough back that everything a test says was heard by now.
-        private let pressedAt = OSAllocatedUnfairLock(initialState: WindowsAudioInput.hostTimeNanos() - 5_000_000_000)
+        private let pressedAt: OSAllocatedUnfairLock<UInt64>
         var press: UInt64 { pressedAt.withLock { $0 } }
         /// For a press after a request that ended: what was heard until that end was of nobody.
         func pressesNow() { pressedAt.withLock { $0 = WindowsAudioInput.hostTimeNanos() } }
 
-        init(hears said: String, shell: GnomeShell = GnomeShell(), reading: SilentReading? = nil) async throws {
+        /// `ago`: how long before now the shortcut goes down. `allows`: what the person says to any question.
+        init(hears said: String, shell: GnomeShell = GnomeShell(), reading: SilentReading? = nil, ago: UInt64 = 5,
+             allows: Bool = true) async throws {
+            overlay = FakeOverlay(defaultConfirmationResponse: allows)
+            pressedAt = OSAllocatedUnfairLock(initialState: WindowsAudioInput.hostTimeNanos() - ago * 1_000_000_000)
             host = LinuxUIHost(shell: shell)
             var service = try #require(ProvidersConfiguration.presets(on: .linux).first { $0.type == .openAISpeech })
             (service.enabled, service.capabilities) = (true, [.speechToText, .audioInput])
@@ -180,10 +184,12 @@ actor CountingHands: StepExecutor {
         /// Half a second of voice, a pause longer than what ends a plain request, and the rest.
         func say() { say((0..<200).map { (50..<150).contains($0) ? 0 : 12_000 }) }
         /// From the press on, and then the silence of the room for as long as the microphone is open: a real one never stops giving sound.
-        func say(_ pieces: [Int16]) {
-            microphone.hear(pieces, from: press)
-            Task { [microphone, press] in
-                var next = press + UInt64(pieces.count) * 10_000_000
+        /// `ms`: from then on, and not from the press.
+        func say(_ pieces: [Int16], at ms: UInt64 = 0) {
+            let began = press + ms * 1_000_000
+            microphone.hear(pieces, from: began)
+            Task { [microphone] in
+                var next = began + UInt64(pieces.count) * 10_000_000
                 while microphone.isOpen {
                     microphone.hear([0], from: next)
                     next += 10_000_000

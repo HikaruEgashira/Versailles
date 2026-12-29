@@ -32,6 +32,7 @@ public enum OpenMicrophoneFilter {
         if asksToBeReminded(words) || SearchSites.isASearchOrder(words.joined(separator: " ")) { return true }
         let searchesSomewhere = SearchSites.searchesSomewhere(text)
         if !searchesSomewhere, SearchSites.isAStudy(text) { return false }
+        if isNonPriceVaiQuanto(words) { return false }
         let reading = StandaloneQuestion.reading(words.joined(separator: " ") + (text.hasSuffix("?") ? "?" : ""))
         if reading == .forTheAssistant { return true }
         let isDictation = dictating.contains(first)
@@ -241,9 +242,11 @@ public enum OpenMicrophoneFilter {
     public static func isForTheRoom(_ text: String, after subject: Subject) -> Bool {
         // "Avisa ela que eu já cheguei e vem jantar" is what to write, after a message.
         if callsBetweenCommas(text) || !(subject.isAMessage && passesOn(text)) && LongerSentence.goesOnWithSomebodyThere(text) { return true }
+        if isRequestFollowedByReason(text, after: subject) { return false }
         var words = CalledByName.words(text)
         while let first = words.first, words.count > 1, leadIns.contains(first) || ["nao", "no", "sim", "yes", "isso"].contains(first) { words.removeFirst() }
         guard let first = words.first else { return false }
+        if isVideoCallScreenQuestion(words) || isNonPriceVaiQuanto(words) { return true }
         if words.count == 1, vocatives.contains(first) || family.contains(first) { return true }
         if telling.contains(first) {
             let told = words.dropFirst().first { !["pra", "para", "pro", "com", "ao", "a", "o", "to"].contains($0) } ?? ""
@@ -268,7 +271,10 @@ public enum OpenMicrophoneFilter {
         if let next = words.dropFirst().first {
             if first == "go", ["get", "ask", "wash", "play", "outside", "upstairs", "downstairs", "home"].contains(next) { return true }
             if ["vai", "va"].contains(first), next == "buscar" || next.count > 2 && next.hasSuffix("r") && !CalledByName.imperatives.contains(next),
-               !["chover", "nevar", "ventar", "ter", "fazer"].contains(next) { return true }
+               !["chover", "nevar", "ventar", "ter", "fazer"].contains(next) {
+                if first == "vai", asksHowMuch(words) { return false }
+                return true
+            }
         }
         return ofTheBody.contains(first) || !bodyParts.isDisjoint(with: words) || zip(words, words.dropFirst()).contains { $0 == "com" && felt.contains($1) }
             || CommandGrammar.goesHome(words) || !subject.isTheHouse && namesTheHouse(words)
@@ -296,8 +302,11 @@ public enum OpenMicrophoneFilter {
             if word == "meia", before == "e" || index + 1 < words.count && words[index + 1] == "hora" { return false }
             if ["carro", "onibus", "car", "bus"].contains(word), ["de", "by"].contains(before) { return false }
             if meals.contains(word), !scheduling.isDisjoint(with: words[..<index]) { return false }
-            // "Move pro lixo", "drag it to the trash", but "leva o lixo".
-            if ["lixo", "trash"].contains(word) { return !(["no", "pro", "ao", "to"].contains(before) || before == "the" && index > 1 && ["in", "to"].contains(words[index - 2])) }
+            // "Move pro lixo", "drag it to the trash", "risca o do lixo", "cross off the trash one", but "leva o lixo".
+            if ["lixo", "trash"].contains(word) {
+                let isListed = listVerbs.contains(words[0])
+                return !isListed && !(["no", "pro", "ao", "to"].contains(before) || before == "the" && index > 1 && ["in", "to"].contains(words[index - 2]))
+            }
             return true
         }
     }
@@ -477,16 +486,149 @@ public enum OpenMicrophoneFilter {
     /// A "you" the order or the statement is said to. "você" also opens a polite request to the assistant ("você pode…"),
     /// and "que você acabou de fazer" is what the assistant did.
     private static func addressesSomebody(_ words: [String]) -> Bool {
-        words.indices.contains { index in
+        let aboutItself = asksAboutItself(words)
+        return words.indices.contains { index in
             let word = words[index], next = index + 1 < words.count ? words[index + 1] : ""
             if ["te", "contigo", "yourself", "you're", "you've", "you'll"].contains(word) { return true }
             if ["seu", "sua", "seus", "suas", "teu", "tua", "teus", "tuas", "your", "yours"].contains(word) { return !screenThings.contains(next) }
             guard ["voce", "vc", "ce", "tu", "voces", "you"].contains(word) else { return false }
+            if aboutItself { return false }
             if index <= 1, ["pode", "consegue", "poderia", "sabe", "podia"].contains(next) || (index == 1 && ["can", "could", "would", "will"].contains(words[0])) {
                 return !words.dropFirst(index + 1).contains(where: CalledByName.imperatives.contains)
             }
             return !["acabou", "fez", "escreveu", "abriu", "fechou", "mudou", "apagou", "did", "just", "wrote", "made", "changed"].contains(next)
         }
+    }
+
+    /// Questions addressed to the assistant about what it sees or whether it can stop ("você enxerga o que eu estou vendo?",
+    /// "e se eu quiser que você pare?"). Common video-call lines like "can you see my screen?" or "você vê a tela?" stay room talk.
+    private static func asksAboutItself(_ words: [String]) -> Bool {
+        guard house.isDisjoint(with: words), family.isDisjoint(with: words), outside.isDisjoint(with: words) else { return false }
+        var rest = words[...]
+        while let first = rest.first, ["e", "mas", "agora", "entao", "and", "but", "so", "now", "what"].contains(first) { rest = rest.dropFirst() }
+        // Hypothetical about stopping, cancelling or pausing the assistant itself.
+        let stopIfPrefixes: [[String]] = [
+            ["se", "eu", "quiser", "que", "voce"], ["se", "eu", "precisar", "que", "voce"], ["se", "quiser", "que", "voce"],
+            ["if", "i", "want", "you", "to"], ["if", "i", "need", "you", "to"],
+        ]
+        if let prefix = stopIfPrefixes.first(where: { rest.starts(with: $0) }) {
+            let tail = rest.dropFirst(prefix.count)
+            let stopActions: Set<String> = ["pare", "parar", "para", "cancela", "cancelar", "cancele", "pausa", "pausar", "espera", "esperar", "stop", "cancel", "pause", "wait"]
+            let softTail: Set<String> = ["agora", "ai", "now", "please", "por", "favor"]
+            if let verb = tail.first, stopActions.contains(verb), tail.dropFirst().allSatisfy(softTail.contains) { return true }
+        }
+        // Asking whether the assistant perceives what the user is seeing ("você enxerga …?", "can you see what I'm seeing?").
+        let softEnd: Set<String> = ["agora", "ai", "aqui", "now", "here"]
+        while let last = rest.last, softEnd.contains(last) { rest = rest.dropLast() }
+        var pt = rest
+        if let first = pt.first, ["voce", "vc", "ce", "tu"].contains(first) {
+            pt = pt.dropFirst()
+            if let aux = pt.first, ["consegue", "pode"].contains(aux) { pt = pt.dropFirst() }
+            if let verb = pt.first, ["enxerga", "enxergar"].contains(verb) {
+                let target = Array(pt.dropFirst())
+                if [["o", "que", "eu", "estou", "vendo"], ["o", "que", "eu", "to", "vendo"], ["o", "que", "estou", "vendo"], ["o", "que", "to", "vendo"],
+                    ["tela"], ["a", "tela"], ["minha", "tela"], ["a", "minha", "tela"], ["essa", "tela"], ["esta", "tela"]].contains(target) {
+                    return true
+                }
+            }
+        }
+        var en = rest
+        if [["can", "you"], ["could", "you"], ["do", "you"]].contains(where: { en.starts(with: $0) }) {
+            en = en.dropFirst(2)
+            if let verb = en.first, ["see", "read"].contains(verb) {
+                let target = Array(en.dropFirst())
+                if [["what", "i'm", "seeing"], ["what", "i", "am", "seeing"], ["what", "i", "see"]].contains(target) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// "Risca o do lixo, meu marido já levou" / "abre o Spotify, minha filha quer ouvir": a clear computer request followed by a comma
+    /// and a statement explaining why keeps being a request even when the reason mentions somebody at home. Household verbs stay room talk.
+    private static func isRequestFollowedByReason(_ text: String, after subject: Subject) -> Bool {
+        guard text.contains(",") || text.contains(";"), !text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") else { return false }
+        let clauses = LongerSentence.clauses(of: text)
+        guard clauses.count >= 2, let first = clauses.first, first.text.last.map({ ",;".contains($0) }) == true else { return false }
+        guard isComputerRequest(first.words), !isForTheRoom(first.text, after: subject) else { return false }
+        return clauses.dropFirst().allSatisfy { clause in
+            guard clause.words.count >= 3, !clause.isOfAQuestion, !clause.hasTheMark else { return false }
+            if let head = clause.words.first, telling.contains(head) || ofTheBody.contains(head) { return false }
+            return !LongerSentence.orders(clause.words) && !addressesSomebody(clause.words) && !speaksOfUs(clause.words)
+        }
+    }
+
+    private static let computerAppNames: Set<String> = Set(FastPathConfig.defaultAppAliases.keys)
+        .union(FastPathConfig.windowsAppAliases.keys)
+        .union([
+            "notas", "notes", "mapas", "maps", "calendario", "calendar", "lembretes", "reminders",
+            "fotos", "photos", "musica", "music", "mensagens", "messages", "arquivos", "files",
+            "navegador", "browser", "email", "e-mail", "chrome", "edge", "firefox", "brave",
+            "slack", "discord", "telegram", "notion", "figma", "vscode", "code", "whatsapp", "safari", "spotify",
+        ])
+
+    private static func isComputerRequest(_ words: [String]) -> Bool {
+        guard let first = words.first, words.count >= 2 else { return false }
+        if isListRequest(words) { return true }
+        if ["abre", "abra", "open", "launch", "fecha", "feche", "close"].contains(first) {
+            let named = words.dropFirst().drop { ["o", "a", "os", "as", "the", "my", "meu", "minha", "app", "aplicativo", "programa"].contains($0) }
+            return !named.isEmpty && (computerAppNames.contains(named.joined(separator: " ")) || named.contains(where: isOfAPage))
+        }
+        let directComputerVerbs: Set<String> = [
+            "toca", "toque", "play", "pausa", "pause", "muta", "mute",
+            "escreve", "escreva", "digita", "digite", "anota", "anote", "write", "type", "note", "jot",
+            "procura", "procure", "pesquisa", "pesquise", "search",
+        ]
+        return directComputerVerbs.contains(first)
+    }
+
+    private static let listVerbs: Set<String> = ["risca", "risque", "cross", "scratch"]
+    private static func isListRequest(_ words: [String]) -> Bool {
+        guard let first = words.first, words.count >= 2 else { return false }
+        if listVerbs.contains(first) {
+            if first == "cross" || first == "scratch" { return words.dropFirst().first == "off" && words.count >= 3 }
+            return ["o", "a", "os", "as", "esse", "essa", "este", "esta", "isso"].contains(words[1])
+        }
+        if ["marca", "marque", "desmarca", "desmarque"].contains(first) {
+            return ["o", "a", "os", "as", "esse", "essa", "este", "esta", "isso"].contains(words[1])
+        }
+        if first == "check" { return words.dropFirst().first == "off" && words.count >= 3 }
+        return first == "uncheck"
+    }
+
+    /// "Vai custar quanto": asking about price, not sending somebody.
+    static func asksHowMuch(_ words: [String]) -> Bool {
+        guard words.count >= 3, words[0] == "vai", words[1] == "custar",
+              ["quanto", "quanta", "quantos", "quantas"].contains(words.last ?? "") else { return false }
+        return house.isDisjoint(with: words) && family.isDisjoint(with: words)
+    }
+
+    /// "Vai demorar/ficar/sair/dar quanto?": only "custar" stays open without the name.
+    private static func isNonPriceVaiQuanto(_ words: [String]) -> Bool {
+        guard words.count >= 3, words[0] == "vai", ["demorar", "ficar", "sair", "dar"].contains(words[1]),
+              ["quanto", "quanta", "quantos", "quantas"].contains(words.last ?? "") else { return false }
+        return true
+    }
+
+    /// Common video-call check-ins ("can you see my screen?", "do you see my screen?", "você vê a tela?", "você consegue ver minha tela?"):
+    /// stay room talk when heard without the assistant's name.
+    private static func isVideoCallScreenQuestion(_ words: [String]) -> Bool {
+        let screens: [[String]] = [["tela"], ["a", "tela"], ["minha", "tela"], ["a", "minha", "tela"], ["essa", "tela"], ["esta", "tela"]]
+        var pt = words[...]
+        if let first = pt.first, ["voce", "vc", "ce", "tu"].contains(first) {
+            pt = pt.dropFirst()
+            if let aux = pt.first, ["consegue", "pode"].contains(aux) { pt = pt.dropFirst() }
+            if let verb = pt.first, ["ve", "ver"].contains(verb), screens.contains(Array(pt.dropFirst())) { return true }
+        }
+        var en = words[...]
+        if [["can", "you"], ["could", "you"], ["do", "you"]].contains(where: { en.starts(with: $0) }) {
+            en = en.dropFirst(2)
+            if en.first == "see", [["screen"], ["my", "screen"], ["the", "screen"], ["this", "screen"]].contains(Array(en.dropFirst())) {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - Words

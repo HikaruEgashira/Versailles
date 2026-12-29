@@ -67,8 +67,13 @@ extension FastPathEngine {
         case .openApplication:
             // The app comes to the front to be closed.
             if decision.actions.count == 2, case let .press(combo) = decision.actions[1] {
-                guard combo.key == "q", combo.modifiers == [.command] else { return false }
+                guard combo.isQuitCommand else { return false }
             } else if decision.actions.count > 1 { return false }
+        case let .press(combo) where combo.isCloseOrQuitCommand:
+            // When the named app was already in front, opening it was skipped; still require an app name in the words.
+            guard decision.actions.count == 1 else { return false }
+            let words = body(of: transcript).words
+            return words.indices.dropFirst().contains { grammar.applicationSaidToClose(Array(words[$0...]).joined(separator: " ")) != nil }
         case .openURL: guard decision.actions.count == 1 else { return false }
         default: return false
         }

@@ -44,7 +44,7 @@ public final class LinuxUIHost: @unchecked Sendable {
     }
     /// The keys of the shortcut as they move, for who holds them to talk (`WindowsHoldToTalk`).
     var onShortcut: (@Sendable (ShortcutPhase, UInt64) -> Void)?
-    /// How the field of the bar is, never what is written in it. The extension does not say yet.
+    /// How the field of the bar is, never what is written in it.
     var onInvocationField: (@Sendable (InvocationField) -> Void)?
     /// Nobody is while the screen is locked or the extension is off. Dark and not locked is neither.
     private var isPersonHere: Bool { lock.withLock { here } ?? shell.answersNow() }
@@ -112,7 +112,7 @@ public final class LinuxUIHost: @unchecked Sendable {
             switch message.event {
             case .window, .focus, .input, .takenBack: return false
             case let .presence(absence): (here, dark) = (absence == nil, absence == .dark)
-            case .action, .gesture, .mention: break
+            case .action, .gesture, .mention, .field: break
             }
             if action == nil { early.append(message) }
             return action != nil
@@ -135,9 +135,10 @@ public final class LinuxUIHost: @unchecked Sendable {
             if let phase = gesture.phase { act(.shortcut(phase, at: message.at)) }
         case let .presence(absence):
             // The extension took everything away meanwhile.
-            if absence == nil { attach() }
+            if absence == nil { attach() } else { onInvocationField?(.gone) }
             tellPresence()
         case let .mention(turn, text, caret): offerApplications(turn, text, caret)
+        case let .field(field): onInvocationField?(field)
         case .window, .focus, .input, .takenBack: break
         }
     }

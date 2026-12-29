@@ -102,6 +102,26 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
             return Self.reference(to: resolved, pid: window.pid)
         }
         let before = Set(applicationWindows().map { handleValue($0.handle) })
+        // A program that is running with no window of its own (one that lives in the tray, say) is asked for one as from the Start
+        // menu: the running one shows its window, or opens one. Without a window by the ceiling, the person is told so.
+        if let running = Self.runningProgram(of: resolved) {
+            do {
+                Self.letWhatOpensComeForward()
+                if resolved.storeID != nil || executableStem(ofPath: resolved.path).lowercased() == "systemsettings" {
+                    _ = try launch(resolved)
+                } else {
+                    try shellExecute(resolved.path)
+                }
+            } catch let VersaillesError.system(operation, code) {
+                throw VersaillesError.providerUnavailable(
+                    ApplicationOpenFailure.launchFailedReason(resolved.displayName, detail: "\(operation) \(code)"))
+            }
+            let shown = try Self.openedPID(
+                wasRunning: true, launched: running,
+                awaited: await Self.awaitWindow(of: resolved, launched: running, besides: before, timeout: Self.windowWaitTimeout(wasRunning: true)),
+                displayName: resolved.displayName)
+            return Self.reference(to: resolved, pid: shown)
+        }
         let pid: Int32
         do {
             pid = try launch(resolved)
@@ -109,7 +129,41 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
             throw VersaillesError.providerUnavailable(
                 ApplicationOpenFailure.launchFailedReason(resolved.displayName, detail: "\(operation) \(code)"))
         }
-        return Self.reference(to: resolved, pid: await Self.awaitWindow(of: resolved, launched: pid, besides: before) ?? pid)
+        let shown = try Self.openedPID(
+            wasRunning: false, launched: pid,
+            awaited: await Self.awaitWindow(of: resolved, launched: pid, besides: before, timeout: Self.windowWaitTimeout(wasRunning: false)),
+            displayName: resolved.displayName)
+        return Self.reference(to: resolved, pid: shown)
+    }
+
+    /// Background processes (Edge, Discord, Teams, Steam) may take longer than 2 s to show a window after relaunch, so they get 5 s (as on Linux),
+    /// while newly launched programs keep the 2 s wait and still fall back to `launched`.
+    static func windowWaitTimeout(wasRunning: Bool) -> Duration { wasRunning ? .seconds(5) : .seconds(2) }
+
+    /// The process id to return from `open`: a newly launched program that is still starting after the ceiling falls back to `launched`
+    /// (the executor waits for its window), whereas one that was already running with no window fails with `noWindowReason`.
+    static func openedPID(wasRunning: Bool, launched: Int32, awaited: Int32?, displayName: String) throws -> Int32 {
+        if let awaited { return awaited }
+        if wasRunning { throw VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason(displayName)) }
+        return launched
+    }
+
+    /// The process of `app` running now with no window open: one that lives in the tray, or has not shown one. Nil when it is not running,
+    /// or when it has a window (which `openWindow` already found and brought forward).
+    static func runningProgram(of app: ResolvedApplication) -> Int32? {
+        runningProgram(of: app, windows: applicationWindows(),
+                       programs: Dictionary(uniqueKeysWithValues: listedProcessIDs().compactMap { pid in
+                           processExecutablePath(pid: pid).map { (pid, $0) }
+                       }))
+    }
+
+    /// The same, over what was read: for the tests, where no program is launched.
+    static func runningProgram(of app: ResolvedApplication, windows: [WindowInfo], programs: [Int32: String]) -> Int32? {
+        let withAWindow = Set(windows.map(\.pid))
+        return programs.keys.sorted().first { pid in
+            guard !withAWindow.contains(pid), let path = programs[pid] else { return false }
+            return likeness(of: path, windowID: nil, to: app, id: app.storeID) > 0
+        }
     }
 
     /// A page of the Settings. Windows says nothing when it has no such page (Wi-Fi, on a computer without it): the window stays as it was.
@@ -139,7 +193,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         } catch let VersaillesError.system(operation, code) {
             throw failure("\(operation) \(code)")
         }
-        guard let pid = await Self.awaitWindow(of: settings, launched: 0, besides: []) else { throw failure("no window") }
+        guard let pid = await Self.awaitWindow(of: settings, launched: 0, besides: [], timeout: Self.windowWaitTimeout(wasRunning: false)) else { throw failure("no window") }
         return Self.reference(to: settings, pid: pid)
     }
 
@@ -778,26 +832,82 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
     ///
     /// Many programs end right away, after asking another process to open the window, and those of a terminal never have one of
     /// their own: the process with the window is the application.
-    private static func awaitWindow(of app: ResolvedApplication, launched: Int32, besides before: Set<Int>) async -> Int32? {
-        let started = ContinuousClock.now
-        var found: (window: WindowInfo, at: ContinuousClock.Instant)?
-        while !Task.isCancelled, ContinuousClock.now - started < .seconds(2) {
-            try? await Task.sleep(for: .milliseconds(30))
-            if found == nil {
-                let new = applicationWindows().filter { !before.contains(handleValue($0.handle)) }
-                let hasEnded = processExecutablePath(pid: launched) == nil
-                let window = new.first { $0.pid == launched } ?? openWindow(of: app)
-                    ?? new.first { $0.isForeground && (hasEnded || KnownApplications.isTerminal($0.appRef.bundleID)) }
-                found = window.map { ($0, .now) }
+    ///
+    /// Waited for by the WinEvent notification that a window was created or a program came to the front (`WindowsAccessibilityReader.changes`),
+    /// never by a fixed pause: the wait ends as soon as the window is there. `timeout` is only its ceiling.
+    private static func awaitWindow(of app: ResolvedApplication, launched: Int32, besides before: Set<Int>, timeout: Duration) async -> Int32? {
+        let reader = WindowsAccessibilityReader()
+        defer { withExtendedLifetime(reader) {} }
+        // Watch desktop-wide so a launcher, Store broker, or single-instance handoff wakes the wait even from another pid.
+        let changes = reader.changes(for: nil)
+        func settle(_ window: FoundWindow) async -> Int32 {
+            if foregroundWindow()?.pid != window.pid {
+                // It usually comes forward by itself, by the same event stream that told of the window.
+                _ = await WindowsFrontApplicationWaiter().waitUntilFront(window.appRef, timeout: .milliseconds(200))
+                if foregroundWindow()?.pid != window.pid, let handle = HWND(bitPattern: window.handleBits) {
+                    _ = await bringForward(handle)
+                }
             }
-            guard let found else { continue }
-            if let front = foregroundWindow(), front.pid == found.window.pid { break }
-            // It usually comes forward by itself.
-            if ContinuousClock.now - found.at > .milliseconds(200) {
-                _ = await bringForward(found.window.handle)
-                break
-            }
+            return window.pid
         }
-        return found?.window.pid
+        let first = await Self.awaitWindowEvent(
+            events: changes,
+            timeout: timeout,
+            matches: { $0.kind == .windowCreated || $0.kind == .applicationActivated || $0.kind == .focusChanged },
+            check: {
+                Self.matchedWindow(
+                    launched: launched,
+                    in: applicationWindows(),
+                    besides: before,
+                    hasEnded: Self.launcherHasEnded(pid: launched, executablePath: processExecutablePath(pid:)),
+                    openMatch: { openWindow(of: app) }
+                ).map { FoundWindow(handleBits: handleValue($0.handle), pid: $0.pid, appRef: $0.appRef) }
+            })
+        guard let first else { return nil }
+        return await settle(first)
+    }
+
+    private struct FoundWindow: Sendable {
+        var handleBits: Int
+        var pid: Int32
+        var appRef: AppRef
+    }
+
+    static func awaitWindowEvent<Event: Sendable, Found: Sendable>(
+        events: AsyncStream<Event>, timeout: Duration,
+        matches: @escaping @Sendable (Event) -> Bool,
+        check: @escaping @Sendable () -> Found?,
+        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    ) async -> Found? {
+        if let early = check() { return early }
+        let first = await withTaskGroup(of: Found?.self) { group in
+            group.addTask {
+                for await event in events {
+                    guard !Task.isCancelled else { break }
+                    guard matches(event) else { continue }
+                    if let window = check() { return window }
+                }
+                return nil
+            }
+            group.addTask {
+                await sleep(timeout)
+                return nil
+            }
+            let result = await group.next() ?? nil
+            group.cancelAll()
+            return result
+        }
+        return first ?? (Task.isCancelled ? nil : check())
+    }
+
+    /// Shortcuts launch with pid 0, whose executable path is nil, matching how `main` treated a launcher that already exited.
+    static func launcherHasEnded(pid: Int32, executablePath: (Int32) -> String?) -> Bool { executablePath(pid) == nil }
+
+    static func matchedWindow(
+        launched: Int32, in windows: [WindowInfo], besides before: Set<Int>, hasEnded: Bool, openMatch: () -> WindowInfo?
+    ) -> WindowInfo? {
+        let new = windows.filter { !before.contains(handleValue($0.handle)) }
+        return new.first { $0.pid == launched } ?? openMatch()
+            ?? new.first { $0.isForeground && (hasEnded || KnownApplications.isTerminal($0.appRef.bundleID)) }
     }
 }

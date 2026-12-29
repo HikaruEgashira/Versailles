@@ -559,6 +559,7 @@ actor FakeVoiceIO: VoiceIO {
     private let errorsContinuation: AsyncStream<VersaillesError>.Continuation
 
     private(set) var startListeningCount = 0
+    private var startListeningError: (any Error)?
     private(set) var stopListeningCount = 0
     private(set) var spokenTexts: [String] = []
     private(set) var stopSpeakingCount = 0
@@ -594,10 +595,27 @@ actor FakeVoiceIO: VoiceIO {
         errorsContinuation.yield(error)
     }
 
+    func setStartListeningError(_ error: (any Error)?) {
+        startListeningError = error
+    }
+
+    /// The next start parks on this latch until the test opens it, and then fails if `failing`: a microphone that takes its time, then gives up.
+    private var stallNextStart: (latch: LoopLatch, failing: Bool)?
+
+    func stallTheNextStart(on latch: LoopLatch, failing: Bool) {
+        stallNextStart = (latch, failing)
+    }
+
     func startListening(locale: String, format: AudioFormat) async throws {
         _ = locale
         _ = format
         startListeningCount += 1
+        if let stall = stallNextStart {
+            stallNextStart = nil
+            await stall.latch.enterAndWait()
+            if stall.failing { throw VersaillesError.providerUnavailable("no mic") }
+        }
+        if let startListeningError { throw startListeningError }
     }
 
     func stopListening() async {

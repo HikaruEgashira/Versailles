@@ -15,8 +15,10 @@ public final class WindowsInvocation: @unchecked Sendable {
         var answerWaits = false
         /// The shortcut is down for an answer, which waits for the one before it.
         var answerStandsBy = false
-        /// An answer came after the question's time: said once nothing is going on.
-        var tellsItExpired = false
+        /// What was said could not be taken, and why: said once nothing is going on.
+        var toldAtRest: String?
+        /// Something said before a question, or over a request, was not heard. Whatever comes meanwhile, it is told at rest too.
+        var missedWords = false
     }
 
     private let host: WindowsUIHost
@@ -46,10 +48,13 @@ public final class WindowsInvocation: @unchecked Sendable {
         assembly.hearsForTheBar { [unused] in unused.hears($0) }
         assembly.whenClickedElsewhere { [weak self] in self?.clickedElsewhere() }
         assembly.settlesTheAnswer { [weak self] in await self?.settleAnswer() }
+        assembly.whenWordsAreMissed { [weak self] in self?.missedWords() }
         host.onInvocationField = { [weak self] in self?.fieldChanged($0) }
         let followed = host.followShortcut(for: assembly, situation: { [weak self] in
             guard let there = self?.situation(isTaken: isTaken()) else { return .init(canHold: false) }
             if there.isTaken, assembly.testsTheName { assembly.shortcutInTheNameTest() }
+            // The press may come before the question is told of.
+            if there.canAnswer { self?.stopsWaiting() }
             return there
         }, act: { [weak self] in self?.act($0) }, defaults: hints)
         hold.withLock { $0 = followed }
@@ -115,7 +120,14 @@ public final class WindowsInvocation: @unchecked Sendable {
             limits?.pressed()
             host.showInvocation(focusVoice: true)
             onShortcut { [self] in
-                if await assembly.listenForTheBar(held: true) { keys?.opened() } else { keys?.closed() }
+                guard let keys else { return }
+                let listens = await assembly.listenForTheBar(held: true, inTurn: {
+                    if await keys.waits(for: $0) { return true }
+                    // Still said, and there is no waiting for its turn: the request asks something, or it was too long.
+                    if keys.isSpeaking { self.missedWords() }
+                    return false
+                })
+                if listens { keys.opened() } else { keys.closed() }
             }
         case .end(.talk):
             // Before the next press, which may come at once.
@@ -131,7 +143,7 @@ public final class WindowsInvocation: @unchecked Sendable {
         case .answer:
             let waits = now.withLock { now in
                 now.answerStandsBy = now.answerWaits
-                now.tellsItExpired = false
+                now.toldAtRest = nil
                 return now.answerWaits
             }
             // Otherwise the answer before still listens to its own words.
@@ -165,11 +177,19 @@ public final class WindowsInvocation: @unchecked Sendable {
     }
 
     /// Listening when there is who hears; to type otherwise.
-    public func open() {
+    public func open() { _ = openAndListen() }
+
+    @discardableResult
+    func openAndListen() -> Task<Void, Never>? {
         let listens = assembly.hearsSpeech
         host.showInvocation(focusVoice: listens)
-        if listens { Task { await assembly.listenForTheBar() } }
+        // Over a request it is there to type in: nobody spoke yet.
+        guard listens else { return nil }
+        return Task { await assembly.listenForTheBar(inTurn: { _ in false }) }
     }
+
+    var hasMissedWords: Bool { now.withLock { $0.missedWords } }
+    var isResting: Bool { now.withLock { $0.state.isResting } }
 
     private func type() {
         Task { @MainActor in assembly.wakeRequestIsTyped() }
@@ -230,13 +250,15 @@ public final class WindowsInvocation: @unchecked Sendable {
     }
 
     private func changed(to state: AgentState) {
-        let (before, field, expired) = now.withLock { now in
+        let (before, field, told) = now.withLock { now in
             defer {
                 now.state = state
-                if state == .idle { now.tellsItExpired = false }
+                if state == .idle || state == .error { (now.toldAtRest, now.missedWords) = (nil, false) }
             }
-            return (now.state, now.field, state == .idle && now.tellsItExpired)
+            // One message at a time: what has to be said again comes first.
+            return (now.state, now.field, state != .idle && state != .error ? nil : now.missedWords ? SpokenMessages.spokeOverARequest() : now.toldAtRest)
         }
+        if state == .awaitingConfirmation { stopsWaiting() }
         if state == .listening {
             guard before != .listening else { return }
             switch assembly.listensFor {
@@ -257,7 +279,7 @@ public final class WindowsInvocation: @unchecked Sendable {
         } else {
             limits?.ends()
         }
-        if expired { sayItExpired() }
+        if let told { say(told) }
     }
 
     /// As long as the microphone that goes on after a request, or what an unused one has.
@@ -301,17 +323,32 @@ public final class WindowsInvocation: @unchecked Sendable {
         switch ending {
         case .taken, .dropped: break
         case let .request(said): Task { await assembly.run(said) }
-        case .expired:
-            let isResting = now.withLock { now in
-                now.tellsItExpired = !now.state.isResting
-                return now.state.isResting
-            }
-            if isResting { sayItExpired() }
+        case .expired: sayAtRest(SpokenMessages.questionExpired())
         }
     }
 
-    private func sayItExpired() {
-        Task { await assembly.overlay.show(state: .interrupted, detail: SpokenMessages.questionExpired()) }
+    /// The person spoke, or called, over a request that went on.
+    private func missedWords() {
+        if atRest({ $0.missedWords = true }) { say(SpokenMessages.spokeOverARequest()) }
+    }
+
+    /// What waits its turn to be heard is no answer to a question that came up after it.
+    private func stopsWaiting() { if keys?.stopsWaiting() == true { missedWords() } }
+
+    private func sayAtRest(_ message: String) {
+        if atRest({ $0.toldAtRest = message }) { say(message) }
+    }
+
+    /// Whether nothing goes on now. Otherwise `later` keeps what to say.
+    private func atRest(_ later: @Sendable (inout Now) -> Void) -> Bool {
+        now.withLock { now in
+            if !now.state.isResting { later(&now) }
+            return now.state.isResting
+        }
+    }
+
+    private func say(_ message: String) {
+        Task { await assembly.overlay.show(state: .interrupted, detail: message) }
     }
 }
 

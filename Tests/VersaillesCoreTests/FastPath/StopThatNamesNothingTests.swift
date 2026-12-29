@@ -99,4 +99,33 @@ struct StopThatNamesNothingTests {
 
     @Test("what begins with another word is not this", arguments: ["rola para baixo", "cancela a reunião", "não para", "a música para já", ""])
     func others(text: String) { #expect(!StopPhrases.stopsAndNamesNothing(text)) }
+
+    @Test("a no followed by a pause before a stop is still a stop", arguments: [
+        "não, cancela isso", "não, para", "não, cancela", "não não, cancela", "não, não, cancela",
+        "no, stop", "no, cancel that", "Não. Cancela isso.",
+    ])
+    func noBeforeAStop(text: String) {
+        #expect(StopPhrases.onlyStopsTheWork(text), "\(text)")
+        #expect(StopPhrases.onlyStops(text), "\(text)")
+    }
+
+    @Test("a no before a stop with the wake word or courtesy or waiting")
+    func noBeforeAStopVariants() {
+        let config = FastPathConfig(wakeWordVariants: ["versailles"])
+        #expect(StopPhrases.onlyStopsTheWork("Versailles, não, cancela isso", config: config))
+        #expect(StopPhrases.onlyStopsTheWork("não, por favor, cancela isso", config: config))
+        #expect(StopPhrases.onlyStopsTheWork("não, espera um pouco", config: config))
+        #expect(!StopPhrases.onlyStopsTheWork("não, pausa", config: config))
+        #expect(StopPhrases.onlyStops("não, pausa"))
+    }
+
+    @Test("a no alone, a negated verb, or another request is not a stop", arguments: [
+        "não", "no", "não, não", "não, cancela a reunião das três", "não cancela", "não, não cancela",
+        "não para de tocar", "não para", "no, the other one", "não, é o site", "não, para o vídeo",
+        "não, cancela isso e abre o Notas",
+    ])
+    func noThatIsNotAStop(text: String) {
+        #expect(!StopPhrases.onlyStopsTheWork(text), "\(text)")
+        #expect(!StopPhrases.onlyStops(text), "\(text)")
+    }
 }

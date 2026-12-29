@@ -73,7 +73,7 @@ import VersaillesCore
         let lines = await page(of: bench.settings)
         #expect(lines.contains(.button("general.updates.page", UpdateText(preferredLanguages: ["pt-BR"]).openPage, .main)))
         center.post(name: .versaillesUpdatePage, object: nil)
-        for _ in 0..<1_000 where pages.isEmpty { await Task.yield() }
+        try await eventually("the update page opens") { !pages.isEmpty }
         #expect(pages == [UpdateSource.page(of: try #require(AppVersionNumber("0.3.1")))])
     }
 
@@ -126,7 +126,7 @@ import VersaillesCore
         (computer.sinceInput, computer.during) = (1, [2, 3, 12])
         await updates.personReturned()
         #expect(computer.notices.isEmpty)
-        for _ in 0..<10_000 where computer.notices.isEmpty { await Task.yield() }
+        try await eventually("the notice is shown") { !computer.notices.isEmpty }
         #expect(computer.notices.count == 1 && computer.during.isEmpty && computer.looks == 1)
     }
 
@@ -137,7 +137,7 @@ import VersaillesCore
         updates.start()
         (computer.sinceInput, computer.during) = (900, Array(repeating: 900, count: 12))
         await updates.change(to: .idle)
-        for _ in 0..<10_000 where !computer.during.isEmpty { await Task.yield() }
+        try await eventually("every wait runs") { computer.during.isEmpty }
         for _ in 0..<100 { await Task.yield() }
         #expect(computer.notices.isEmpty && kept.announced == nil)
         computer.sinceInput = 30
@@ -173,7 +173,7 @@ import VersaillesCore
         #expect(computer.looks == 0, "the app is still opening")
         updates.start()
         center.post(name: .versaillesUpdateAutomatic, object: false)
-        for _ in 0..<1_000 where model.automatic { await Task.yield() }
+        try await eventually("automatic updates turn off") { !model.automatic }
         await updates.change(to: .idle)
         #expect(computer.looks == 0 && !kept.automatic)
         // The button looks all the same.

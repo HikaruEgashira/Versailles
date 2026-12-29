@@ -311,4 +311,60 @@ struct LinuxApplicationsTests {
             try await LinuxApplicationController(entries: .shared, shell: GnomeShell(bus: gnome.way)).quit(app, launchedSince: .distantPast)
         }
     }
+
+    /// A program the shell has no window for, though it is installed: the person is told in one sentence, never given a pid of zero to act on.
+    @Test("A program that opens with no window is said, and the shell was asked to open it")
+    func aProgramWithNoWindow() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-nowin-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "[Desktop Entry]\nType=Application\nName=Somente Bandeja\nExec=true\n"
+            .write(to: root.appendingPathComponent("org.example.tray.desktop"), atomically: true, encoding: .utf8)
+        // The shell answers every question, and opens: no window ever shows up.
+        let gnome = FakeShell { method in
+            method == "Windows" ? #"{"windows":[],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"# : "null"
+        }
+        let entries = DesktopEntries(folders: [root.path])
+        let controller = LinuxApplicationController(entries: entries, shell: GnomeShell(bus: gnome.way), windowWait: .milliseconds(30), isRunning: { _ in true })
+        await #expect(throws: VersaillesError.providerUnavailable(ApplicationOpenFailure.noWindowReason("Somente Bandeja"))) {
+            _ = try await controller.open(application: "Somente Bandeja")
+        }
+        #expect(gnome.everythingAsked.contains { $0.method == "Open" && $0.arguments.contains("org.example.tray") })
+    }
+
+    @Test("A newly launched program that is slow to open returns pid 0 instead of failing with no window")
+    func aSlowNewlyLaunchedProgram() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-slow-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "[Desktop Entry]\nType=Application\nName=Editor Lento\nExec=editor-lento\n"
+            .write(to: root.appendingPathComponent("org.example.slow.desktop"), atomically: true, encoding: .utf8)
+        let gnome = FakeShell { method in
+            method == "Windows" ? #"{"windows":[],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"# : "null"
+        }
+        let entries = DesktopEntries(folders: [root.path])
+        let controller = LinuxApplicationController(entries: entries, shell: GnomeShell(bus: gnome.way), windowWait: .milliseconds(30), isRunning: { _ in false })
+        let opened = try await controller.open(application: "Editor Lento")
+        #expect(opened.bundleID == "org.example.slow")
+        #expect(opened.pid == 0)
+        #expect(LinuxApplicationController.executableName(in: #"env FOO=1 "/usr/bin/libreoffice" --writer %U"#) == "libreoffice")
+        #expect(LinuxApplicationController.executableName(in: "flatpak run org.gnome.Calculator") == nil)
+    }
+
+    @Test("An existing window that GNOME never focused is still returned instead of failing with no window")
+    func anExistingUnfocusedWindowIsReturned() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-unfocused-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "[Desktop Entry]\nType=Application\nName=Janela Atras\nExec=janela-atras\n"
+            .write(to: root.appendingPathComponent("org.example.behind.desktop"), atomically: true, encoding: .utf8)
+        let window = #"{"id":42,"pid":9001,"title":"Janela","kind":0,"app":"org.example.behind.desktop","wmClass":null,"frame":[0,0,800,600],"focused":false,"x11":false,"shown":true}"#
+        let gnome = FakeShell { method in
+            method == "Windows" ? #"{"windows":[\#(window)],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"# : "null"
+        }
+        let entries = DesktopEntries(folders: [root.path])
+        let controller = LinuxApplicationController(entries: entries, shell: GnomeShell(bus: gnome.way), windowWait: .milliseconds(30), isRunning: { _ in true })
+        let opened = try await controller.open(application: "Janela Atras")
+        #expect(opened.pid == 9001)
+    }
 }

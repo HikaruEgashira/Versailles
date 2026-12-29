@@ -28,7 +28,7 @@ async function extension() {
     const [, bytes] = folder.get_child('extension.js').load_contents(null);
     globalThis.standIns = {
         Gio, GLib, Extension: class {}, NAME: 'dev.versailles.Test',
-        Clutter: {EventType: {KEY_PRESS: 1, BUTTON_PRESS: 2, MOTION: 3}, KEY_Escape: 27, KEY_Shift_L: 100, KEY_ISO_Level3_Shift: 99},
+        Clutter: {EventType: {KEY_PRESS: 1, BUTTON_PRESS: 2, MOTION: 3, SCROLL: 4}, KEY_Escape: 27, KEY_Shift_L: 100, KEY_ISO_Level3_Shift: 99},
         isVirtual: event => event.isOfAProgram, WindowNews: class { destroy() {} }, Drawings: class { destroy() {} },
         Main: {overview: {visible: false}, layoutManager: {modalDialogGroup: {get_children: () => []}}},
     };
@@ -55,11 +55,12 @@ function watched(moves = true) {
         _pointer: {notify_absolute_motion() {}},
     });
     shell.call(program, 'Watch', {on: true, moves});
-    const event = (type, x, y, isOfAProgram) => ({type: () => type, get_coords: () => [x, y], get_key_symbol: () => 65, isOfAProgram});
+    const event = (type, x, y, isOfAProgram, keySymbol = 65) => ({type: () => type, get_coords: () => [x, y], get_key_symbol: () => keySymbol, isOfAProgram});
     return {shell, program, told,
         move: (x, y, isOfAProgram = false) => shell._sawEvent(event(3, x, y, isOfAProgram)),
         click: (x, y) => shell._sawEvent(event(2, x, y, false)),
-        key: () => shell._sawEvent(event(1, 0, 0, false))};
+        key: (symbol = 65) => shell._sawEvent(event(1, 0, 0, false, symbol)),
+        scroll: (x, y, isOfAProgram = false) => shell._sawEvent(event(4, x, y, isOfAProgram))};
 }
 
 const wait = ms => GLib.usleep(ms * 1000);
@@ -124,4 +125,58 @@ const wait = ms => GLib.usleep(ms * 1000);
     check(`${told}` === 'move', `Out of it: ${told}`);
 }
 
-print('linux-mouse: all 6 cases passed');
+// 7. A real scroll is told as scroll without touching _touched or joining a held shortcut; the program's own scroll and one over the pill are ignored, and a click still joins the shortcut.
+{
+    const {shell, told, scroll, click} = watched();
+    const joined = [];
+    shell._ui = {holds: x => x < 200, isShortcutDown: true, wantsEscape: false, joinShortcut: ev => joined.push(ev.type())};
+    scroll(300, 300);
+    check(`${told}` === 'scroll', `Real scroll: ${told}`);
+    check(shell._touched === 0, 'A scroll is no touch of PlaceAgain');
+    check(joined.length === 0, `Scroll joined shortcut: ${joined}`);
+    scroll(150, 100);
+    check(`${told}` === 'scroll', `Scroll over pill: ${told}`);
+    shell._now();
+    scroll(300, 300, true);
+    check(`${told}` === 'scroll', `Own scroll: ${told}`);
+    click(300, 300);
+    check(`${joined}` === '2', `Click did not join shortcut: ${joined}`);
+    check(`${told}` === 'scroll,click', `Click after scroll: ${told}`);
+}
+
+// 8. Pressing the configured shortcut key does not tell a key intervention; ordinary keys still do.
+{
+    const {shell, told, key} = watched();
+    shell._ui = {holds: () => false, holdsQuestionFocus: false, isOfTheShortcut: ev => ev.get_key_symbol() === 32, joinShortcut() {}, escaped() {}};
+    key(32);
+    check(told.length === 0, `Shortcut key told: ${told}`);
+    key(65);
+    check(`${told}` === 'key', `Ordinary key: ${told}`);
+}
+
+// 9. Keys pressed while an open question pill holds keyboard focus do not count as intervention; Escape still does.
+{
+    const {shell, told, key} = watched();
+    shell._ui = {holds: () => false, holdsQuestionFocus: true, isOfTheShortcut: () => false, joinShortcut() {}, escaped() {}};
+    key(65);
+    check(told.length === 0, `Question pill key told: ${told}`);
+    key(27);
+    check(`${told}` === 'escape', `Escape with question focus: ${told}`);
+    shell._ui.holdsQuestionFocus = false;
+    key(65);
+    check(`${told}` === 'escape,key', `Key after focus left pill: ${told}`);
+}
+
+// 10. Scroll events within 100 ms are throttled to one; a scroll after 100 ms is told.
+{
+    const {shell, told, scroll} = watched();
+    shell._ui = {holds: () => false, holdsQuestionFocus: false, isOfTheShortcut: () => false, joinShortcut() {}, escaped() {}};
+    scroll(300, 300);
+    scroll(300, 300);
+    check(`${told}` === 'scroll', `Burst scroll throttled: ${told}`);
+    wait(110);
+    scroll(300, 300);
+    check(`${told}` === 'scroll,scroll', `Scroll after 100 ms: ${told}`);
+}
+
+print('linux-mouse: all 10 cases passed');

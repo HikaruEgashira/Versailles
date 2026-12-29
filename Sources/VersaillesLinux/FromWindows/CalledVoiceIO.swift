@@ -103,9 +103,9 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// Of one microphone: the first that opens because of it.
     private final class Press: Sendable {
         private let origin: OSAllocatedUnfairLock<RequestOrigin?>
-        let held: Bool, unfinishedCall: UnwrittenCall?
-        init(_ origin: RequestOrigin, held: Bool, _ unfinishedCall: UnwrittenCall?) {
-            (self.origin, self.held, self.unfinishedCall) = (.init(initialState: origin), held, unfinishedCall)
+        let held: Bool, unfinishedCall: UnwrittenCall?, isLate: Bool
+        init(_ origin: RequestOrigin, held: Bool, _ unfinishedCall: UnwrittenCall?, isLate: Bool = false) {
+            (self.origin, self.held, self.unfinishedCall, self.isLate) = (.init(initialState: origin), held, unfinishedCall, isLate)
         }
         func take() -> RequestOrigin? {
             origin.withLock {
@@ -119,19 +119,30 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// The person pressed the button, or said the name: the microphone that `open` opens is for their request. No other is, that opens
     /// meanwhile or after it. `held`: until `finishUtterance`, whatever the pauses. `conversation`: "Ativar escuta", which listens after
     /// each request until told otherwise. `unfinishedCall`: they went on talking after the name, and this microphone hears the call again.
+    /// `isLate`: said long ago, and nothing of it runs before the person is asked (`LateRequest`).
     func press<Failure>(by origin: RequestOrigin = .shortcut, held: Bool = false, conversation: Bool = false, unfinishedCall: UnwrittenCall? = nil,
-                        _ open: () async throws(Failure) -> Void) async throws(Failure) {
+                        isLate: Bool = false, _ open: () async throws(Failure) -> Void) async throws(Failure) {
         lock.withLock {
             conversing = conversation && !held
             pressing.append(held)
         }
         defer { lock.withLock { _ = pressing.firstIndex(of: held).map { pressing.remove(at: $0) } } }
-        let press = Press(origin, held: held, unfinishedCall)
+        let press = Press(origin, held: held, unfinishedCall, isLate: isLate)
         let result = await Self.$press.withValue(press) { () async -> Result<Void, Failure> in
             do throws(Failure) { return .success(try await open()) } catch { return .failure(error) }
         }
         _ = press.take()
         try result.get()
+    }
+    /// The same, over a session that may refuse: `open` is false when another request goes on instead, whose conversation stays as it was.
+    /// "Ativar escuta" listens after that one. Returns the same.
+    func asks(by origin: RequestOrigin = .shortcut, held: Bool = false, conversation: Bool = false, unfinishedCall: UnwrittenCall? = nil,
+              isLate: Bool = false, _ open: () async -> Bool) async -> Bool {
+        let before = lock.withLock { (conversing, ended) }
+        var isOver = true
+        await press(by: origin, held: held, conversation: conversation, unfinishedCall: unfinishedCall, isLate: isLate) { isOver = await open() }
+        if !isOver, !conversation { lock.withLock { if ended == before.1 { conversing = before.0 } } }
+        return isOver
     }
     /// How loud the voice that called was: what is much lower is somebody else's.
     func expectVoice(like level: Float?) async {
@@ -381,7 +392,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             open = true
             // After the name, whose words they are is only known at the end.
             isAsked = origin == .shortcut
-            return (isAsked, isAsked || next == .anybody)
+            return (isAsked, isAsked && press?.isLate != true || next == .anybody)
         }
         let presence = recognizer?.presence ?? { 0 }
         guard let present = presence() else {

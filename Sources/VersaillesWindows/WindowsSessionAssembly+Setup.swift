@@ -91,10 +91,12 @@ extension WindowsSessionAssembly {
     }
 
     func stopMicrophoneTest(forRequest: Bool = false) async {
-        guard let capture = stateLock.withLock({ () -> MicrophoneTestCapture? in
+        let (capture, onStopped) = stateLock.withLock { () -> (MicrophoneTestCapture?, (@Sendable () -> Void)?) in
             voiceState.microphoneTestGeneration &+= 1
-            return voiceState.microphoneTestCapture
-        }) else { return }
+            return (voiceState.microphoneTestCapture, test.microphoneTestStopped)
+        }
+        onStopped?()
+        guard let capture else { return }
         // One that is closing already is only waited for by a request.
         if !forRequest, await capture.stopped { return }
         await close(capture, notifyEnded: forRequest)

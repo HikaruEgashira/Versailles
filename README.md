@@ -1,5 +1,8 @@
 # Versailles
 
+> 日本語と oMLX のローカルサーバー用の fork。送信や購入の前に確認しないなど、本家と動作が違う: [docs/fork.md](docs/fork.md)。
+> 以下は本家の説明。Releases にあるのは本家の版で、この fork は `scripts/package-app.sh --install` でビルドする。
+
 Versailles is a free, open-source voice assistant that uses your Mac, Windows PC
 or Ubuntu computer for you. You speak or type, it looks at the screen, clicks,
 types and scrolls, and you can stop it at any moment.
@@ -13,7 +16,7 @@ plan. It is written in Swift 6.
 ## Download and install
 
 Get the installer and its `.sha256` file from
-[Releases](https://github.com/graseeel/Versailles/releases).
+[Releases](https://github.com/Grasel-Labs/Versailles/releases).
 
 ### Mac
 
@@ -311,7 +314,7 @@ You need macOS 14 or later and Xcode 27 / Swift 6.4 or newer. Swift 6.3
 `Sources/VersaillesMac/AppShell/ShellWindow.swift`.
 
 ```sh
-git clone https://github.com/graseeel/Versailles
+git clone https://github.com/Grasel-Labs/Versailles
 cd Versailles
 scripts/package-app.sh --install
 open ~/Applications/Versailles.app

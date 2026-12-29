@@ -216,7 +216,7 @@ struct VideoInAPostTests {
         let executor: FakeStepExecutor
         let coordinator: SessionCoordinator
 
-        init(sound: Bool? = nil) {
+        init(sound: Bool? = nil, applications: (any ApplicationController)? = nil, players: (any PlayerTelling)? = nil, system: HostSystem = .mac) {
             let feed = feed, mouse = Mouse()
             executor = FakeStepExecutor(customHandler: { step in
                 guard await feed.run(step.action) else {
@@ -225,11 +225,15 @@ struct VideoInAPostTests {
                 if case let .moveMouse(point) = step.action { await mouse.executor?.setPointer(point) }
                 return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
             })
+            var dependencies = SessionCoordinator.Dependencies(
+                router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
+                observer: feed, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(), mediaPlayback: Sound(playing: sound),
+                recentRequest: recent, applications: applications)
+            dependencies.players = players
             coordinator = SessionCoordinator(
-                dependencies: SessionCoordinator.Dependencies(
-                    router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
-                    observer: feed, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(), mediaPlayback: Sound(playing: sound), recentRequest: recent),
+                dependencies: dependencies,
                 configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)),
+                system: system,
                 timeSource: waits.source)
             mouse.executor = executor
         }
@@ -407,6 +411,22 @@ struct VideoInAPostTests {
         }
     }
 
+    /// When another player program is open (macOS, Windows or Linux) and sound is playing, the media key could pause that program:
+    /// use the video's own Pause button instead.
+    @Test(arguments: [
+        (HostSystem.mac, "com.spotify.client", "Spotify"),
+        (.windows, "spotify.exe", "Spotify"),
+        (.linux, "org.gnome.rhythmbox3", "Rhythmbox"),
+    ])
+    func anotherProgramPlayingUsesTheVideosOwnButton(system: HostSystem, bundleID: String, name: String) async {
+        let other = AppRef(bundleID: bundleID, name: name, pid: 999)
+        let session = Session(sound: true, applications: FakeApplicationController(runningApplications: [PostScreens.app, other]), system: system)
+        await session.feed.set { ($0.playing, $0.silent, $0.alwaysShown, $0.bareOnes, $0.tabSounds) = ([0, 2], [2], [2], [0], false) }
+        await session.say("Pausa o vídeo")
+        #expect(await session.feed.done == ["pause 2"], "\(system)")
+        #expect(await session.router.askedModel == 0, "\(system)")
+    }
+
     /// Looked at, it plays only because the pointer was brought to it: the one the person pointed at is still the one. One that was playing
     /// already says a later time.
     @Test(arguments: [("Coloca esse vídeo em tela cheia", 0), ("Put this video in full screen", 0), ("Coloca esse vídeo em tela cheia", 9)])
@@ -420,6 +440,19 @@ struct VideoInAPostTests {
         await session.say(said)
         #expect(await session.feed.done == [second == 0 ? "full 0" : "full 2"], "\(said) \(second)")
         #expect(await session.router.askedModel == 0, "\(said)")
+    }
+
+    private actor Playing: PlayerTelling {
+        func openPlayer() -> OpenPlayer? { .playing }
+        func play() -> PlayResult { .alreadyPlaying }
+    }
+
+    @Test func aPlayingMusicAppUsesTheVideosOwnButton() async {
+        let session = Session(sound: true, players: Playing())
+        await session.feed.set { ($0.playing, $0.silent, $0.alwaysShown, $0.bareOnes, $0.tabSounds) = ([0, 2], [2], [2], [0], false) }
+        await session.say("Pausa o vídeo")
+        #expect(await session.feed.done == ["pause 2"])
+        #expect(await session.router.askedModel == 0)
     }
 
     @Test func whatPlaysAlreadyIsNotPaused() async {

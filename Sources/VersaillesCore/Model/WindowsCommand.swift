@@ -18,10 +18,12 @@ public enum WindowsCommand: String, CaseIterable, Hashable, Sendable {
     case captureArea = "capture-area"
     case emojiPanel = "emoji-panel"
 
-    /// Every window of the application in front out of the way, and only the one in front.
+    /// Every window of the application in front out of the way, only the one in front, and closing it or all windows to quit.
     case hideApp = "hide-app"
     case minimizeWindow = "minimize-window"
     case maximizeWindow = "maximize-window"
+    case closeWindow = "close-window"
+    case quitApp = "quit-app"
     /// The window in front on one half of its screen.
     case windowLeft = "window-left"
     case windowRight = "window-right"
@@ -47,8 +49,8 @@ public enum WindowsCommand: String, CaseIterable, Hashable, Sendable {
         case .searchWindows: ("s", [])
         case .captureArea: ("s", [.shift])
         case .emojiPanel: ("period", [])
-        case .hideApp, .minimizeWindow, .maximizeWindow, .windowLeft, .windowRight, .windowTop, .windowBottom, .windowTopLeft, .windowTopRight,
-             .windowBottomLeft, .windowBottomRight, .lockScreen: nil
+        case .hideApp, .minimizeWindow, .maximizeWindow, .closeWindow, .quitApp, .windowLeft, .windowRight, .windowTop, .windowBottom, .windowTopLeft,
+             .windowTopRight, .windowBottomLeft, .windowBottomRight, .lockScreen: nil
         }
     }
 
@@ -60,7 +62,8 @@ public enum WindowsCommand: String, CaseIterable, Hashable, Sendable {
     /// Whether a step may name it there. The shell of Linux has the first three, where the Start menu is the overview, and the places a Mac
     /// names too.
     package func isKnown(on system: HostSystem) -> Bool {
-        system == .windows || isOnAMac || system == .linux && [.printScreen, .showDesktop, .startMenu].contains(self)
+        system == .windows || isOnAMac
+            || system == .linux && [.printScreen, .showDesktop, .startMenu, .closeWindow, .quitApp].contains(self)
     }
 
     /// It is done to a window or to the session, and no key goes out.
@@ -72,6 +75,8 @@ public enum WindowsCommand: String, CaseIterable, Hashable, Sendable {
         case .hideApp: english ? "hide the app" : "esconder o app"
         case .minimizeWindow: english ? "minimize the window" : "minimizar a janela"
         case .maximizeWindow: english ? "maximize the window" : "maximizar a janela"
+        case .closeWindow: english ? "close the window" : "fechar a janela"
+        case .quitApp: english ? "quit the app" : "encerrar o app"
         case .windowLeft: english ? "put the window on the left half of the screen" : "pôr a janela na metade esquerda da tela"
         case .windowRight: english ? "put the window on the right half of the screen" : "pôr a janela na metade direita da tela"
         case .windowTop: english ? "put the window on the top half of the screen" : "pôr a janela na metade de cima da tela"

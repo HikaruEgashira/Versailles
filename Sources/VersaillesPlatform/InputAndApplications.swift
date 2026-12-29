@@ -18,6 +18,7 @@ public enum UserInputEvent: Hashable, Codable, Sendable {
     case mouseMoved
     case mouseClicked
     case keyPressed
+    case scrollWheel
 }
 
 /// Where the pointer is and what the screens show, in global points.

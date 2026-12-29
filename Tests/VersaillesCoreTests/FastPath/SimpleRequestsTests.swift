@@ -26,15 +26,19 @@ private func screen(_ title: String?, app: AppRef = browser, address: String? = 
     return AccessibilitySnapshot(app: app, windowTitle: title, elements: field, capturedAt: Date())
 }
 
-private func evaluate(_ text: String, _ front: AccessibilitySnapshot? = nil, typed: Bool = true, apps: Catalog = Catalog())
-    -> FastPathDecision {
-    FastPathEngine(appResolver: apps).evaluate(
+private func evaluate(_ text: String, _ front: AccessibilitySnapshot? = nil, typed: Bool = true, apps: Catalog = Catalog(),
+                      system: HostSystem = .current) -> FastPathDecision {
+    FastPathEngine(appResolver: apps, system: system).evaluate(
         transcript: Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(),
                                providerID: typed ? FastPathEngine.typedProviderID : "voice"),
         sessionOpen: true, snapshot: front, lastActionLine: nil)
 }
 
-private func lines(_ decision: FastPathDecision) -> [String] { decision.actions.compactMap { try? $0.line } }
+private func lines(_ decision: FastPathDecision, on system: HostSystem = .current) -> [String] {
+    decision.actions.compactMap { try? $0.line(on: system) }
+}
+
+private func quitLine(on system: HostSystem) -> String { system == .mac ? "press cmd+q" : "press quit-app" }
 
 private func close(_ decision: FastPathDecision) -> NamedClose? {
     if case let .close(asked)? = decision.intent { return asked }
@@ -59,7 +63,9 @@ struct SimpleRequestsTests {
         "Você pode fechar o Safari?", "Pode fechar o Safari?", "Você poderia fechar o Safari?", "Could you close Safari?", "Can you close Safari?",
     ])
     func politeQuestion(text: String) {
-        #expect(lines(evaluate(text)).last == "press cmd+q", "\(text): \(evaluate(text))")
+        for system in HostSystem.allCases {
+            #expect(lines(evaluate(text, system: system), on: system).last == quitLine(on: system), "\(system) \(text): \(evaluate(text, system: system))")
+        }
     }
 
     @Test("a question stays a question", arguments: ["O que é o X?", "fecha que horas?", "Que horas fecha o mercado?", "What is X?", "Abriu a loja?"])
@@ -91,11 +97,13 @@ struct SimpleRequestsTests {
         var apps = Catalog()
         apps.running.insert("app.mensageiro")
         #expect(close(evaluate("fecha o Mensageiro", screen("(2) Mensageiro - Google Chrome"), apps: apps)) != nil)
-        #expect(lines(evaluate("fecha o Mensageiro", screen("Notícias - Google Chrome"), apps: apps)).last == "press cmd+q")
-        // Not read yet: the screen says which.
-        #expect(close(evaluate("fecha o Mensageiro", apps: apps)) != nil)
-        // The browser itself, whatever the page is called.
-        #expect(lines(evaluate("fecha o Safari", screen("Safari", app: AppRef(bundleID: "app.safari", name: "Safari", pid: 9)))).last == "press cmd+q")
+        for system in HostSystem.allCases {
+            #expect(lines(evaluate("fecha o Mensageiro", screen("Notícias - Google Chrome"), apps: apps, system: system), on: system).last == quitLine(on: system))
+            // Not read yet: the screen says which.
+            #expect(close(evaluate("fecha o Mensageiro", apps: apps, system: system)) != nil)
+            // The browser itself, whatever the page is called.
+            #expect(lines(evaluate("fecha o Safari", screen("Safari", app: AppRef(bundleID: "app.safari", name: "Safari", pid: 9)), system: system), on: system).last == quitLine(on: system))
+        }
     }
 
     /// What this Mac plays may have said it, with nobody calling the assistant.
@@ -119,7 +127,18 @@ struct SimpleRequestsTests {
     ])
     func byNameOverSound(text: String, passes: Bool) {
         let heard = Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "voice")
-        #expect(FastPathEngine(appResolver: Catalog()).opensOrClosesByName(evaluate(text, typed: false), in: heard) == passes)
+        for system in HostSystem.allCases {
+            #expect(FastPathEngine(appResolver: Catalog(), system: system).opensOrClosesByName(evaluate(text, typed: false, system: system), in: heard) == passes,
+                    "\(system) \(text)")
+        }
+        // Also when the named app is already in front (no openApplication step emitted).
+        if text == "fecha o Notas" {
+            let notesFront = screen("Notas", app: AppRef(bundleID: "app.notas", name: "Notas", pid: 12))
+            for system in HostSystem.allCases {
+                let decision = evaluate(text, notesFront, typed: false, system: system)
+                #expect(FastPathEngine(appResolver: Catalog(), system: system).opensOrClosesByName(decision, in: heard), "\(system) front \(text)")
+            }
+        }
     }
 
     @Test("a common noun is no name, and things of the screen are read as before")

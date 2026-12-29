@@ -41,6 +41,8 @@ public final class GlobalShortcut {
     private let action: @MainActor () -> Void
     /// Set to follow press, release and cancel (hold to talk). Without it, `action` runs on release, as before.
     public var phaseHandler: (@MainActor (ShortcutPhase) -> Void)?
+    /// Fired when the installed Carbon hot key changes (or is cleared with `nil` for release/suspend/modifier chords).
+    public var onHotKeyChanged: (@MainActor (CGUserInputClassifier.Shortcut?) -> Void)?
 
     /// False where the value is only remembered: the keys belong to whoever took them first on this Mac.
     private let registersWithSystem: Bool
@@ -86,6 +88,16 @@ public final class GlobalShortcut {
             for (bit, flag) in [(optionKey, NSEvent.ModifierFlags.option), (cmdKey, .command), (controlKey, .control),
                                 (shiftKey, .shift), (kEventKeyModifierFnMask, .function)]
             where modifiers & UInt32(bit) != 0 { flags.insert(flag) }
+            return flags
+        }
+
+        /// The same modifiers as Core Graphics event flags for key-tap filtering.
+        var cgEventFlags: CGEventFlags {
+            var flags: CGEventFlags = []
+            if modifiers & UInt32(optionKey) != 0 { flags.insert(.maskAlternate) }
+            if modifiers & UInt32(cmdKey) != 0 { flags.insert(.maskCommand) }
+            if modifiers & UInt32(controlKey) != 0 { flags.insert(.maskControl) }
+            if modifiers & UInt32(shiftKey) != 0 { flags.insert(.maskShift) }
             return flags
         }
 
@@ -208,6 +220,7 @@ public final class GlobalShortcut {
             self?.deliver(pressed ? .pressed : .released)
         }
         self.value = value
+        onHotKeyChanged?(CGUserInputClassifier.Shortcut(keyCode: CGKeyCode(code), modifiers: combo.cgEventFlags))
         ShortcutTrace.log("shortcut registered: hot key \(value)")
     }
 
@@ -253,6 +266,7 @@ public final class GlobalShortcut {
         UnregisterEventHotKey(registration)
         self.registration = nil
         feedback.update(false)
+        onHotKeyChanged?(nil)
         Self.actions[identifier] = nil
         if Self.actions.isEmpty, let handler = Self.handler {
             RemoveEventHandler(handler)

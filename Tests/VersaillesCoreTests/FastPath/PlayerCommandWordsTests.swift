@@ -84,6 +84,51 @@ struct PlayerCommandWordsTests {
         #expect(decide(text).intent == nil)
     }
 
+    @Test("home-style media commands while something plays", arguments: [
+        ("abaixa, abaixa!", ScreenIntent.volume(steps: -4)),
+        ("lower it, lower it!", .volume(steps: -4)),
+        ("para aí que o telefone está tocando", .media(.pause)),
+        ("stop, the phone is ringing", .media(.pause)),
+        ("desliga isso bem de mansinho", .mute),
+        ("turn it off softly", .mute),
+    ])
+    func homeStyleMediaCommands(_ text: String, _ intent: ScreenIntent) {
+        let decision = decide(text)
+        #expect(decision.route == .local && decision.intent == intent, "\(text): \(decision)")
+        #expect(OpenMicrophoneFilter.isForTheAssistant(text, route: decision.route), "assistant: \(text)")
+        #expect(!OpenMicrophoneFilter.isForTheRoom(text, after: .init()), "room: \(text)")
+    }
+
+    @Test("similar home phrases that must not become media commands", arguments: [
+        "abaixa a cabeça", "baixa, baixa!", "para de gritar que o telefone está tocando",
+        "desliga o fogão bem de mansinho", "desliga isso", "abaixa o vidro", "sobe, sobe!",
+        "lower your voice", "turn it off", "stop yelling, the phone is ringing",
+        "turn off the stove softly", "download, download", "lower the lid",
+    ])
+    func similarHomePhrasesAreNotMediaCommands(_ text: String) {
+        #expect(decide(text).intent == nil, "\(text): \(String(describing: decide(text).intent))")
+    }
+
+    @Test("phone-ringing pauses stop a running request and only pause media at rest", arguments: [
+        "para aí que o telefone está tocando",
+        "para, o telefone está tocando",
+        "para, o telefone tá tocando",
+        "stop, the phone is ringing",
+    ])
+    func phonePauseStopsOnlyWhenAtWork(_ text: String) {
+        let normalized = TextNormalizer.normalize(text)
+        #expect(StopPhrases.isStop(normalized: normalized, config: .default, isAtWork: true), "at work: \(text)")
+        #expect(!StopPhrases.isStop(normalized: normalized, config: .default, isAtWork: false), "at rest: \(text)")
+    }
+
+    @Test("overheard phone sentence does not become a bare stop or media pause without the name")
+    func overheardPhoneSentenceDoesNotStopBare() {
+        let text = "para que o meu telefone está tocando"
+        #expect(!StopPhrases.stopsTheAssistant(text))
+        #expect(!MediaCommands.isMediaPause(words: TextNormalizer.words(TextNormalizer.normalize(text))))
+        #expect(decide(text).intent == nil)
+    }
+
     @Test(arguments: [
         ("volta para o Notas e pausa a música", ScreenIntent.media(.pause)),
         ("pausa o vídeo e volta para o Notas", .media(.pause)),

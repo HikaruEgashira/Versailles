@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 import VersaillesCore
 @testable import VersaillesLinux
+@testable import VersaillesRuntime
 
 @Suite("A long page on Linux is read to its end", .serialized)
 struct LinuxSweepTests {
@@ -62,15 +63,56 @@ struct LinuxSweepTests {
         let bus = AccessibilityBus(way: program.way), pages = PageIdentities()
         let tree = await read(program, bus, sweep: nil, limit: 100)
         let first = await pages.identity(in: tree, title: "Inbox", on: bus)
-        var asked = program.counted.asked
         #expect(first != nil)
-        // Nothing more is asked while the title stays.
+        #expect(await pages.page(in: tree, title: "Inbox", on: bus)?.address == URL(string: "https://example.com/inbox").map(PageAddress.fingerprint))
+        var asked = program.counted.asked
+        // Nothing more is asked by identity while the title stays.
         #expect(await pages.identity(in: tree, title: "Inbox", on: bus) == first && program.counted.asked == asked)
         #expect(await pages.identity(in: tree, title: "(1) Inbox", on: bus) == first && program.counted.asked == asked + 2)
         address.withLock { $0 = "https://example.com/settings" }
         asked = program.counted.asked
         let other = await pages.identity(in: tree, title: "Settings", on: bus)
         #expect(other != nil && other != first && program.counted.asked == asked + 2)
+        #expect(await pages.page(in: tree, title: "Settings", on: bus)?.address == URL(string: "https://example.com/settings").map(PageAddress.fingerprint))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aPageThatChangesAddressUnderTheSameTitleUpdatesFingerprint() async {
+        let address = Mutex("https://example.com/inbox")
+        let program = FakeProgram(labels: 3, pace: 0, address: { path in path == "/a/1" ? address.withLock { $0 } : nil })
+        let bus = AccessibilityBus(way: program.way), pages = PageIdentities()
+        let tree = await read(program, bus, sweep: nil, limit: 100)
+        let first = await pages.page(in: tree, title: "Portal", on: bus)
+        #expect(first?.address == URL(string: "https://example.com/inbox").map(PageAddress.fingerprint(of:)))
+        address.withLock { $0 = "https://example.com/settings" }
+        let second = await pages.page(in: tree, title: "Portal", on: bus)
+        #expect(second?.address == URL(string: "https://example.com/settings").map(PageAddress.fingerprint(of:)))
+        #expect(second?.document != first?.document)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func linuxPageFingerprintDrivesRuntimeConsumers() async {
+        let address = Mutex("https://example.com/inbox")
+        let program = FakeProgram(labels: 3, pace: 0, address: { path in path == "/a/1" ? address.withLock { $0 } : nil })
+        let bus = AccessibilityBus(way: program.way), pages = PageIdentities()
+        let tree = await read(program, bus, sweep: nil, limit: 100)
+        let browser = AppRef(bundleID: "org.mozilla.firefox", name: "Firefox", pid: 99)
+        let element = ScreenElement(
+            id: ElementID(rawValue: "e1"), role: .link, rawRole: "AXLink", label: "Primeiro",
+            frame: Rect(x: 10, y: 10, width: 120, height: 30), isEnabled: true, actions: ["AXPress"], app: browser
+        )
+        var before = AccessibilitySnapshot(app: browser, windowTitle: "Portal", elements: [element], capturedAt: Date())
+        before.pageFingerprint = await pages.page(in: tree, title: "Portal", on: bus)?.address
+        #expect(BroughtApplication.showsPage(before))
+        address.withLock { $0 = "https://example.com/article" }
+        var now = AccessibilitySnapshot(app: browser, windowTitle: "Portal", elements: [element], capturedAt: Date())
+        now.pageFingerprint = await pages.page(in: tree, title: "Portal", on: bus)?.address
+        let click = RepeatedStepGuard.Worked(
+            action: .click(target: .element(element.id), button: .left, count: 1),
+            scene: StepScene(targetRole: .link, targetName: "Primeiro"),
+            changedScreen: true, round: 0, byModel: true
+        )
+        #expect(OnePressRequest.isDone("entra no primeiro", by: click, on: before, leaving: now, system: .linux))
+        #expect(!OnePressRequest.isDone("entra no primeiro", by: click, on: before, leaving: before, system: .linux))
+        #expect(!DraftScreen.isStillInFront(before, now: now))
     }
 
     @Test(.timeLimit(.minutes(1))) func whatNeverAnswersIsNotTakenForRead() async {

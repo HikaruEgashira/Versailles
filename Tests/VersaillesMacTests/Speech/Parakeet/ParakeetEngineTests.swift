@@ -93,7 +93,14 @@ private actor FailingRuntime: ParakeetRuntime {
         await withCheckedContinuation { waiting.append($0) }
         throw VersaillesError.timeout
     }
-    func failOne() { waiting.removeFirst().resume() }
+    @discardableResult func failOne() -> Bool {
+        guard !waiting.isEmpty else { return false }
+        waiting.removeFirst().resume()
+        return true
+    }
+    func failAll() {
+        while !waiting.isEmpty { waiting.removeFirst().resume() }
+    }
 }
 
 @Suite("Parakeet inference lifecycle", .timeLimit(.minutes(5)))
@@ -184,11 +191,29 @@ struct ParakeetInferenceTests {
             loads.increment() == 1 ? first : FakeRuntime()
         }
         let readings = (0..<2).map { _ in Task { _ = try? await inference.transcribe([0]) } }
-        await waitUntil("both readings on the first load") { await first.readings == 2 }
-        await first.failOne()
-        await waitUntil("the first load is dropped") { await !inference.isLoaded }
+        await waitWhile(every: .milliseconds(2)) { await first.readings < 2 }
+        guard await first.readings == 2 else {
+            Issue.record("timed out waiting for both readings on the first load (got \(await first.readings))")
+            await first.failAll()
+            for reading in readings { await reading.value }
+            return
+        }
+        guard await first.failOne() else {
+            Issue.record("expected a waiting reading on the first load")
+            await first.failAll()
+            for reading in readings { await reading.value }
+            return
+        }
+        await waitWhile(every: .milliseconds(2)) { await inference.isLoaded }
+        guard await !inference.isLoaded else {
+            Issue.record("timed out waiting for the first load to be dropped")
+            await first.failAll()
+            for reading in readings { await reading.value }
+            return
+        }
         _ = try await inference.transcribe([0])
-        await first.failOne()
+        #expect(await first.failOne(), "expected the second reading on the first load")
+        await first.failAll()
         for reading in readings { await reading.value }
         #expect(await inference.isLoaded)
         _ = try await inference.transcribe([0])

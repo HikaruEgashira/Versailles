@@ -106,20 +106,28 @@ public enum SpokenName {
 /// makes no sense without it: the whole of it opens or runs it, or types it in a terminal. What is dictated into a note or a
 /// message begins otherwise, and is left as it is.
 public enum ClaudeName {
-    private static let name = #"(?<name>cloud|claudy|claud)(?<code>\s+code)?"#
+    private static let name = #"(?<name>cloud|claudy|claud|claudê)(?<code>\s+code)?"#
     private static let terminal = #"(?<terminal>(?:(?:vai|vá|entra|entre)\s+(?:no|ao|para\s+o|pro)|abre\s+o|abra\s+o|no)\s+terminal\s*,?\s*(?:e\s+)?)?"#
     private static let start = #"^\s*(?:(?:agora|então|e)\s+)?"# + terminal
     private static let end = #"(?:\s+(?:no\s+terminal|na\s+direita|na\s+esquerda|em\s+tela\s+cheia|aqui|pra\s+mim|por\s+favor))*\s*[.!?]?\s*$"#
     private static let opening = start + #"(?:abre|abra|abrir|roda|rode|rodar|inicia|inicie|iniciar|chama|chame|chamar)\s+(?:o\s+)?"# + name
+    /// "Fecha o Cloud", "close cloud": the program that is running, closed as the opening would open it.
+    private static let closing = start + #"(?:fecha|feche|fechar|encerra|encerre|encerrar|close|quit|exit)\s+(?:o\s+|the\s+)?"# + name
     /// "Cloud Code" alone is its name too.
     private static let withCode = start + #"(?:(?:fecha|feche|mostra|mostre|vai\s+(?:pro|para\s+o)|volta\s+(?:pro|para\s+o))\s+(?:o\s+)?)?"#
-        + #"(?<name>cloud|claudy|claud)(?<code>\s+code)"#
+        + #"(?<name>cloud|claudy|claud|claudê)(?<code>\s+code)"#
     private static let typing = start + #"(?:digita|digite|digitar|escreve|escreva)\s+"# + name
         + #"(?:\s*,?\s+e\s+(?:dá|aperta|aperte)\s+(?:o\s+)?enter)?"#
 
+    /// Whether `text` has the shape of a request that could name Claude at all. Only then is it worth looking for a program
+    /// called Claude: a request that cannot say it needs no list of the programs open.
+    public static func mayName(in text: String) -> Bool {
+        [opening, closing, withCode, typing].contains { match($0 + end, in: text) != nil }
+    }
+
     /// `terminalInFront`: typing it means the program only there.
     public static func restored(in text: String, terminalInFront: Bool) -> String {
-        for (pattern, isTyping) in [(opening, false), (withCode, false), (typing, true)] {
+        for (pattern, isTyping) in [(opening, false), (closing, false), (withCode, false), (typing, true)] {
             guard let match = match(pattern + end, in: text),
                   !isTyping || terminalInFront || match.range(withName: "terminal").location != NSNotFound,
                   let name = Range(match.range(withName: "name"), in: text) else { continue }

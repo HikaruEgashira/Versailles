@@ -437,6 +437,10 @@ extension AXMenuCommand {
         app.pid > 0 && !Self.systemKnowsBetter
     }
 
+    /// Whether the app has a window in sight: false for one running with none or with all in the Dock, so that a request to place it asks
+    /// for its window first instead of pressing a menu item that has nothing to move. Nil without the permission to tell.
+    public func hasWindow(of app: AppRef) async -> Bool? { AXAppWindows.hasWindow(app.pid) }
+
     private static var systemKnowsBetter: Bool {
         AXWindowMover.systemKnowsBetter(version: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, written: windowSettings())
     }

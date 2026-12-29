@@ -187,7 +187,7 @@ struct BareResumeDoubtTests {
         let applications: FakeApplicationController
         let harness: LoopTestHarness
 
-        init(sound: Bool, running: [AppRef], deferResume: Bool = false) {
+        init(sound: Bool, running: [AppRef], deferResume: Bool = false, system: HostSystem = .mac) {
             let engine = TurnRouterEngine(), speakers = Speakers(sound)
             self.speakers = speakers
             applications = FakeApplicationController(runningApplications: running)
@@ -201,7 +201,7 @@ struct BareResumeDoubtTests {
                     if step.action == ScreenIntentResolver.mediaKey { await speakers.toggle() }
                     return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
                 }),
-                mediaPlayback: speakers, applications: applications)
+                mediaPlayback: speakers, applications: applications, system: system)
         }
 
         func say(_ text: String) async -> Int {
@@ -265,12 +265,30 @@ struct BareResumeDoubtTests {
         await desk.harness.coordinator.stop()
     }
 
+    @Test(arguments: ["continua", "continue"], [HostSystem.mac, .windows, .linux])
+    func aRepeatedPauseWithNoEffectKeepsThePause(text: String, system: HostSystem) async {
+        let browser = switch system {
+        case .mac: Self.chrome
+        case .windows: AppRef(bundleID: "chrome.exe", name: "Chrome", pid: 7)
+        case .linux: AppRef(bundleID: "google-chrome", name: "Google Chrome", pid: 7)
+        }
+        let desk = Desk(sound: true, running: [browser], system: system)
+        let pause = text == "continue" ? "pause the music" : "pausa a música"
+        let barePause = text == "continue" ? "pause" : "pausa"
+        #expect(await desk.say(pause) == 1)
+        #expect(await desk.say(pause) == 1)
+        #expect(await desk.say(barePause) == 1)
+        #expect(await desk.say(text) == 2)
+        await desk.harness.coordinator.stop()
+    }
+
     @Test(arguments: ["continua", "continue"])
-    func anotherMediaRequestEvenWithoutAnEffectSpendsThePause(text: String) async {
+    func anotherMediaRequestThatActsSpendsThePause(text: String) async {
         let desk = Desk(sound: true, running: [Self.chrome])
         let pause = text == "continue" ? "pause the music" : "pausa a música"
+        let next = text == "continue" ? "next song" : "próxima música"
         #expect(await desk.say(pause) == 1)
-        #expect(await desk.say(pause) == 1)
+        _ = await desk.say(next)
         #expect(await desk.say(text) == 1)
         await desk.harness.coordinator.stop()
     }

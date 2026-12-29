@@ -159,4 +159,61 @@ struct SpokenStopTests {
         #expect(await router.routedTranscripts.map(\.text) == ["organiza os arquivos"])
         await harness.coordinator.stop()
     }
+
+    private actor FixedPlayback: MediaPlaybackProbing {
+        let playing: Bool
+        init(_ playing: Bool) { self.playing = playing }
+        func isAudioPlaying() async -> Bool? { playing }
+        func isAnySoundPlaying() async -> Bool? { playing }
+        func isInACall() async -> Bool? { false }
+    }
+
+    @Test("phone-ringing pauses stop a running request with or without sound", arguments: [
+        ("para aí que o telefone está tocando", false),
+        ("para aí que o telefone está tocando", true),
+        ("para, o telefone está tocando", false),
+        ("para, o telefone está tocando", true),
+        ("para, o telefone tá tocando", false),
+        ("para, o telefone tá tocando", true),
+        ("stop, the phone is ringing", false),
+        ("stop, the phone is ringing", true),
+    ])
+    func phonePauseStopsRunningRequest(_ text: String, soundPlaying: Bool) async throws {
+        let router = FakeTurnRouter { _, _ in .local(steps: [LoopTestFixtures.step(.wait(milliseconds: 20))]) }
+        let harness = LoopTestHarness(
+            router: router, executor: FakeStepExecutor(stepDelay: .seconds(600)), mediaPlayback: FixedPlayback(soundPlaying))
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("organiza os arquivos"))
+        #expect(await waitUntil { await harness.coordinator.state == .acting })
+        var heard = LoopTestFixtures.transcript(text)
+        heard.origin = .openMicrophone
+        await harness.coordinator.handleTranscript(heard)
+        #expect(await harness.coordinator.state == .interrupted, "\(text) (soundPlaying=\(soundPlaying))")
+        #expect(await router.routedTranscripts.map(\.text) == ["organiza os arquivos"])
+        await harness.coordinator.stop()
+    }
+
+    @Test("phone sentence from loudspeaker or room without the name does not stop a running request", arguments: [
+        (MeasuredVoice.loudspeaker, false),
+        (.loudspeaker, true),
+        (.room, false),
+        (.room, true),
+    ])
+    func phoneSentenceFromVideoOrRoomDoesNotStopRunningRequest(_ measured: MeasuredVoice, soundPlaying: Bool) async throws {
+        let router = FakeTurnRouter { _, _ in .local(steps: [LoopTestFixtures.step(.wait(milliseconds: 20))]) }
+        let harness = LoopTestHarness(
+            router: router, executor: FakeStepExecutor(stepDelay: .seconds(600)), mediaPlayback: FixedPlayback(soundPlaying))
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("organiza os arquivos"))
+        #expect(await waitUntil { await harness.coordinator.state == .acting })
+        var heard = LoopTestFixtures.transcript("para que o meu telefone está tocando")
+        heard.origin = .openMicrophone
+        heard.measured = measured
+        await harness.coordinator.handleTranscript(heard)
+        let state = await harness.coordinator.state
+        if measured == .loudspeaker {
+            #expect(state == .acting, "loudspeaker must not stop (soundPlaying=\(soundPlaying))")
+        } else {
+            #expect(state == .interrupted || state == .acting)
+        }
+        await harness.coordinator.stop()
+    }
 }

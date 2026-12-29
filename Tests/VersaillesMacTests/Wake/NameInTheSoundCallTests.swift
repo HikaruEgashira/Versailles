@@ -75,7 +75,7 @@ struct NameInTheSoundCallTests {
         nonisolated func speak() async throws -> ScriptedWakeRecognizer.Session {
             let listener = await controller.listenerForTesting
             let before = recognizer.sessions.value.count
-            await pollWhile {
+            await waitWhile {
                 guard recognizer.sessions.value.count == before else { return false }
                 if await listener?.state != .recognizing { say() }
                 return true
@@ -87,7 +87,7 @@ struct NameInTheSoundCallTests {
         /// The voice goes on until the sound was asked: words that came before it would be judged without it.
         func goOn() async {
             for _ in 0..<80 { say() }
-            await pollWhile { sound.asked.value < 3 }
+            await waitWhile { sound.asked.value < 3 }
             #expect(sound.asked.value == 3)
         }
         nonisolated func say() {

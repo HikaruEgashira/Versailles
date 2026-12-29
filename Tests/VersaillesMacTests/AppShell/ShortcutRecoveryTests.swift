@@ -206,6 +206,7 @@ struct ShortcutRecoveryTests {
         let controller = InvocationPanelController(
             model: model, voice: voice, coordinator: coordinator,
             idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold,
+            voiceLimit: UnexercisedClocks.voiceLimit,
             watchdogSleep: UnexercisedClocks.watchdogSleep, present: {}, dismiss: {}, announce: { _ in })
         controller.open()
         voice.emit(.userSpeechStarted)

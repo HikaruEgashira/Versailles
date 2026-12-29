@@ -53,6 +53,8 @@ public struct RouterSessionContext: Hashable, Sendable {
     public var pictureCheck: ScreenPictureCheck?
     /// `RoutingContext.audioPlaying`.
     public var audioPlaying: Bool?
+    /// `RoutingContext.otherAppMayPlay`.
+    var otherAppMayPlay = false
     /// `RoutingContext.mediaPosition`.
     public var mediaPosition: Int?
     /// `RoutingContext.pointer`.
@@ -125,6 +127,7 @@ public struct RouterSessionContext: Hashable, Sendable {
         videoPlayback = context.videoPlayback
         mediaKeyPause = context.mediaKeyPause
         openPlayer = context.openPlayer
+        otherAppMayPlay = context.otherAppMayPlay
     }
 }
 

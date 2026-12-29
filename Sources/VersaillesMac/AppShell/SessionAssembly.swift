@@ -164,6 +164,8 @@ public struct SessionAssembly: Sendable {
     private let asksForConfirmation: Bool
     /// Kept across sessions: a line dictated into a terminal waits for its Enter after the session that typed it is over.
     private let requestLedger = RequestLedger()
+    /// Whether the `claude` program is on this computer, asked again only after a while (`ClaudeName`).
+    private let claudeOnThisComputer = ClaudeCodeOnThisComputer()
     private let controls: SystemControls
     /// Whether the Mac is playing sound: Core Audio in the app, a fixed answer in tests.
     private let mediaPlayback: any MediaPlaybackProbing
@@ -282,7 +284,7 @@ public struct SessionAssembly: Sendable {
             peekVoice: { await VoiceInTheRoom.peek($0, at: $1, from: $2) }, hostTime: { EngineAudioInput.hostTimeNanos() }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
             openApplications: WorkspaceOpenApplications(), applications: applications,
             clipboardChanges: { NSPasteboard.general.changeCount }, confirmPresent: { [isLocked] in !isLocked() }, onTheirWay: onTheirWay)
-        dependencies.claudeIsHere = { ClaudeCodeDiscovery().isInAUsualPlace }
+        dependencies.claudeIsHere = { [claudeOnThisComputer] in await claudeOnThisComputer.isHere }
         var configuration = SessionCoordinatorConfiguration(
             silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk, answerShortcut: answerShortcut)
         configuration.asksForConfirmation = asksForConfirmation

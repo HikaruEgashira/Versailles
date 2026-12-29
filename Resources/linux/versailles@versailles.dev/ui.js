@@ -63,8 +63,10 @@ export class Interface {
         this._drawings = [];
         this._shortcut = new Shortcut((phase, about) => {
             // The microphone hears from the press on, and what is not a press is about one.
-            const id = phase === 'pressed' && this._bar.visible ? null : phase === 'pressed' || about ? this._tell('gesture', {phase}, {about}) : null;
-            // As on the Mac, the shortcut also closes what it opened.
+            // Over what is written nobody talks: as on the Mac, the shortcut closes what it opened. Over an empty bar the program decides,
+            // for a tap closes it and a hold talks.
+            const closes = phase === 'pressed' && this._bar.visible && !!this._entry.text;
+            const id = !closes && (phase === 'pressed' || about) ? this._tell('gesture', {phase}, {about}) : null;
             if (phase === 'pressed' && !id) this._cancelBar();
             if (phase !== 'repeated') this._keysMoved();
             return id;
@@ -210,6 +212,11 @@ export class Interface {
 
     holds(x, y) {
         return [this._pill, this._microphone, this._bar, this._bar.mentions].map(({actor}) => actor).some(actor => actor.reactive && isOn(actor, x, y));
+    }
+
+    get holdsQuestionFocus() {
+        const focus = global.stage.get_key_focus();
+        return Boolean(this._question && focus && this._pill.actor.contains(focus));
     }
 
     // MARK: Look
@@ -666,6 +673,7 @@ export class Interface {
             else if (!this._bar.mentions.isWriting && ![KEY_PRESS, IM_COMMIT].includes(Clutter.get_current_event()?.type())) this._isWrittenByProgram = true;
             if (this._bar.visible && this._entry.text) this._stopListening();
             this._sayBar();
+            if (this._bar.visible) this._tellField(this._entry.text.trim() ? 'written' : 'touched');
         });
         global.focus_manager.add_group(this._bar.actor);
     }
@@ -692,7 +700,14 @@ export class Interface {
 
     /** `talk`: there is a voice to talk with. `hint`: how to, without the button. */
     openBar({voice, talk = true, hint = null}) {
-        if (this._bar.visible) return;
+        if (this._bar.visible) {
+            // There to type in, and now somebody talks in its place.
+            if (!voice || this._entry.text) return;
+            this._barHears = true;
+            this._barTalks = {talk, hint};
+            this._sayBar();
+            return;
+        }
         this._barHears = voice;
         this._barTalks = {talk, hint};
         this._entry.text = '';
@@ -726,6 +741,15 @@ export class Interface {
             return Clutter.EVENT_STOP;
         }, this);
         this._tell('opened');
+        this._tellField('blank');
+    }
+
+    /** How the field is, for who counts how long nobody uses it. What is written in it is told only when it is sent. */
+    _tellField(state) {
+        // Each key that writes nothing is still somebody there.
+        if (state === this._field && state !== 'touched') return;
+        this._field = state;
+        this._tell('field', {state});
     }
 
     /** Words were heard: the bar leaves, unless the person is typing. */
@@ -749,6 +773,7 @@ export class Interface {
         // At once: a bar on its way out would still be there for the program's first look at the screen.
         this._bar.close();
         this._place();
+        this._tellField('gone');
     }
 
     _cancelBar() {

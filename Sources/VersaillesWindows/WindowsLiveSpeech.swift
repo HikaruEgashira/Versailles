@@ -415,6 +415,13 @@ extension WindowsSessionAssembly {
             return stateLock.withLock { voiceState.called }?.live
         }
         return HeldSpeechOverlay(base: overlay, answerTakesThePlace: { speaking()?.answerTakesThePlace() ?? true },
-                                 absorb: { speaking()?.absorb($0, $1) ?? false })
+                                 absorb: { [weak self] state, detail in
+            // What was said while another request ended is handed over with the microphone closed: nobody is listened to.
+            if state == .listening, let self, listening.theHoldIsOver {
+                uiOverlay?.showTranscribing()
+                return true
+            }
+            return speaking()?.absorb(state, detail) ?? false
+        })
     }
 }

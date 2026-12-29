@@ -28,7 +28,7 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 |---|---|
 | `LinuxVoiceSession` | Quem ouve e quem fala, a conversa aberta e o que a pessoa faz com a voz, a barra e o atalho (`heard`) |
 | `LinuxWake` | A chamada pelo nome |
-| `LinuxHoldToTalk`, `LinuxInvocation` | Segurar o atalho para falar e tocar para digitar, e para que serve a barra aberta. As regras são `ShortcutHold`, `WindowsHoldToTalk`, `WindowsInvocation` e `HeldAnswer`, os mesmos arquivos do Mac e do Windows |
+| `LinuxHoldToTalk`, `LinuxInvocation` | Segurar o atalho para falar e tocar para digitar, e para que serve a barra aberta. Os apertos ficam em fila: quem solta e aperta de novo logo em seguida é ouvido desde o segundo aperto. As regras são `ShortcutHold`, `WindowsHoldToTalk`, `WindowsInvocation` e `HeldAnswer`, os mesmos arquivos do Mac e do Windows |
 | `LinuxLiveSpeech` | As palavras enquanto a pessoa fala. Ainda vazio |
 | `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa: as do Windows, mais “sem servidor de som” |
 | `LinuxMicrophone` | O microfone daqui por trás dos nomes dos arquivos do Windows (`WindowsAudio`, `MicrophoneCircumstances`, `MicrophoneInUse`) |
@@ -39,7 +39,7 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 | `LinuxTabSearch` | A busca de abas. Ainda não encontra nenhuma e não está ligada |
 | `LinuxProviderSession` | Os serviços escolhidos, ou nenhum, e o motivo quando ninguém decide |
 
-A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta responde primeiro (`WindowsOverlay.handleAction`), depois a voz (`heard`), e o app fica com Ajustes e “Sair”. Um caso novo não obriga a mudar os outros. `.shortcut(fase, at:)` leva as teclas do atalho como se movem, no relógio do `MicrophoneTail`; por enquanto a extensão só manda `.hotkeyPressed`.
+A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta responde primeiro (`WindowsOverlay.handleAction`), depois a voz (`heard`), e o app fica com Ajustes e “Sair”. Um caso novo não obriga a mudar os outros. `.shortcut(fase, at:)` leva as teclas do atalho como se movem, no relógio do `MicrophoneTail`.
 
 **Só no computador.** Quem escolheu isso tem `fastPathOnlyUserChoice` no `onboarding.json`, ao lado do `providers.json`. A sessão então nasce sem serviço nenhum: ninguém decide, escreve, ouve nem fala fora daqui, nem adianta nada. Um `onboarding.json` que não dá para ler vale como “sim”. A escolha fica em Configurações › Provedores, e guardar uma chave que decide a desliga, como no Mac. `LocalOnlySessionTests` monta a sessão do app com todos os serviços configurados e conta o que tentou sair.
 
@@ -155,13 +155,13 @@ Cada mensagem é um objeto JSON:
 |---|---|
 | `version` | A versão do contrato, hoje 1. Outra não é lida. Muda quando um campo ou um tipo muda de sentido; um tipo novo não muda a versão, e quem não o conhece o ignora |
 | `id` | Conta de um em um. Uma mensagem com número já passado é ignorada |
-| `at` | Quando aconteceu, em microssegundos do relógio monotônico, o mesmo do `DispatchTime` e do `MicrophoneTail` |
+| `at` | Quando aconteceu, em microssegundos do relógio monotônico, o mesmo do `DispatchTime` e do `MicrophoneTail`. Hoje é a hora em que o aviso foi montado (`channel.js`), e não a hora original do evento da tecla (`shortcut.js` guarda `event.get_time_us()`, mas ainda não o repassa ao transporte) |
 | `until` | Validade: a partir daí não se age mais por ela. Só o que começa ou aprova algo vence. O que para, recusa ou desfaz vale sempre, com ou sem `until`. O que começa ou aprova sem `until` é recusado |
 | `about` | A mensagem de que esta é continuação |
 
 | `kind` | `details` | Vale por | Quem manda hoje |
 |---|---|---|---|
-| `gesture` | `phase`: `pressed`, `repeated`, `released` ou `cancelled` (outra tecla entrou). As três últimas trazem em `about` o `id` do aperto | `pressed` 1,5 s | atalho. Com a barra aberta, o aperto a fecha e nada é contado |
+| `gesture` | `phase`: `pressed`, `repeated`, `released` ou `cancelled` (outra tecla entrou). As três últimas trazem em `about` o `id` do aperto | `pressed` 1,5 s | atalho. Com algo escrito na barra, o aperto a fecha e nada é contado. Com a barra vazia, o app recebe o aperto e decide: tocar fecha, segurar fala |
 | `presence` | `here`; se falso, `why`: `locked`, `dark` (a tela só apagou) ou `off` (extensão desligada) | sempre | extensão |
 | `window` | `change`: `opened`, `changed` ou `closed`; `id`; `window`, igual a um item de `Windows`, menos em `closed`. `opened` vem no primeiro quadro desenhado, e `changed` no máximo a cada 50 ms | 1 s | extensão, depois de `Watch` |
 | `focus` | `id` da janela que tem o teclado ou nulo; `takesText`: um campo dela aceita texto | 1 s | extensão, depois de `Watch` |
@@ -170,6 +170,7 @@ Cada mensagem é um objeto JSON:
 | `move` | `x`, `y`: a pessoa mexeu o mouse | sempre | extensão, depois de `Watch` com `moves` |
 | `approved`, `denied` | `id` da pergunta | `approved`, o que resta do prazo dela | pílula |
 | `shortcut`, `voice`, `text` (`text`, `apps`, `question`, `drawnFor`) | `apps`: os programas marcados com `@`, com `id` e `name`, na ordem em que estão no texto. Cada um ocupa um U+FFFC em `text`. Com uma pergunta na tela, `question` é o `id` dela e `drawnFor` há quantos milissegundos ela estava desenhada quando o Enter foi apertado. O app só aceita um “sim” digitado com o `id` da pergunta aberta e 850 ms ou mais; sem isso (inclusive de uma extensão antiga) restam o botão e a voz, e um “não” continua valendo | 2 s, 2 s e 30 s | menu e barra |
+| `field` | `state` do campo da barra: `blank` (aberto e vazio), `touched` (mexido e vazio), `written` ou `gone` (fechado). O app fecha sozinho a barra que ninguém usa, como no Mac e no Windows | sempre | barra |
 | `mention` | `turn`, `text` e `caret`: o que está escrito na barra, quando há um `@` antes do cursor, contado em UTF-16. O app responde com o método `Mentions`: o mesmo `turn`, onde está o `@` e até seis programas | sempre | barra |
 | `stop`, `quit`, `settings`, `welcome`, `opened`, `quiet`, `cancelled` | nada | sempre | pílula, barra e menu |
 

@@ -3,7 +3,7 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
-import VersaillesRuntime
+@testable import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesMac
 
@@ -181,6 +181,17 @@ struct SpokenDraftTests {
         let fastPath = RoutingServices(registry: ProviderRegistry(), applications: InstalledAppsCatalog(initialApps: [notes])).fastPath
         var engine = TurnRouterEngine(fastPath: fastPath, generator: model, plannerSpeculationEnabled: true)
         engine.onSpeculation = { log.append($0.logLine) }
+        // The simulated model sleeps on the real clock; a stalled runner must not make the draft time out.
+        let waitOrigin = ContinuousClock.now
+        engine.textModelWaitClock = TextModelWaitClock(now: { waitOrigin }, sleep: { _ in
+            let (stream, continuation) = AsyncStream<Void>.makeStream()
+            try await withTaskCancellationHandler {
+                for await _ in stream {}
+                throw CancellationError()
+            } onCancel: {
+                continuation.finish()
+            }
+        })
         let pipeline = VoicePipeline(dependencies: .init(
             audioInput: microphone, speechToText: SpokenRecognizer(script: script, pause: pause),
             hostTime: { microphone.lastMoment }))

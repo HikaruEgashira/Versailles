@@ -68,6 +68,8 @@ public struct ExecutionInterruptDetector: Sendable {
             return interruptOnMouseClick && stopsOnUserInput() ? .userMouse : nil
         case .keyPressed:
             return interruptOnKeyPress && stopsOnUserInput() ? .userKeyboard : nil
+        case .scrollWheel:
+            return nil
         case let .escapePressed(timestamp):
             return doubleEscapeTracker.recordEscape(at: timestamp) ? .escapeKey : nil
         }

@@ -3,9 +3,11 @@ import VersaillesPlatform
 
 private extension MacUserInputEvent {
     /// The location belongs to this event, including on displays with negative origins.
-    var mouseDownPoint: Point? {
-        guard case let .mouseClicked(point) = self else { return nil }
-        return point
+    var pointerLocation: Point? {
+        switch self {
+        case let .mouseClicked(point), let .scrollWheel(point): point
+        case .escapePressed, .mouseMoved, .keyPressed: nil
+        }
     }
 }
 
@@ -24,7 +26,7 @@ extension SessionAssembly {
     }
 
     func filteredMacActivity(_ activity: AsyncStream<MacUserInputEvent>) -> AsyncStream<UserInputEvent> {
-        filtered(activity) { ($0.portable, $0.mouseDownPoint) }
+        filtered(activity) { ($0.portable, $0.pointerLocation) }
     }
 
     private func filtered<Event: Sendable>(

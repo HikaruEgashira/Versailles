@@ -18,8 +18,8 @@ enum OnePressRequest {
         guard let last, last.byModel else { return false }
         if case let .scroll(_, dx, dy) = last.action {
             guard end(of: request).map({ $0 == ScrollWay(dx: dx, dy: dy) }) == true else { return false }
-            guard system == .windows else { return true }
-            // On Windows a wheel sent is not a page moved: only the screen it left proves the request is done.
+            guard system != .mac else { return true }
+            // Off the Mac a wheel sent is not a page moved: only the screen it left proves the request is done.
             if last.changedScreen { return true }
             guard let before, let now else { return false }
             return now.isAnotherPage(than: before) || ContinuousScreenChange.fingerprint(before) != ContinuousScreenChange.fingerprint(now)

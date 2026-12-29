@@ -38,6 +38,10 @@ extension KeyCombo {
     public func meaning(at target: TargetContext) -> KeyCombo {
         // GNOME shows every window with it, as the Mac does with ⌃↑.
         if target.system == .linux, self == KeyCombo(.startMenu) { return with("up", [.control]) }
+        if target.system != .mac, let command = windowsCommand {
+            if command == .closeWindow { return with("w", [.command]) }
+            if command == .quitApp { return with("q", [.command]) }
+        }
         // The desktop, the Start menu and the sound have keys of their own, with no other name.
         guard target.system != .mac, !SuspiciousPagePolicy.isSystemKey(self) else { return self }
         let isLinux = target.system == .linux

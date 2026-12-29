@@ -220,6 +220,18 @@ func listedProcessName(pid: Int32) -> String? {
     return name.isEmpty ? nil : executableStem(ofPath: name)
 }
 
+/// Every process of this computer, for a program that runs with no window of its own.
+func listedProcessIDs() -> [Int32] {
+    guard let snapshot = CreateToolhelp32Snapshot(DWORD(0x0000_0002), 0) else { return [] }
+    defer { _ = CloseHandle(snapshot) }
+    var entry = PROCESSENTRY32W()
+    entry.dwSize = DWORD(MemoryLayout<PROCESSENTRY32W>.size)
+    guard Process32FirstW(snapshot, &entry) else { return [] }
+    var pids: [Int32] = []
+    repeat { pids.append(Int32(bitPattern: entry.th32ProcessID)) } while Process32NextW(snapshot, &entry)
+    return pids
+}
+
 private func listedProcess(_ pid: Int32) -> PROCESSENTRY32W? {
     guard let snapshot = CreateToolhelp32Snapshot(DWORD(0x0000_0002), 0) else { return nil }
     defer { _ = CloseHandle(snapshot) }

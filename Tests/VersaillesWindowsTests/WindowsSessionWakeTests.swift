@@ -440,7 +440,7 @@ struct WindowsSessionWakeTests {
             )
             let stream = called.events
             await called.press(origin: .openMicrophone, isJudged: true) {
-                try? await called.startListening(locale: "pt-BR", format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16))
+                (try? await called.startListening(locale: "pt-BR", format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16))) != nil
             }
             let now = Date()
             base.send(.transcript(Transcript(id: UUID(), text: "fecha a aba do clube", isFinal: true,

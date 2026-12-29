@@ -114,4 +114,108 @@ struct DragByReferenceTests {
         guard case let .text(system)? = request.messages.first?.content.first else { Issue.record("no fixed text"); return }
         #expect(system.contains("\ndrag TARGET TARGET\n") && !system.contains("drag X,Y"))
     }
+
+    @Test("Window, container, page, and loose text are never named as a drag destination on any system")
+    func destinationRejectsAreasPagesAndLooseText() {
+        let systems: [(HostSystem, AppRef, String, String, String)] = [
+            (.mac, AppRef(bundleID: "com.apple.finder", name: "Finder", pid: 1), "Projetos", "Arrastar o item “x” para um destino desconhecido em Finder?", "Drag the item “x” to an unknown destination in Finder?"),
+            (.windows, AppRef(bundleID: "explorer.exe", name: "Explorador de Arquivos", pid: 2), "Lixeira", "Arrastar o item “x” para um destino desconhecido no Explorador de Arquivos?", "Drag the item “x” to an unknown destination in File Explorer?"),
+            (.linux, AppRef(bundleID: "org.gnome.Nautilus", name: "Arquivos", pid: 3), "Arquivos", "Arrastar o item “x” para um destino desconhecido em Arquivos?", "Drag the item “x” to an unknown destination in Arquivos?"),
+        ]
+        let drag = Action.drag(from: Point(x: 10, y: 10), to: Point(x: 200, y: 200))
+        for (system, app, holderName, expectedPT, expectedEN) in systems {
+            let page = ScreenElement(id: ElementID(rawValue: "p"), role: .other, rawRole: "AXWebArea", title: "Inbox - Gmail", frame: Self.folder, app: app)
+            let rejected: [ScreenElement] = [
+                ScreenElement(id: ElementID(rawValue: "w"), role: .window, rawRole: "AXWindow", title: "Inbox - Gmail", frame: Self.folder, app: app),
+                ScreenElement(id: ElementID(rawValue: "l"), role: .list, rawRole: "AXList", title: "Lista", frame: Self.folder, app: app),
+                ScreenElement(id: ElementID(rawValue: "s"), role: .scrollArea, rawRole: "AXScrollArea", title: "Área", frame: Self.folder, app: app),
+                ScreenElement(id: ElementID(rawValue: "g"), role: .group, rawRole: "AXGroup", title: "Grupo", frame: Self.folder, app: app),
+                page,
+                ScreenElement(id: ElementID(rawValue: "t"), role: .staticText, rawRole: "AXStaticText", title: "Um parágrafo da página", frame: Self.folder, parent: page.id, depth: 1, app: app),
+                ScreenElement(id: ElementID(rawValue: "pa"), role: .other, rawRole: "AXParagraph", title: "Parágrafo solto", frame: Self.folder, parent: page.id, depth: 1, app: app),
+                ScreenElement(id: ElementID(rawValue: "pl"), role: .other, rawRole: "paragraph", title: "Parágrafo Linux", frame: Self.folder, parent: page.id, depth: 1, app: app),
+            ]
+            let snapshot = AccessibilitySnapshot(app: app, elements: rejected, capturedAt: Date())
+            for bad in rejected {
+                let got = DragByReference.destination(approved: bad, named: bad, in: snapshot)
+                #expect(got == nil, "\(system) \(bad.rawRole) \(bad.role): got \(String(describing: got))")
+                let source = ScreenElement(id: ElementID(rawValue: "src"), role: .row, rawRole: "AXRow", label: "x", app: app)
+                var context = SafetyContext(
+                    target: TargetContext(app: app, windowTitle: nil, url: nil, element: source, isSecureTextField: false),
+                    now: Date(timeIntervalSince1970: 1)
+                )
+                context.target.surroundings.dragDestination = got
+                #expect(ConfirmationQuestion.text(for: drag, context: context, preferredLanguages: ["pt-BR"], on: system) == expectedPT)
+                #expect(ConfirmationQuestion.text(for: drag, context: context, preferredLanguages: ["en-US"], on: system) == expectedEN)
+            }
+            // A text child inside a row resolves to the row holder.
+            let row = ScreenElement(id: ElementID(rawValue: "r"), role: .row, rawRole: "AXRow", title: holderName, frame: Self.folder, app: app)
+            let label = ScreenElement(id: ElementID(rawValue: "lbl"), role: .staticText, rawRole: "AXStaticText", title: holderName, frame: Self.folder, parent: row.id, depth: 1, app: app)
+            let rowSnapshot = AccessibilitySnapshot(app: app, elements: [row, label], capturedAt: Date())
+            #expect(DragByReference.destination(approved: label, named: nil, in: rowSnapshot)?.id == row.id)
+            #expect(DragByReference.destination(approved: label, named: row, in: rowSnapshot)?.id == row.id)
+            // Named button, tab, row, cell, image stay accepted.
+            for role in [ElementRole.button, .tab, .row, .cell, .image] {
+                let target = ScreenElement(id: ElementID(rawValue: "ok-\(role.rawValue)"), role: role, rawRole: "AX\(role.rawValue)", title: holderName, frame: Self.folder, app: app)
+                let okSnapshot = AccessibilitySnapshot(app: app, elements: [target], capturedAt: Date())
+                #expect(DragByReference.destination(approved: target, named: target, in: okSnapshot)?.id == target.id)
+            }
+        }
+    }
+
+    @Test("Returning nil for rejected drag destinations never refuses or asks differently in SafetyStepGate")
+    func nilDragDestinationPreservesSafetyDecision() async {
+        let systems: [(HostSystem, AppRef)] = [
+            (.mac, AppRef(bundleID: "com.apple.finder", name: "Finder", pid: 1)),
+            (.windows, AppRef(bundleID: "explorer.exe", name: "Explorador de Arquivos", pid: 2)),
+            (.linux, AppRef(bundleID: "org.gnome.Nautilus", name: "Arquivos", pid: 3)),
+        ]
+        let drag = ActionStep(
+            id: UUID(), action: .drag(from: Point(x: 10, y: 10), to: Point(x: 200, y: 200)), origin: .planner)
+        for (system, app) in systems {
+            let source = ScreenElement(id: ElementID(rawValue: "src"), role: .row, rawRole: "AXRow", label: "x", frame: Rect(x: 0, y: 0, width: 40, height: 20), app: app)
+            let page = ScreenElement(id: ElementID(rawValue: "p"), role: .other, rawRole: "AXWebArea", title: "Inbox - Gmail", frame: Self.folder, app: app)
+            let rejected: [ScreenElement] = [
+                ScreenElement(id: ElementID(rawValue: "w"), role: .window, rawRole: "AXWindow", title: "Inbox - Gmail", frame: Self.folder, app: app),
+                ScreenElement(id: ElementID(rawValue: "l"), role: .list, rawRole: "AXList", title: "Lista", frame: Self.folder, app: app),
+                ScreenElement(id: ElementID(rawValue: "s"), role: .scrollArea, rawRole: "AXScrollArea", title: "Área", frame: Self.folder, app: app),
+                page,
+                ScreenElement(id: ElementID(rawValue: "t"), role: .staticText, rawRole: "AXStaticText", title: "Um parágrafo da página", frame: Self.folder, parent: page.id, depth: 1, app: app),
+                ScreenElement(id: ElementID(rawValue: "pa"), role: .other, rawRole: "AXParagraph", title: "Parágrafo solto", frame: Self.folder, parent: page.id, depth: 1, app: app),
+                ScreenElement(id: ElementID(rawValue: "pl"), role: .other, rawRole: "paragraph", title: "Parágrafo Linux", frame: Self.folder, parent: page.id, depth: 1, app: app),
+            ]
+            let snapshot = AccessibilitySnapshot(app: app, elements: [source] + rejected, capturedAt: Date())
+            let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: system)
+            for bad in rejected {
+                var withBad = StepGateContext(
+                    snapshot: snapshot, focusedApp: app, now: Date(timeIntervalSince1970: 1),
+                    resolvedElement: source, userRequestText: "arrasta x para lá")
+                withBad.dragDestination = bad
+                var withNil = withBad
+                withNil.dragDestination = DragByReference.destination(approved: bad, named: bad, in: snapshot)
+                #expect(withNil.dragDestination == nil)
+                let before = await gate.evaluate(step: drag, context: withBad)
+                let after = await gate.evaluate(step: drag, context: withNil)
+                switch (before, after) {
+                case (.allow, .allow), (.block, .block):
+                    break
+                case let (.confirm(oldRequest, oldEval, oldVoice, oldTerms), .confirm(newRequest, newEval, newVoice, newTerms)):
+                    #expect(oldRequest.risk == newRequest.risk)
+                    #expect(oldEval?.verdict == newEval?.verdict)
+                    #expect(oldEval?.risk == newEval?.risk)
+                    #expect(oldEval?.reasons == newEval?.reasons)
+                    #expect(oldEval?.requiresPhysicalConfirmation == newEval?.requiresPhysicalConfirmation)
+                    #expect(oldEval?.voiceConfirmationAllowed == newEval?.voiceConfirmationAllowed)
+                    #expect(oldEval?.sessionRememberAllowed == newEval?.sessionRememberAllowed)
+                    #expect(oldVoice == newVoice)
+                    #expect(oldTerms == newTerms)
+                    #expect(newRequest.onScreen.contains("destino desconhecido") || newRequest.onScreen.contains("destino que não consegui ler")
+                            || newRequest.onScreen.contains("unknown destination") || newRequest.onScreen.contains("destination I couldn't read"),
+                            "\(system) \(bad.rawRole): \(newRequest.onScreen)")
+                default:
+                    Issue.record("\(system) \(bad.rawRole): decision changed from \(before) to \(after)")
+                }
+            }
+        }
+    }
 }

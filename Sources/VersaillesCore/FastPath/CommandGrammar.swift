@@ -176,7 +176,7 @@ public struct CommandGrammar: Sendable {
         if let result = pressAction(words: words, joined: joined) { return result }
 
         // --- type literal text (original remainder preserves accents)
-        if let result = typeAction(normalized: normalized, words: words, originalRemainder: originalRemainder, front: snapshot?.app.name) {
+        if let result = typeAction(normalized: normalized, words: words, originalRemainder: originalRemainder, front: snapshot?.app) {
             return result
         }
 
@@ -220,6 +220,8 @@ public struct CommandGrammar: Sendable {
         guard words.count >= 5 else { return false }
         // "abre as configurações de data e hora": one page of the Settings, not two requests.
         if (1...2).contains(where: { settingsPage(Array(words[$0...])) != nil }) { return false }
+        // "digita ls e aperta enter": the key that closes a dictation, and not a second order.
+        if FieldTypingRequest.typingVerbs.contains(words[0]), RequestSpans.keyAfterConnector(words) { return false }
         // "abre o Safari e digita ..." / "open Safari and type ..."
         let joins = words.indices.filter { words[$0] == "e" || words[$0] == "and" }
         guard !joins.isEmpty else { return false }
@@ -1431,10 +1433,17 @@ public struct CommandGrammar: Sendable {
     /// The most words typed as they are; more may be something to write.
     static let longestDictation = 12
 
-    /// `front`: the name of the application in front, which is one whether or not it is installed.
-    private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: String?) -> CommandMatch? {
+    /// `front`: the application in front, whose name is one of an application whether or not it is installed.
+    private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: AppRef?) -> CommandMatch? {
+        let inTerminal = KnownApplications.isTerminal(app: front, on: system)
+        if let originalRemainder, let placed = DictatedWords.barePlacement(originalRemainder),
+           placed.text.split(separator: " ").count <= Self.longestDictation {
+            // Before the signs are written: "ponto final" is a stop the person asked for.
+            let text = inTerminal ? Self.withoutTheClosingStop(placed.text) : placed.text
+            return .local([.typeText(text: WordsToWrite.written(text), into: nil)])
+        }
         guard let first = words.first, FieldTypingRequest.typingVerbs.contains(first) else { return nil }
-        if let originalRemainder, let split = keyAfterDictation(originalRemainder) {
+        if let originalRemainder, let split = keyAfterDictation(originalRemainder, inTerminal: inTerminal) {
             let head = TextNormalizer.normalize(split.head)
             if case let .local(typed)? = typeAction(normalized: head, words: TextNormalizer.words(head), originalRemainder: split.head, front: front) {
                 return .local(typed + [split.key])
@@ -1445,7 +1454,7 @@ public struct CommandGrammar: Sendable {
         if originalRemainder.map(WritingRequest.isMarkedAsText) != true, WritingRequest.isNoDictation(words, isPlace: isPlace) {
             return .noMatch(.openEndedTask)
         }
-        let dictated = originalRemainder.flatMap { self.dictated($0, front: front) }
+        let dictated = originalRemainder.flatMap { self.dictated($0, front: front?.name) }
         let isPlaced = if case .words(_, _?)? = dictated { true } else { false }
 
         // Named-field targeting ("digita X no campo de busca", "escreve '...' no campo de notas"):
@@ -1493,7 +1502,8 @@ public struct CommandGrammar: Sendable {
                     return .noMatch(.openEndedTask)
                 }
                 if lower.split(separator: " ").count <= Self.longestDictation {
-                    return .local([.typeText(text: WordsToWrite.written(tail), into: nil)])
+                    // Before the signs are written: "ponto final" is a stop the person asked for.
+                    return .local([.typeText(text: WordsToWrite.written(inTerminal ? Self.withoutTheClosingStop(tail) : tail), into: nil)])
                 }
                 return .noMatch(.openEndedTask)
             }
@@ -1503,16 +1513,50 @@ public struct CommandGrammar: Sendable {
 
     /// "Digita bom dia. Aperta enter": a sentence ends what is dictated, and all that follows it is a key to press. Not between quotes, and
     /// not after a comma, which the text itself may have.
-    private func keyAfterDictation(_ said: String) -> (head: String, key: Action)? {
+    private func keyAfterDictation(_ said: String, inTerminal: Bool) -> (head: String, key: Action)? {
         let tokens = LiveSpeechTokens(said), words = tokens.words
         guard let verb = protectedWords(words, said).keyVerb else { return nil }
         var name = words[(verb + 1)...].drop { ["o", "a", "the", "tecla"].contains($0) }
         if name.count > 1, name.last == "key" { name = name.dropLast() }
         guard name.count == 1, let key = name.first, ["enter", "return", "tab", "esc", "escape"].contains(key),
               let action = spokenKeyAction(key: key, modifiers: []) else { return nil }
-        let head = said[..<tokens.tokens[verb].range.lowerBound].trimmingCharacters(in: .whitespaces)
+        var head = said[..<tokens.tokens[verb].range.lowerBound].trimmingCharacters(in: .whitespaces)
+        // "Digita ls e dá Enter": the connectors that join the key to the dictation are no part of the text. A stop between them
+        // ends the dictation first, so "Digita a e. Aperta enter" types "a e", the connector included.
+        if verb >= 2, CompoundRequest.connectors.contains(words[verb - 1]) {
+            let gap = said[tokens.tokens[verb - 1].range.upperBound..<tokens.tokens[verb].range.lowerBound]
+            if !gap.contains(where: ".!?…".contains), let cut = Self.beforeTheConnector(head) { head = cut }
+        }
         // The stop is the recognizer's mark of the end, not a letter of the text.
-        return (head.hasSuffix(".") ? String(head.dropLast()) : head, action)
+        return (inTerminal ? Self.withoutTheClosingStop(head) : head.hasSuffix(".") ? String(head.dropLast()) : head, action)
+    }
+
+    /// `head` without the connectors that close it, and the comma or the stop the recognizer put before them. Nil when none is there.
+    private static func beforeTheConnector(_ head: String) -> String? {
+        var rest = head
+        var removed = false
+        while true {
+            let trimmed = rest.trimmingCharacters(in: .whitespaces)
+            let words = LiveSpeechTokens(trimmed).words
+            guard let last = words.last, CompoundRequest.connectors.contains(last) else { break }
+            let tokens = LiveSpeechTokens(trimmed).tokens
+            rest = String(trimmed[..<tokens[tokens.count - 1].range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            removed = true
+        }
+        guard removed else { return nil }
+        // The comma and the stop are the recognizer's only where they stick to a word ("ls.", "ls,"). A dot set apart is the
+        // command's own: "git add ." and "cd .." keep it.
+        var bare = rest.trimmingCharacters(in: .whitespaces)
+        while bare.hasSuffix(",") || bare.hasSuffix(";") { bare = String(bare.dropLast()).trimmingCharacters(in: .whitespaces) }
+        bare = withoutTheClosingStop(bare).trimmingCharacters(in: .whitespaces)
+        return bare.isEmpty ? nil : bare
+    }
+
+    /// `said` without the one stop the recognizer closes it with, which a terminal takes as part of the command. After a space, a slash
+    /// or another stop it is the command's own: "git add .", "cd ..".
+    private static func withoutTheClosingStop(_ said: String) -> String {
+        guard said.hasSuffix("."), said.dropLast().last.map({ $0.isLetter || $0.isNumber }) == true else { return said }
+        return String(said.dropLast())
     }
 
     private func isPlace(_ name: String) -> Bool {
@@ -1533,7 +1577,14 @@ public struct CommandGrammar: Sendable {
 
     /// Where the words of `actions` go, when they were dictated with a place: "embaixo: ligar pro João".
     func placement(of actions: [Action], dictatedIn request: String?) -> TextPlacement? {
-        guard case .typeText? = actions.first, case let .words(_, place?)? = request.flatMap({ dictated($0) }) else { return nil }
+        guard case .typeText? = actions.first, let request else { return nil }
+        let place: DictatedWords.Place?
+        if case let .words(_, found?)? = dictated(request) {
+            place = found
+        } else {
+            place = DictatedWords.barePlacement(request)?.place
+        }
+        guard let place else { return nil }
         return switch place {
         case .here: nil
         case .line: .ownLine

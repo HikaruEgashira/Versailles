@@ -14,7 +14,17 @@ enum WindowList {
         Thread.isMainThread ? ask() : DispatchQueue.main.sync(execute: ask)
     }
 
+    /// All windows across every Space (including full-screen Spaces), read on the main thread for the same deadlock reason as `onScreen`.
+    /// Only owner PID, layer, and bounds are needed by callers: no Screen Recording permission is required.
+    static func allSpaces(_ ask: () -> [[String: Any]]? = askedAll) -> [[String: Any]]? {
+        Thread.isMainThread ? ask() : DispatchQueue.main.sync(execute: ask)
+    }
+
     private static func asked() -> [[String: Any]]? {
         CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    }
+
+    private static func askedAll() -> [[String: Any]]? {
+        CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     }
 }

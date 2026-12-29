@@ -166,6 +166,8 @@ private enum TargetResolutionError: Error {
     case noWindowCommand(WindowPlace)
     /// The person took the window while it was on its way there.
     case windowTaken
+    /// The application has no window to act on, after being asked for one: the one sentence of no window.
+    case noWindow(String)
     /// The old text was typed over, and the rest of the new one could not follow, for this reason.
     case stoppedHalfway(String)
     /// The person's own text would get a line break where nothing tells that a key only breaks the line. No key was sent.
@@ -1269,6 +1271,11 @@ public struct ActionExecutor: Sendable {
             guard let menuCommand, let place = WindowPlace(combo), let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
             }
+            // An application running with no window gets one first: the same as "abre X", and then the window goes where it was asked.
+            if await menuCommand.hasWindow(of: app) == false {
+                guard try await ensureAWindow(of: app) else { throw TargetResolutionError.noWindowCommand(place) }
+                guard await menuCommand.hasWindow(of: app) != false else { throw TargetResolutionError.noWindow(app.name) }
+            }
             try await bringToFront(app)
             try Task.checkCancellation()
             await tracker.use(.accessibility)
@@ -1293,8 +1300,18 @@ public struct ActionExecutor: Sendable {
             do {
                 try await applications.perform(command, in: app)
             } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
-                guard let place = WindowPlace(combo) else { throw error }
-                throw TargetResolutionError.noWindowCommand(place)
+                // A program of the tray, or one running with no window: asked for one first, as "abre X" does, then once more.
+                guard combo.isFillOrPlace(on: system) else { throw error }
+                guard try await ensureAWindow(of: app) else {
+                    guard let place = WindowPlace(combo) else { throw error }
+                    throw TargetResolutionError.noWindowCommand(place)
+                }
+                do {
+                    try await applications.perform(command, in: app)
+                } catch let retry where !(retry is CancellationError || retry is ScreenOutOfReach) {
+                    guard let place = WindowPlace(combo) else { throw retry }
+                    throw TargetResolutionError.noWindowCommand(place)
+                }
             }
             await tracker.markEffectApplied()
 
@@ -1302,6 +1319,14 @@ public struct ActionExecutor: Sendable {
         case let .press(combo) where combo.targetsFrontApplication && deletedItem == nil:
             guard let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
+            }
+            // A running application with no window gets one before a key that fills or places its window: the same as "abre X".
+            if combo.isFillOrPlace(on: system), let menuCommand, await menuCommand.hasWindow(of: app) == false {
+                if try await ensureAWindow(of: app) {
+                    guard await menuCommand.hasWindow(of: app) != false else { throw TargetResolutionError.noWindow(app.name) }
+                } else if let place = WindowPlace(combo) {
+                    throw TargetResolutionError.noWindowCommand(place)
+                }
             }
             try await bringToFront(app)
             try Task.checkCancellation()
@@ -1323,6 +1348,7 @@ public struct ActionExecutor: Sendable {
                 try Task.checkCancellation()
                 guard allowed, pause.take() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
             }
+            if combo.isCloseOrQuitCommand, await !isFrontmost(app) { throw TargetResolutionError.appLeftFront(app.name) }
             try await input.execute(.press(key))
             await tracker.markEffectApplied()
 
@@ -1387,6 +1413,10 @@ public struct ActionExecutor: Sendable {
             let element = try await pinElement(elementID, approvedTarget: approvedTarget)
             try Task.checkCancellation()
             if resuming != nil, !VideoPlayback.stillPaused(element) { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+            if name.caseInsensitiveCompare("AXSelectAll") == .orderedSame {
+                _ = try await selectAll(in: element, context: context)
+                return
+            }
             if let titles = ItemDeletion.menuTitles(for: name) {
                 // The menu takes what is chosen now, which has to be the very item that was judged.
                 guard element.isSelected else { throw ApprovedElementError.changed(elementID, attribute: "selection") }
@@ -1464,7 +1494,8 @@ public struct ActionExecutor: Sendable {
             try await accessibility.setValue(written, on: element.id)
             await tracker.markEffectApplied()
             if readsBackText {
-                _ = try await confirmWritten(written, into: element, before: element.value, typed: false)
+                await tracker.setWrittenField(
+                    try await confirmWritten(written, into: element, before: element.value, typed: false))
             }
 
         case let .wait(milliseconds):
@@ -1516,8 +1547,27 @@ public struct ActionExecutor: Sendable {
         guard await isFrontmost(app) else { throw TargetResolutionError.appLeftFront(app.name) }
     }
 
+    /// Asks `app` for a window, opening by identifier when known. Only `ApplicationOpenFailure.noWindowPrefix` becomes
+    /// `TargetResolutionError.noWindow(app.name)` (never the identifier); other non-cancel, non-out-of-reach failures return `false`
+    /// so the caller falls back to the placement failure that `main` returned.
+    private func ensureAWindow(of app: AppRef) async throws -> Bool {
+        try Task.checkCancellation()
+        do {
+            _ = try await applications.open(application: app.bundleID ?? app.name)
+            return true
+        } catch let error where error is CancellationError || error is ScreenOutOfReach || (error as? VersaillesError) == .cancelled {
+            throw error
+        } catch {
+            if Self.describe(error).hasPrefix(ApplicationOpenFailure.noWindowPrefix) {
+                throw TargetResolutionError.noWindow(app.name)
+            }
+            return false
+        }
+    }
+
     private func bringToFront(_ app: AppRef) async throws {
         if await isFrontmost(app) { return }
+        try Task.checkCancellation()
         try await applications.activate(app)
         let polls = max(1, Int(Self.frontTimeout / Self.frontPoll))
         for _ in 0..<polls {
@@ -2644,6 +2694,183 @@ public struct ActionExecutor: Sendable {
         takesTextInBlocks(field) && field.value?.isEmpty != true
     }
 
+    /// Whether typing `text` into `field` replaces an existing short numeric value (font size, quantity, zoom)
+    /// instead of joining it (`"12"` + `"14"` -> `"1214"`). Excludes multi-line fields, search boxes, secure
+    /// fields, phone/code fields, long digit strings, and values left half-typed with trailing spaces or punctuation.
+    static func replacesShortNumericValue(text: String, in field: ScreenElement) -> Bool {
+        guard !ExistingTextProtection.isMultiline(field),
+              takesTextInBlocks(field),
+              !FieldFinder.isSearch(field),
+              !SurfaceClassifier.isSecureTextField(field),
+              !ObservationValuePolicy.isSecureSingleElement(field),
+              !isCodeOrPhoneField(field),
+              let existing = field.value,
+              existing == existing.trimmingCharacters(in: .whitespacesAndNewlines),
+              isShortNumericValue(existing),
+              text.first?.isWhitespace != true,
+              !text.contains(where: \.isNewline),
+              isShortNumericValue(text)
+        else { return false }
+        return true
+    }
+
+    /// Whether the clause of `request` that carries `value` (or `existing`) asks to append to what the field holds.
+    /// Words from unrelated clauses (`"adiciona uma linha e muda a fonte para 14"`, `"anexa o arquivo e coloca
+    /// quantidade 5"`, `"abre a planilha e depois muda a fonte para 14"`) do not count.
+    static func requestAsksToAppend(_ request: String?, value: String, to existing: String? = nil) -> Bool {
+        guard let request else { return false }
+        let clauses = appendClauses(of: request)
+        guard !clauses.isEmpty else { return false }
+        let valueTokens = TextNormalizer.words(TextNormalizer.normalize(value))
+        let existingTokens = existing.map { TextNormalizer.words(TextNormalizer.normalize($0)) } ?? []
+        let relevant = clauses.filter {
+            (!valueTokens.isEmpty && containsTokens(valueTokens, in: $0))
+                || (!existingTokens.isEmpty && containsTokens(existingTokens, in: $0))
+        }
+        let targetClauses = relevant.isEmpty ? (clauses.count == 1 ? clauses : []) : relevant
+        // A clause that says to change the value replaces it, whatever else it says: "continua 12 mas troca para 14"
+        // and "o resto fica 12, muda para 14" must not read as completing the field.
+        if targetClauses.contains(where: { clause in clause.contains { replaceVerbs.contains($0) } }) { return false }
+        return targetClauses.contains { clauseAsksToAppend($0, existingTokens: existingTokens) }
+    }
+
+    private static func appendClauses(of request: String) -> [[String]] {
+        var text = request.replacingOccurrences(of: #"\s+(?:e\s+depois|e|então|entao|and\s+then|and|then)\s+"#, with: " , ", options: [.regularExpression, .caseInsensitive])
+        text = text.replacingOccurrences(of: #"\s+depois\s+(?!(?:do|da|dos|das|de)\b)"#, with: " , depois ", options: [.regularExpression, .caseInsensitive])
+        // Keep "digita o resto: 14" in one clause while still splitting colon-separated sentences.
+        text = text.replacingOccurrences(of: #":(?=\s*\d)"#, with: " ", options: .regularExpression)
+        return text.split(whereSeparator: { ",;.!?:\n".contains($0) })
+            .map { TextNormalizer.words(TextNormalizer.normalize(String($0))) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func clauseAsksToAppend(_ words: [String], existingTokens: [String]) -> Bool {
+        if words.contains(where: { word in appendStems.contains { word.hasPrefix($0) } }) { return true }
+        if words.contains(where: { $0.hasPrefix("anex") }), words.allSatisfy({ !attachmentNouns.contains($0) }) { return true }
+        let joined = " \(words.joined(separator: " ")) "
+        if appendPhrases.contains(where: { joined.contains(" \($0) ") }) { return true }
+        if hasRelativeAppendPhrase(words, existingTokens: existingTokens) { return true }
+        if hasMoreDigitPhrase(words) { return true }
+        if hasMissingOrRestPhrase(words, existingTokens: existingTokens) { return true }
+        if words.indices.contains(where: { index in
+            ["completa", "completar", "complete", "continua", "continuar", "continue"].contains(words[index])
+                && words[(index + 1)..<min(words.count, index + 5)].contains { ["com", "with"].contains($0) || $0.first?.isNumber == true }
+        }) { return true }
+        if words.contains(where: { ["adiciona", "adicione", "add"].contains($0) }) {
+            return words.allSatisfy { !cartTargets.contains($0) }
+        }
+        return false
+    }
+
+    /// Matches `"escreve/põe/bota/coloca/digita mais um 4"` and `"write/put/type/enter one more 4"`. Also, when the
+    /// number closes the clause, `"coloca mais 4"`, `"põe 4 a mais"` and `"put 4 more"`. Never `"mais 2 pontos, deixa 14"`
+    /// nor `"põe 14 em vez de mais 4"`, where no verb sits right before `mais` at the end.
+    private static func hasMoreDigitPhrase(_ words: [String]) -> Bool {
+        let last = words.count - 1
+        for index in words.indices {
+            if moreDigitVerbsPT.contains(words[index]), index + 3 < words.count,
+               words[index + 1] == "mais", ["um", "uma", "1"].contains(words[index + 2]),
+               words[index + 3].first?.isNumber == true { return true }
+            if moreDigitVerbsEN.contains(words[index]), index + 3 < words.count,
+               ["one", "1"].contains(words[index + 1]), words[index + 2] == "more",
+               words[index + 3].first?.isNumber == true { return true }
+            if moreDigitVerbsPT.contains(words[index]), index + 2 == last, words[index + 1] == "mais",
+               words[index + 2].first?.isNumber == true { return true }
+            if moreDigitVerbsPT.contains(words[index]), index + 3 == last, words[index + 1].first?.isNumber == true,
+               words[index + 2] == "a", words[index + 3] == "mais" { return true }
+            if moreDigitVerbsEN.contains(words[index]), index + 2 == last, words[index + 1].first?.isNumber == true,
+               words[index + 2] == "more" { return true }
+        }
+        return false
+    }
+
+    /// Matches `"digita o resto: 14"`, `"falta o 4"` and `"só falta o 4"`.
+    private static func hasMissingOrRestPhrase(_ words: [String], existingTokens: [String]) -> Bool {
+        let joined = " \(words.joined(separator: " ")) "
+        if (joined.contains(" o resto ") || joined.contains(" the rest ")),
+           words.allSatisfy({ !replaceVerbs.contains($0) }),
+           words.contains(where: { moreDigitVerbsPT.contains($0) || moreDigitVerbsEN.contains($0) || $0.first?.isNumber == true }) {
+            return true
+        }
+        for index in words.indices where ["falta", "faltam", "faltou", "missing"].contains(words[index]) {
+            var cursor = index + 1
+            if cursor < words.count, ["o", "a", "os", "as", "the"].contains(words[cursor]) { cursor += 1 }
+            guard cursor < words.count else { continue }
+            if words[cursor].first?.isNumber == true { return true }
+            if !existingTokens.isEmpty, Array(words[cursor...]).starts(with: existingTokens) { return true }
+        }
+        return false
+    }
+
+    /// Matches `"depois do 12"`, `"after the 12"`, `"junto com o 12"` and `"junto com o que já está"` without matching
+    /// bare `"depois"`, `"after"` or `"junto"`.
+    private static func hasRelativeAppendPhrase(_ words: [String], existingTokens: [String]) -> Bool {
+        func pointsToExisting(at index: Int, allowsBareQue: Bool = false) -> Bool {
+            guard index < words.count else { return false }
+            let tail = words[index...]
+            if tail.starts(with: ["o", "que"]) || tail.starts(with: ["what"]) || allowsBareQue && tail.first == "que" {
+                return true
+            }
+            var cursor = index
+            if ["o", "a", "os", "as", "the"].contains(words[cursor]), cursor + 1 < words.count {
+                cursor += 1
+            }
+            if words[cursor].first?.isNumber == true { return true }
+            return !existingTokens.isEmpty && Array(words[cursor...]).starts(with: existingTokens)
+        }
+        for index in words.indices {
+            if words[index] == "depois", index + 1 < words.count,
+               ["do", "da", "dos", "das", "de"].contains(words[index + 1]),
+               pointsToExisting(at: index + 2, allowsBareQue: words[index + 1] != "de") { return true }
+            if words[index] == "after", index + 1 < words.count {
+                if pointsToExisting(at: index + 1) { return true }
+            }
+            if words[index] == "junto", index + 1 < words.count {
+                if words[index + 1] == "com", pointsToExisting(at: index + 2) { return true }
+                if ["ao", "a"].contains(words[index + 1]), pointsToExisting(at: index + 2, allowsBareQue: true) { return true }
+            }
+            if words[index] == "together", index + 2 < words.count, words[index + 1] == "with" {
+                if pointsToExisting(at: index + 2) { return true }
+            }
+        }
+        return false
+    }
+
+    private static let moreDigitVerbsPT: Set<String> = [
+        "escreve", "escreva", "poe", "ponha", "bota", "bote", "coloca", "coloque", "digita", "digite",
+    ]
+    private static let moreDigitVerbsEN: Set<String> = ["write", "put", "type", "enter"]
+    private static let replaceVerbs: Set<String> = ["muda", "mude", "troca", "troque", "altera", "altere", "deixa", "deixe", "change", "replace", "set"]
+
+    private static func containsTokens(_ needle: [String], in haystack: [String]) -> Bool {
+        guard !needle.isEmpty, haystack.count >= needle.count else { return false }
+        return (0...(haystack.count - needle.count)).contains { Array(haystack[$0..<($0 + needle.count)]) == needle }
+    }
+
+    private static func isShortNumericValue(_ raw: String) -> Bool {
+        let value = raw.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty, value.count <= 12, !value.contains(where: \.isNewline) else { return false }
+        return value.wholeMatch(of: /^[+-]?\d{1,5}(?:[.,]\d{1,4})?(?: ?(?:%|px|pt|em|rem|cm|mm|in|°))?$/) != nil
+    }
+
+    private static func isCodeOrPhoneField(_ field: ScreenElement) -> Bool {
+        let names = [field.title, field.label, field.placeholder, field.help].compactMap { $0 }.joined(separator: " ")
+        return TextNormalizer.words(TextNormalizer.normalize(names)).contains(where: codeOrPhoneWords.contains)
+    }
+
+    private static let appendStems: [String] = ["acrescent", "append", "concat"]
+    private static let appendPhrases: [String] = ["no final", "ao final", "no fim", "at the end", "to the end", "digita mais", "type more"]
+    private static let attachmentNouns: Set<String> = [
+        "arquivo", "arquivos", "file", "files", "documento", "documentos", "doc", "pdf", "foto", "fotos",
+        "imagem", "imagens", "image", "planilha", "sheet", "video", "audio", "comprovante", "receipt", "attachment", "anexo",
+    ]
+    private static let cartTargets: Set<String> = ["carrinho", "sacola", "cart", "bag", "lista", "list"]
+    private static let codeOrPhoneWords: Set<String> = [
+        "telefone", "phone", "tel", "fone", "celular", "whatsapp", "mobile", "cep", "zip", "postal",
+        "codigo", "code", "pin", "otp", "2fa", "token", "sms", "cpf", "cnpj", "cartao", "card", "cvv",
+        "cvc", "conta", "account", "agencia", "routing", "iban", "serial", "chave", "key", "senha", "password",
+    ]
+
     /// Whether what `focused` holds is still to be selected: the page put it in the place of `field`, which was.
     private static func needsSelecting(_ focused: ScreenElement, insteadOf field: ScreenElement, replaces: Bool) -> Bool {
         replaces && focused.id != field.id && holdsReplaceableText(focused)
@@ -3270,6 +3497,8 @@ public struct ActionExecutor: Sendable {
                 return noWindowCommandReason(place)
             case .windowTaken:
                 return windowTakenReason
+            case let .noWindow(name):
+                return ApplicationOpenFailure.noWindowReason(name)
             case let .stoppedHalfway(reason):
                 return "Stopped halfway through a change of text: \(reason)"
             case .lineBreakMaySend:

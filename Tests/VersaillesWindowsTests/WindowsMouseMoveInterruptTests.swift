@@ -74,6 +74,28 @@ private struct PopupUnderCursor {
     }
 }
 
+/// Waits until `collector` receives the event that ends a turn started after `before` events were already seen.
+private func waitForTurnEnd(
+    in collected: OSAllocatedUnfairLock<[AgentEvent]>,
+    after before: Int
+) async -> [AgentEvent] {
+    while !Task.isCancelled {
+        let seen = collected.withLock { $0 }
+        let turn = seen.dropFirst(before)
+        if let started = turn.firstIndex(where: {
+            if case let .stateChanged(state) = $0 { return state == .thinking || state == .acting }
+            return false
+        }), turn[turn.index(after: started)...].contains(where: {
+            if case let .stateChanged(state) = $0 { return state == .interrupted || state == .idle || state == .error }
+            return false
+        }) {
+            return seen
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return collected.withLock { $0 }
+}
+
 @Suite("Windows mouse move interrupt")
 struct WindowsMouseMoveInterruptTests {
     private static let tag = WindowsInputDriver.defaultAgentTag
@@ -126,6 +148,49 @@ struct WindowsMouseMoveInterruptTests {
         var filter = makeFilter(at: (200, 200))
         let kind = versailles_win_hooks_classify_mouse(&filter, Self.move, 220, 200, 0, 0, 5, 96)
         #expect(kind == 1)
+    }
+
+    @Test("real wheel scroll reports kind 5, throttles within 100 ms, and ignores injected scroll")
+    func wheelScrollClassificationAndHubDelivery() async {
+        var filter = makeFilter(at: (200, 200))
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEWHEEL), 200, 200, 0, 0, 10, 96) == 5)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEWHEEL), 200, 200, 0, 0, 20, 96) == -1)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEHWHEEL), 200, 200, 0, 0, 109, 96) == -1)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEHWHEEL), 200, 200, 0, 0, 110, 96) == 5)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEWHEEL), 200, 200, Self.injected, Self.tag, 220, 96) == -1)
+        #expect(versailles_win_hooks_classify_mouse(&filter, UInt32(WM_MOUSEHWHEEL), 200, 200, 0, Self.tag, 330, 96) == -1)
+
+        let hub = WindowsUserActivityHub(agentTag: Self.tag)
+        var events = hub.userActivityWithPoint.makeAsyncIterator()
+        hub.deliver(kind: 5, x: 42, y: 84, timestampMs: 1_000)
+        let heard = await events.next()
+        #expect(heard?.0 == .scrollWheel && heard?.1 == Point(x: 42, y: 84))
+    }
+
+    @Test("configured shortcut keys and their modifiers are filtered by keyboard hook")
+    func configuredShortcutKeysAreFiltered() {
+        let ctrlAlt = WindowsShortcut.control | WindowsShortcut.alt
+        let space = UInt32(VK_SPACE)
+        let ctrlAltBits = Int32((1 << 2) | (1 << 4)) // VK_LCONTROL | VK_LMENU
+        let ctrlAltShiftBits = ctrlAltBits | (1 << 0) // + VK_LSHIFT
+        let winBits = Int32(1 << 6) // VK_LWIN
+
+        #expect(versailles_win_hooks_is_shortcut_key(space, ctrlAltBits, ctrlAlt, space) == 1)
+        #expect(versailles_win_hooks_is_shortcut_key(UInt32(VK_LCONTROL), 1 << 2, ctrlAlt, space) == 1)
+        #expect(versailles_win_hooks_is_shortcut_key(UInt32(VK_RCONTROL), 1 << 3, ctrlAlt, space) == 1)
+        #expect(versailles_win_hooks_is_shortcut_key(UInt32(VK_LMENU), 1 << 4, ctrlAlt, space) == 1)
+        #expect(versailles_win_hooks_is_shortcut_key(UInt32(VK_RMENU), 1 << 5, ctrlAlt, space) == 1)
+
+        #expect(versailles_win_hooks_is_shortcut_key(space, 0, ctrlAlt, space) == 0)
+        #expect(versailles_win_hooks_is_shortcut_key(space, ctrlAltShiftBits, ctrlAlt, space) == 0)
+        #expect(versailles_win_hooks_is_shortcut_key(space, winBits, ctrlAlt, space) == 0)
+        #expect(versailles_win_hooks_is_shortcut_key(UInt32(0x43), ctrlAltBits, ctrlAlt, space) == 0) // 'C'
+        #expect(versailles_win_hooks_is_shortcut_key(UInt32(VK_LSHIFT), 1 << 0, ctrlAlt, space) == 0)
+
+        let f8 = UInt32(VK_F8)
+        #expect(versailles_win_hooks_is_shortcut_key(f8, 0, 0, f8) == 1)
+        #expect(versailles_win_hooks_is_shortcut_key(f8, 1 << 2, 0, f8) == 0)
+        #expect(versailles_win_hooks_is_shortcut_key(space, ctrlAltBits, 0, 0) == 0)
     }
 
     @Test("deadzone keeps the same apparent logical distance at 100%, 150%, and 200% monitor scale")
@@ -294,6 +359,7 @@ struct WindowsMouseMoveInterruptTests {
         await assembly.start()
         defer { Task { await assembly.stop() } }
 
+        let beforeTurn = collected.withLock { $0.count }
         let runTask = Task { await assembly.submitText("executa passo") }
         let acting = await waitUntil {
             collected.withLock { $0.contains { if case .stepProposed(waitStep) = $0 { true } else { false } } }
@@ -324,7 +390,7 @@ struct WindowsMouseMoveInterruptTests {
         feed(720, 450, at: 300)
         await runTask.value
 
-        let seen = collected.withLock { $0 }
+        let seen = await waitForTurnEnd(in: collected, after: beforeTurn)
         #expect(seen.contains(.interrupted(.userMouse)))
         #expect(!seen.contains { if case .stepProposed(secondStep) = $0 { true } else { false } })
     }
@@ -438,11 +504,12 @@ extension WindowsPillTests {
         await assembly.start()
         defer { Task { await assembly.stop() } }
 
+        let beforeTurn = collected.withLock { $0.count }
         await assembly.submitText("move em tres passos")
         popupHolder.withLock { $0 }?.close()
         popupHolder.withLock { $0 = nil }
 
-        let run = collected.withLock { $0 }
+        let run = await waitForTurnEnd(in: collected, after: beforeTurn)
         let succeeded = run.filter { if case .stepFinished(_, .success) = $0 { true } else { false } }
         let interrupted = run.filter { if case .interrupted = $0 { true } else { false } }
         #expect(succeeded.count == steps.count, "expected \(steps.count) steps to finish, got \(succeeded.count), interrupted=\(interrupted)")
@@ -481,6 +548,7 @@ extension WindowsPillTests {
         await assembly.start()
         defer { Task { await assembly.stop() } }
 
+        let beforeTurn = collected.withLock { $0.count }
         let stopTask = Task { await assembly.submitText("executa passos") }
         var stepBStarted = false
         while !stepBStarted, !Task.isCancelled {
@@ -504,7 +572,7 @@ extension WindowsPillTests {
         assembly.input.hub.deliver(kind: Int(kind), x: Double(movedX), y: Double(movedY), timestampMs: 500)
 
         await stopTask.value
-        let run = collected.withLock { $0 }
+        let run = await waitForTurnEnd(in: collected, after: beforeTurn)
         #expect(run.contains(.interrupted(.userMouse)))
         #expect(!run.contains { if case .stepProposed(stepC) = $0 { true } else { false } })
     }

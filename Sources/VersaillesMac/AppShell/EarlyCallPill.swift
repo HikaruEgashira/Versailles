@@ -80,11 +80,12 @@ public final class EarlyCallPill {
     /// Whether it waits for something: a timer runs (tests).
     var isIdle: Bool { timer == nil }
 
-    /// Whether the person already said no to this call, or it only asks for its request again and the pill is no longer there:
-    /// nothing opens for that.
+    /// Whether the person already said no to this call, or it only asks for its request again and the pill is no longer there
+    /// (except a reading timeout in a quiet room where the call was never taken back).
     public func refuses(_ call: WakeActivation) -> Bool {
         defer { closedTheLast = false }
-        return wasClosed || (closedTheLast && call.wasTakenBack) || (call.isNotUnderstood && ![.shown, .held, .leaving].contains(state))
+        if wasClosed || (closedTheLast && call.wasTakenBack) { return true }
+        return call.isNotUnderstood && (call.wasTakenBack || call.soundWhileSaid != false) && ![.shown, .held, .leaving].contains(state)
     }
 
     /// The name was heard, or the request after it grew.
@@ -106,6 +107,12 @@ public final class EarlyCallPill {
         }
         state = .shown
         after(Self.patience) { $0.leave() }
+    }
+
+    /// The utterance ended and the recognizer is still reading it: keep the pill visible past `patience` so a timeout can ask again.
+    public func reading(for duration: Duration) {
+        guard state == .shown, !wasClosed, model.isEarlyCall else { return }
+        after(max(Self.patience, duration + .seconds(2))) { $0.leave() }
     }
 
     public func level(_ level: Float) {

@@ -220,6 +220,60 @@ struct WindowRequestTests {
     ])
     func theFrontByAPronoun(_ request: String, _ expected: String) { #expect(lines(request) == [expected]) }
 
+    @Test("An order said just now, or thrown to a side, with no object, is the window in front", arguments: [
+        ("Agora põe na esquerda.", Self.left), ("agora coloca na direita", Self.right), ("joga pra esquerda", Self.left),
+        ("now put it on the left", Self.left), ("agora joga para a direita", Self.right), ("now throw it to the left", Self.left),
+        ("Agora arrasta para a direita.", Self.right), ("agora coloca na metade esquerda da tela", Self.left),
+    ] as [(String, String)])
+    func theFrontByATimeLedOrder(_ request: String, _ expected: String) { #expect(lines(request) == [expected]) }
+
+    @Test("A verb heard as the first person, next to a place, is the order", arguments: [
+        ("Abre o Terminal e coloco ele na direita.", ["open \"Terminal\"", Self.right]), ("Abre o Terminal e boto ele na esquerda.", ["open \"Terminal\"", Self.left]),
+        ("coloco ele na direita", [Self.right]), ("boto ele na esquerda", [Self.left]), ("jogo ela pra direita", [Self.right]),
+    ] as [(String, [String])])
+    func heardAsFirstPerson(_ request: String, _ expected: [String]) {
+        // "Terminal" is installed on the Mac, and the catalog of this test has it by its name.
+        let apps = InstalledAppsCatalog(initialApps: Self.installed.snapshot() + [
+            Self.app("Terminal", "com.example.terminal"),
+        ])
+        let finder = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora", "com.example.letters"] })
+        #expect(lines(request, applications: finder) == expected)
+    }
+
+    @Test("A first-person verb next to a place that is not a window stays for whoever reads the screen", arguments: [
+        "coloco o texto na direita da tabela", "coloco o texto na direita", "boto o texto na esquerda", "coloco o texto na direita do título",
+    ])
+    func firstPersonElsewhere(_ request: String) { #expect(lines(request) == nil) }
+
+    @Test("A piece of a name is the application in front when exactly one open one answers to it", arguments: [
+        ("Coloca a calcu na direita", ["open \"Calculadora\"", Self.right]), ("coloca a calcu na esquerda", ["open \"Calculadora\"", Self.left]),
+        ("put the calcu on the right", ["open \"Calculadora\"", Self.right]),
+    ] as [(String, [String])])
+    func aPieceOfAnOpenName(_ request: String, _ expected: [String]) {
+        let apps = InstalledAppsCatalog(initialApps: [
+            Self.app("Calculadora", "com.example.calc"), Self.app("Lumora", "com.example.lumora"),
+        ])
+        let finder = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.calc", "com.example.lumora"] })
+        #expect(lines(request, applications: finder) == expected)
+        #expect(lines(request, front: AppRef(bundleID: "com.example.calc", name: "Calculadora", pid: 12), applications: finder) == [expected.last!])
+    }
+
+    @Test("A piece of a name that two open applications answer to, or that only a closed one answers to, is none", arguments: [
+        "Coloca a calcu na direita", "coloca a maresia na direita", "coloca a calcu na esquerda",
+    ])
+    func aPieceThatIsNotOneOpenApp(_ request: String) {
+        let apps = InstalledAppsCatalog(initialApps: [
+            Self.app("Calculadora", "com.example.calc"), Self.app("Maresia Nova", "com.example.tide.new"), Self.app("Maresia Velha", "com.example.tide.old"),
+            Self.app("Lumora", "com.example.lumora"),
+        ])
+        let finder = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora", "com.example.tide.new", "com.example.tide.old"] })
+        #expect(lines(request, applications: finder) == nil)
+        let onlyClosed = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora"] })
+        #expect(lines("Coloca a calcu na direita", applications: onlyClosed) == nil)
+        let onlyOneOpen = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.tide.new", "com.example.lumora"] })
+        #expect(lines("Coloca a maresia na direita", applications: onlyOneOpen) == ["open \"Maresia Nova\"", Self.right])
+    }
+
     @Test("The pronoun goes to every place", arguments: WindowPlace.allCases)
     func theFrontAnywhere(_ place: WindowPlace) {
         let expected = [place == .left ? Self.left : place == .right ? Self.right : Self.named(place)]
@@ -274,6 +328,37 @@ struct WindowRequestTests {
         "põe o ventania na direita", "esconde o ventan", "o ventania na esquerda",
     ])
     func aPieceAlone(_ request: String) { #expect(lines(request, applications: Self.piecesFinder) == nil) }
+
+    @Test("The new orders are local on the three systems and ask no model", arguments: [
+        ("Agora põe na esquerda.", [left]), ("agora coloca na direita", [right]), ("joga pra esquerda", [left]),
+        ("now put it on the left", [left]), ("Abre o Bloco Azul e coloco ele na direita.", ["open \"Bloco Azul\"", right]),
+        ("Coloca a calcu na direita", ["open \"Calculadora\"", right]), ("put the calcu on the right", ["open \"Calculadora\"", right]),
+    ] as [(String, [String])])
+    func newOrdersAskNoModel(_ request: String, _ expected: [String]) async throws {
+        let apps = InstalledAppsCatalog(initialApps: Self.installed.snapshot() + [Self.app("Calculadora", "com.example.calc")])
+        let generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        for system in HostSystem.allCases {
+            var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: apps, system: system), generator: generator,
+                                          plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux)))
+            engine.citedApplications = CitedApplicationFinder(applications: apps, openBundleIDs: { ["com.example.lumora", "com.example.calc"] })
+            var transcript = RoutingFixtures.transcript(request)
+            transcript.origin = .typed
+            let decision = try await engine.route(transcript: transcript, snapshot: Self.screen(), screenImage: nil,
+                                                  context: RouterSessionContext(sessionOpen: true), speculated: nil)
+            guard case let .steps(steps, _, route) = decision else { Issue.record("not local on \(system): \(request)"); continue }
+            #expect(route == .local && steps.allSatisfy { $0.origin == .fastPath })
+            #expect(steps.compactMap { try? $0.action.line(on: system) } == (system == .windows ? expected.map(Self.onWindows) : expected), "\(request) on \(system)")
+        }
+        #expect(generator.recordedRequests().isEmpty)
+    }
+
+    @Test("What names something else than a window stays for whoever reads the screen, in any system", arguments: [
+        "coloco o texto na direita da tabela", "põe na esquerda do título", "põe na esquerda do texto", "coloco o texto na direita", "boto o texto na esquerda",
+    ])
+    func whatNamesSomethingElseStays(_ request: String) async throws {
+        let routed = try await route(request, menu: nil)
+        #expect(routed.modelCalls > 0, "\(request)")
+    }
 
     // MARK: The turn
 
@@ -366,8 +451,15 @@ struct WindowRequestTests {
         // In small letters it is read only by who knows that application is open: the wait does not hang on that.
         let (opened, another) = scene, andAnother = !another.isEmpty
         let observer = FakeObserver(snapshot: Self.screen()), menu = Menu(.pressed), generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        // Keep `frontNow()` aligned with the snapshot so a stale `verifyBehind` read cannot pass `isStillInFront`.
+        let show: @Sendable (AppRef) async -> Void = { app in
+            let screen = Self.screen(front: app)
+            await observer.setSnapshot(screen)
+            await observer.answerFront(ObservationUpdate(snapshot: screen, metadata: ObservationMetadata(focusedApp: app)))
+        }
+        await show(Self.front)
         let coming = Coming { app in
-            if opened != "never comes" { await observer.setSnapshot(Self.screen(front: app)) }
+            if opened != "never comes" { await show(app) }
             return opened != "never comes"
         }
         let executor = FakeStepExecutor { step in
@@ -389,7 +481,11 @@ struct WindowRequestTests {
         (beginning.origin, beginning.providerID) = (.shortcut, LiveSpeechCoordinator.clauseProviderID)
         await first.runTurn(transcript: beginning)
         if !inOneSession { await second.goesOn(with: first.lastTurnDid) }
-        await observer.setSnapshot(Self.screen(front: opened == "is there" ? Self.windy : Self.front))
+        // Wait for `verifyBehind` to capture the old front window before moving focus, so the stale-read path is always exercised.
+        if inOneSession, opened == "is there" {
+            #expect(await waitUntil { await observer.reobserveActions == [.openApplication(name: "Ventaniax")] })
+        }
+        await show(opened == "is there" ? Self.windy : Self.front)
         // The second one is of the application that is in front meanwhile.
         var rest = RoutingFixtures.transcript("e coloca ele na direita" + (andAnother ? " e o \(another) na esquerda" : ""))
         (rest.origin, rest.providerID, rest.startedAt) = (.shortcut, "final-call", beginning.startedAt.addingTimeInterval(-1))
@@ -758,10 +854,13 @@ struct WindowRequestTests {
         private(set) var asked: [(titles: [String], submenus: [String], app: AppRef)] = []
         let refusal: ScreenOutOfReach?
         private(set) var moved: [WindowPlace] = [], watched: [WindowPlace] = [], forgotten = 0
+        /// Nil: the platform cannot tell. Asked before placing a window directly (`hasWindow`).
+        var hasWindow: Bool?
         init(_ outcome: MenuCommandOutcome, failure: WindowPlacementFailure? = nil, moves: Bool? = false, rests: Bool? = true, isAsked: Bool = false,
-             isFirst: Bool = false, keeps: Bool = false, refusal: ScreenOutOfReach? = nil) {
+             isFirst: Bool = false, keeps: Bool = false, refusal: ScreenOutOfReach? = nil, hasWindow: Bool? = nil) {
             (self.outcome, self.failure, self.moves, self.rests, self.isAsked, self.isFirst, self.keeps) = (outcome, failure, moves, rests, isAsked, isFirst, keeps)
             self.refusal = refusal
+            self.hasWindow = hasWindow
         }
 
         func mayPlaceWindow(of app: AppRef) async -> Bool { !isAsked }
@@ -773,6 +872,7 @@ struct WindowRequestTests {
             return keeps
         }
         func movesWindowsFirst(of app: AppRef) async -> Bool { isFirst }
+        func hasWindow(of app: AppRef) async -> Bool? { hasWindow }
         func lastPlacementFailure() async -> WindowPlacementFailure? { failure }
 
         func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? {

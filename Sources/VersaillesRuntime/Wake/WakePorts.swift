@@ -54,6 +54,8 @@ public protocol WakeActivationHandler: Sendable {
     func prepareVoiceMode(_ call: WakeActivation) async
     /// Undo ``prepareVoiceMode(_:)``: the phrase turned out to be a mention.
     func dismissPreparedVoiceMode() async
+    /// The utterance ended and the recognizer is still reading it, for at most `duration`.
+    func voiceReading(for duration: Duration) async
     /// How loud the microphone is, 0...1, only between ``prepareVoiceMode(_:)`` and what follows it. Must return at once.
     func voiceLevelChanged(_ level: Float)
     /// Open the app in speech mode. With a request, send it as the first command; without one,
@@ -74,6 +76,7 @@ public protocol WakeActivationHandler: Sendable {
 }
 
 public extension WakeActivationHandler {
+    func voiceReading(for duration: Duration) async {}
     func voiceLevelChanged(_ level: Float) {}
     func hearAgain(_ mention: WakeActivation) async {}
     func runWhileSaid(_ order: WakeActivation) async {}

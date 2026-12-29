@@ -38,9 +38,9 @@ test("a valid report becomes one issue and the receipt the app expects", async (
   const { send, calls, logs } = await start(t);
   const response = await send();
   assert.equal(response.status, 201);
-  assert.deepEqual(await response.json(), { reference: "issue-62", issueURL: "https://github.com/graseeel/Versailles/issues/62" });
+  assert.deepEqual(await response.json(), { reference: "issue-62", issueURL: "https://github.com/Grasel-Labs/Versailles/issues/62" });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, "https://api.github.com/repos/graseeel/Versailles/issues");
+  assert.equal(calls[0].url, "https://api.github.com/repos/Grasel-Labs/Versailles/issues");
   assert.equal(calls[0].init.headers.Authorization, `Bearer ${TOKEN}`);
   assert.equal(calls[0].issue.title, "Relato de falha no app 0.1.1 (planner)");
   assert.match(calls[0].issue.body, /Pedi para abrir o calendário/);
@@ -122,7 +122,7 @@ test("method, type and size have their own answers", async (t) => {
 });
 
 test("nothing in the report can leave the code block or become a mention, link or image", () => {
-  const hostile = "``` \n````\n@octocat #12 graseeel/Versailles#3 ![x](https://x.test/a.png) <img src=x> </code></pre> ~~~";
+  const hostile = "``` \n````\n@octocat #12 Grasel-Labs/Versailles#3 ![x](https://x.test/a.png) <img src=x> </code></pre> ~~~";
   const lines = JSON.stringify(entry({ message: hostile }));
   const { title, body } = makeIssue(report({
     comment: `${hostile}${"`".repeat(300)}`,

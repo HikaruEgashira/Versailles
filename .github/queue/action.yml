@@ -1,0 +1,5 @@
+name: Wait for the queue decision
+description: Let the observer finish before a late external runner starts the build
+runs:
+  using: node24
+  main: wait.cjs

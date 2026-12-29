@@ -460,6 +460,37 @@ struct SharedMicrophoneTests {
         #expect(await eventually { device.opens == ["open", "close"] }, "then nobody needs it")
     }
 
+    /// The shortcut goes down while the next one still waits for the sound of this microphone: each of the two needs it open.
+    @Test func withTheShortcutDownTooTheSoundOfTheNextOneIsLookedAtFirst() async throws {
+        tail.keep(true)
+        let waits = Box<[Duration]>([]), handover = SharedMicrophone.HandoverLimits().handover, ahead = SharedMicrophone.HandoverLimits().ahead
+        let shared = SharedMicrophone(device, tail: tail, sleep: { [stream = limits.stream] limit in
+            waits.update { $0.append(limit) }
+            for await _ in stream { return }
+            throw CancellationError()
+        })
+        let request = Ear(try await shared.requests.start(configuration))
+        device.hear(0, 80)
+        #expect(await eventually { request.heard == all(0, 80) })
+        await shared.requests.stop(leavingItFor: .nextRequest)
+        tail.opening(.wake)
+        #expect(tail.take(room(480, 560), level: 0.1, from: .wake, keeps: true).isEmpty)
+        shared.holdBegins()
+        #expect(tail.waits(for: .request))
+        limits.continuation.yield()
+        #expect(await eventually { waits.value.count == 2 || device.opens.count == 2 })
+        #expect(waits.value == [handover, handover], "looked at again soon: the wait of the shortcut is much longer")
+        device.hear(80, 480)
+        #expect(await eventually { !tail.waits(for: .request) })
+        limits.continuation.yield()
+        #expect(await eventually { waits.value.count == 3 || device.opens.count == 2 })
+        #expect(waits.value.last == ahead, "then only the shortcut needs it")
+        #expect(device.opens == ["open"])
+        shared.dropTheHold()
+        limits.continuation.yield()
+        #expect(await eventually { device.opens == ["open", "close"] })
+    }
+
     /// Both went silent: nothing will ever say that the sound arrived.
     @Test func itIsNotLeftOpenForASoundThatNeverComes() async throws {
         tail.keep(true)
@@ -826,4 +857,356 @@ private struct LateMicrophone: AudioInput {
     let level = AsyncStream<Float> { _ in }
     func start(_ config: AudioInputConfiguration) async throws -> AsyncThrowingStream<AudioChunk, Error> { AsyncThrowingStream { _ in } }
     func stop() async {}
+}
+
+/// The shortcut goes down while the request before still ends: whoever listens to it comes much later than usual.
+@Suite("Voice: what is said with the shortcut held waits for its turn")
+struct HeldSpeechTests {
+    private let device = CountedMicrophone()
+    private let time = Box(moment(0))
+    private let tail: MicrophoneTail
+    private let limits = AsyncStream<Void>.makeStream()
+    private let configuration = AudioInputConfiguration(format: format, voiceProcessing: false)
+    private let shared: SharedMicrophone
+
+    init() {
+        tail = MicrophoneTail(now: { [time] in time.value })
+        shared = SharedMicrophone(device, tail: tail, sleep: { [stream = limits.stream] _ in
+            for await _ in stream { return }
+            throw CancellationError()
+        })
+    }
+
+    private func press(at ms: Int, follows: Bool = false) async {
+        tail.beginAtThePress(at: moment(ms))
+        shared.holdBegins(follows: follows)
+        await shared.openAhead(configuration)
+    }
+
+    private func release(at ms: Int) {
+        tail.endAtTheRelease(at: moment(ms))
+        shared.holdEnds()
+    }
+
+    private func speak(_ from: Int, _ to: Int) {
+        for piece in stride(from: from, to: to, by: 10) { device.hear(piece, piece + 10) }
+    }
+
+    /// Each piece got to where it is kept, or was heard by who listens.
+    private func isKept(until ms: Int) async -> Bool { await eventually { shared.heldUntil.map { $0 >= moment(ms) } == true } }
+
+    private func listenInTurn() async throws -> Ear {
+        shared.theHoldIsNext()
+        return Ear(try await shared.requests.start(configuration))
+    }
+
+    @Test("all of it is there, however long the one before takes", arguments: [1_000, 6_000, 40_000])
+    func waits(ms: Int) async throws {
+        await press(at: 0)
+        speak(0, ms)
+        #expect(await isKept(until: ms))
+        limits.continuation.yield()
+        shared.theHoldIsNext()
+        #expect(!shared.theHoldIsOver, "the person still talks, and is listened to")
+        let request = try await listenInTurn()
+        speak(ms, ms + 100)
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, ms + 100).map { $0 % 30_000 })
+        #expect(device.opens == ["open", "close"], "the microphone stays open with the shortcut down")
+    }
+
+    /// The end of a reply empties the line of the microphones, and so does what another request takes.
+    @Test func whatTheOthersTakeIsNotTakenFromIt() async throws {
+        await press(at: 0)
+        tail.assistantSpeaks(true)
+        speak(0, 500)
+        #expect(await isKept(until: 500))
+        time.value = moment(500)
+        tail.assistantSpeaks(false)
+        tail.begin(at: moment(500))
+        let pare = Ear(try await shared.commands.start(configuration))
+        speak(500, 900)
+        #expect(await isKept(until: 900))
+        await shared.commands.stop(leavingItFor: .nextRequest)
+        speak(900, 1_200)
+        #expect(await isKept(until: 1_200))
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver && pare.isOver })
+        #expect(request.heard == all(0, 1_200))
+        #expect(device.opens == ["open", "close"])
+    }
+
+    /// "Ativar escuta" listens already, or hears the reply being read, until the session changes over to the shortcut.
+    @Test func whatTheOpenConversationHearsAfterThePressIsKeptToo() async throws {
+        let conversation = Ear(try await shared.requests.start(configuration))
+        speak(0, 400)
+        #expect(await eventually { conversation.heard == all(0, 400) })
+        await press(at: 400)
+        speak(400, 700)
+        #expect(await isKept(until: 700))
+        await shared.requests.stop()
+        #expect(await eventually { conversation.isOver })
+        speak(700, 900)
+        #expect(await isKept(until: 900))
+        let request = try await listenInTurn()
+        speak(900, 1_000)
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(400, 1_000))
+        #expect(device.opens == ["open", "close"])
+    }
+
+    /// Let go before its turn: the microphone closes, and what comes later opens none to hand it over.
+    @Test func letGoItWaitsWithTheMicrophoneClosed() async throws {
+        await press(at: 0)
+        speak(0, 2_000)
+        #expect(await isKept(until: 2_000))
+        release(at: 1_500)
+        limits.continuation.yield()
+        #expect(await eventually { device.opens == ["open", "close"] })
+        #expect(!shared.theHoldIsOver, "nobody is there for it yet")
+        shared.theHoldIsNext()
+        #expect(shared.theHoldIsOver, "and the pill does not say that it listens")
+        let request = try await listenInTurn()
+        #expect(!shared.theHoldIsOver)
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, 1_750), "250 ms more, for the last syllable")
+        #expect(device.opens == ["open", "close"])
+    }
+
+    /// The question of the request before opens a microphone of its own. What was said before it is no answer.
+    @Test func nobodyElseIsGivenIt() async throws {
+        await press(at: 0)
+        speak(0, 300)
+        #expect(await isKept(until: 300))
+        release(at: 200)
+        // Its last sound never comes, and nobody waits for it for ever.
+        limits.continuation.yield()
+        limits.continuation.yield()
+        #expect(await eventually { device.opens == ["open", "close"] })
+        // Another request came first, and it asks something.
+        shared.theHoldIsNext()
+        shared.theHoldIsNext(false)
+        let answer = Ear(try await shared.requests.start(configuration))
+        speak(1_000, 1_100)
+        #expect(await eventually { answer.heard == all(1_000, 1_100) })
+        await shared.requests.stop()
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, 300))
+    }
+
+    /// The same with the shortcut still down, or let go just now: the microphone is open, and goes on for the question.
+    @Test("nor what the microphone of the shortcut heard already", arguments: [true, false])
+    func nobodyElseIsGivenWhatIsHeard(isDown: Bool) async throws {
+        await press(at: 0)
+        speak(0, 300)
+        #expect(await isKept(until: 300))
+        if !isDown { release(at: 200) }
+        let answer = Ear(try await shared.requests.start(configuration))
+        speak(300, 800)
+        #expect(await isKept(until: isDown ? 800 : 450))
+        await shared.requests.stop()
+        if isDown { release(at: 800) }
+        #expect(await eventually { answer.isOver })
+        #expect(answer.heard == all(300, 800))
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, isDown ? 800 : 450))
+    }
+
+    @Test func calledOffNothingIsLeftOfIt() async throws {
+        await press(at: 0)
+        speak(0, 300)
+        #expect(await isKept(until: 300))
+        shared.dropTheHold()
+        await shared.closeIfUnused()
+        #expect(shared.heldUntil == nil)
+        let request = try await listenInTurn()
+        speak(1_000, 1_100)
+        #expect(await eventually { request.heard == all(1_000, 1_100) })
+        await shared.requests.stop()
+    }
+
+    /// The shortcut goes down again before its turn. The first press ends 250 ms after its release.
+    @Test("what a second press says goes after it, and nothing is said twice", arguments: [500, 5_000])
+    func goesOnWithTheFirst(second: Int) async throws {
+        await press(at: 0)
+        speak(0, second)
+        #expect(await isKept(until: second))
+        release(at: 400)
+        await press(at: second, follows: true)
+        speak(second, second + 300)
+        #expect(await isKept(until: second + 300))
+        release(at: second + 50)
+        shared.theHoldIsNext()
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        // A little from before each press counts.
+        #expect(request.heard == (all(0, 650) + all(max(650, second - 150), second + 300)).map { $0 % 30_000 })
+    }
+
+    /// A busy computer brings the sound of the first press after the second one is down.
+    @Test func theEndOfTheFirstMayArriveAfterTheSecondPress() async throws {
+        await press(at: 0)
+        speak(0, 100)
+        #expect(await isKept(until: 100))
+        release(at: 400)
+        await press(at: 2_000, follows: true)
+        speak(100, 2_300)
+        #expect(await isKept(until: 2_300))
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == (all(0, 650) + all(1_850, 2_300)).map { $0 % 30_000 })
+    }
+
+    @Test func aSecondPressForSomethingElseLeavesTheFirstAsItWas() async throws {
+        await press(at: 0)
+        speak(0, 700)
+        #expect(await isKept(until: 700))
+        release(at: 400)
+        await press(at: 5_000, follows: true)
+        speak(5_000, 5_500)
+        #expect(await isKept(until: 5_500))
+        shared.holdGoesBack()
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, 650))
+    }
+
+    /// Counted from the release: whoever still talks is there.
+    @Test func itIsLateOnlyLongAfterTheRelease() async {
+        await press(at: 0)
+        speak(0, 100)
+        #expect(await isKept(until: 100))
+        #expect(!shared.theHoldIsLate(at: moment(90_000)))
+        release(at: 1_000)
+        #expect(!shared.theHoldIsLate(at: moment(31_000)))
+        #expect(shared.theHoldIsLate(at: moment(31_300)))
+        await press(at: 40_000, follows: true)
+        #expect(!shared.theHoldIsLate(at: moment(90_000)))
+    }
+
+    /// The silence between the two presses was heard by nobody, and does not count.
+    @Test func twoPressesAreTooLongOnlyTogether() async throws {
+        await press(at: 0)
+        for second in 0..<70 { device.hear(second * 1_000, second * 1_000 + 1_000) }
+        #expect(await isKept(until: 70_000))
+        release(at: 69_000)
+        await press(at: 300_000, follows: true)
+        for second in 300..<340 { device.hear(second * 1_000, second * 1_000 + 1_000) }
+        #expect(await isKept(until: 340_000))
+        #expect(!shared.lostTheHold)
+        for second in 340..<355 { device.hear(second * 1_000, second * 1_000 + 1_000) }
+        #expect(await eventually { shared.lostTheHold })
+        await press(at: 400_000, follows: true)
+        #expect(shared.lostTheHold, "the rest alone would be another request")
+    }
+
+    /// A beginning cut off would be another request.
+    @Test func whatIsTooLongToKeepIsNotHandedOverInPart() async throws {
+        await press(at: 0)
+        #expect(!shared.lostTheHold)
+        for second in 0...HeldSpeech.seconds { device.hear(second * 1_000, second * 1_000 + 1_000) }
+        #expect(await eventually { shared.lostTheHold })
+        #expect(shared.heldUntil == nil)
+    }
+
+    /// Post-release audio from a long request neither counts toward the limit nor is kept in memory, while late pre-release audio still is.
+    @Test func postReleaseAudioNeitherCountsNorStays() async throws {
+        await press(at: 0)
+        release(at: 1_000)
+        // A late chunk from after the release arrives first, then the speech itself from before the release.
+        device.hear(1_500, 2_000)
+        for second in 2..<140 { device.hear(second * 1_000, second * 1_000 + 1_000) }
+        try await Task.sleep(for: .milliseconds(20))
+        device.hear(0, 1_000)
+        #expect(await isKept(until: 1_000))
+        #expect(!shared.lostTheHold)
+        #expect(shared.heldUntil == moment(1_000), "nothing after the release is retained")
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, 1_000))
+    }
+
+    /// A capture opened ahead that ends before joining the wake microphone's timeline still hands what it heard to HeldSpeech.
+    @Test func aMicrophoneThatClosesBeforeJoiningStillGivesHeldSpeech() async throws {
+        tail.keep(true)
+        _ = tail.take(room(0, 80), level: 0.1, from: .wake, keeps: true)
+        tail.beginAtThePress(at: moment(100))
+        shared.holdBegins()
+        await shared.openAhead(configuration)
+        // Ahead of the wake microphone's timeline, so it waits in `aside` until the capture closes.
+        device.hear(200, 280)
+        release(at: 300)
+        limits.continuation.yield()
+        limits.continuation.yield()
+        #expect(await eventually { device.opens == ["open", "close"] })
+        #expect(await isKept(until: 280))
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, 80) + all(200, 280))
+    }
+
+    /// Three quick presses whose audio arrives only after the third: both gaps where the shortcut was up are excluded, and going back
+    /// from the third press removes only the second gap.
+    @Test("three quick presses keep every gap where the shortcut was up", arguments: [false, true])
+    func threeQuickPressesKeepAllGaps(goesBack: Bool) async throws {
+        await press(at: 0)
+        speak(0, 100)
+        #expect(await isKept(until: 100))
+        release(at: 400)
+        await press(at: 2_000, follows: true)
+        release(at: 2_400)
+        await press(at: 4_000, follows: true)
+        speak(100, 4_200)
+        #expect(await isKept(until: 4_200))
+        if goesBack { shared.holdGoesBack() }
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        let expected = goesBack
+            ? all(0, 650) + all(1_850, 2_650)
+            : all(0, 650) + all(1_850, 2_650) + all(3_850, 4_200)
+        #expect(request.heard == expected.map { $0 % 30_000 })
+    }
+
+    /// A shortcut pressed and released with zero sound captured never opens a live microphone when its turn comes.
+    @Test func aPressLetGoWithoutSoundOpensNoMicrophone() async throws {
+        tail.beginAtThePress(at: moment(0))
+        shared.holdBegins()
+        tail.endAtTheRelease(at: moment(200))
+        shared.holdEnds()
+        shared.theHoldIsNext()
+        #expect(shared.theHoldIsOver)
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard.isEmpty)
+        #expect(device.opens.isEmpty)
+    }
+
+    /// Once dropped (e.g. lock screen), a following press must not revive the hold as a fresh speech.
+    @Test func aFollowingPressAfterDropDoesNotReviveTheHold() async throws {
+        await press(at: 0)
+        speak(0, 300)
+        #expect(await isKept(until: 300))
+        let dropsBefore = shared.holdDrops
+        shared.dropTheHold()
+        #expect(shared.holdDrops == dropsBefore + 1)
+        await press(at: 1_000, follows: true)
+        speak(1_000, 1_200)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(shared.heldUntil == nil)
+    }
 }
