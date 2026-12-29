@@ -5,9 +5,12 @@ import Foundation
 public enum JapaneseText {
     /// `english` in Japanese on a Mac whose first language is Japanese, or `english` itself.
     public static func of(_ english: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        guard isSpoken(preferredLanguages) else { return english }
+        guard !isOff, isSpoken(preferredLanguages) else { return english }
         return translated(english) ?? english
     }
+
+    /// The tests of the original app look for its English sentences, on a Mac in any language (`scripts/test.sh`).
+    private static let isOff = ProcessInfo.processInfo.environment["VERSAILLES_TESTS_IN_ENGLISH"] != nil
 
     public static func isSpoken(_ preferredLanguages: [String] = Locale.preferredLanguages) -> Bool {
         preferredLanguages.first?.lowercased().hasPrefix("ja") ?? false

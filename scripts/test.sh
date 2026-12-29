@@ -16,6 +16,8 @@ set -eu
 
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
+export VERSAILLES_TESTS_IN_ENGLISH=1
+
 # Swift Testing starts every test of a target at once. The Runtime ones are thousands: on a CI runner with three cores
 # some waited minutes for a turn in the middle of a request, and its time limit ran out. 64 at a time also finish sooner.
 export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-64}"

@@ -19,6 +19,8 @@ public final class ShellModel {
     @ObservationIgnored public var updates: UpdateModel?
     private let permissions: any PermissionsProvider
     private let store: ConfigurationStore
+    /// What a new installation gets, saved at the first opening. Nil: the list of the original app, which needs a key.
+    private let startingWith: ProvidersConfiguration?
     private let factory: ProviderFactory
     let modelTransport: any HTTPTransport
     let secrets: any SecretStore
@@ -101,7 +103,7 @@ public final class ShellModel {
     public init(permissions: any PermissionsProvider, hardware: any HardwareProfileProvider,
                 secrets: any SecretStore, transport: any HTTPTransport,
                 factories: PlatformProviderFactories, shortcut: GlobalShortcut,
-                store: ConfigurationStore = .init(), progress: OnboardingStateStore? = .init(),
+                store: ConfigurationStore = .init(), startingWith: ProvidersConfiguration? = nil, progress: OnboardingStateStore? = .init(),
                 defaults: UserDefaults = .standard, parakeetManager: ParakeetModelManager = .init(),
                 appleSpeechAssets: AppleSpeechAssets = .system,
                 hasNetwork: (@Sendable () async -> Bool)? = nil,
@@ -115,6 +117,7 @@ public final class ShellModel {
         modelTransport = transport
         self.shortcut = shortcut
         self.store = store
+        self.startingWith = startingWith
         self.defaults = defaults
         claudeState = ClaudeCodeRiskConsent(defaults: defaults).isAccepted ? nil : .riskNotAccepted
         self.runDemo = runDemo
@@ -146,9 +149,9 @@ public final class ShellModel {
             if let saved = try await store.loadIfPresent(migratingKeysIn: secrets) {
                 configuration = saved
             } else {
-                // A new installation starts with the person's own server, saved for every other reader of the file.
-                configuration = .oMLX
-                try store.save(configuration)
+                configuration = startingWith ?? .defaults
+                // Every other reader of the file has to find the same one.
+                if startingWith != nil { try store.save(configuration) }
             }
             _ = try await flow.restoreIfPresent()
             // The system language, never the one a past launch saved.

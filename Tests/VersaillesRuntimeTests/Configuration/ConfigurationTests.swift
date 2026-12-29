@@ -241,7 +241,9 @@ struct ConfigurationTests {
         #expect(ConfigurationValidator.validateBaseURL(httpLoopback, for: .openAICompatible) == nil)
         #expect(ConfigurationValidator.validateBaseURL(httpLocalhost, for: .gemini) != nil)
         #expect(ConfigurationValidator.validateBaseURL(httpLocalhost, for: .anthropic) != nil)
-        #expect(ConfigurationValidator.validateBaseURL(httpLocalhost, for: .jev) != nil)
+        // The fork's own server decides and hears too (docs/fork.md).
+        #expect(ConfigurationValidator.validateBaseURL(httpLocalhost, for: .jev) == nil)
+        #expect(ConfigurationValidator.validateBaseURL(httpRemote, for: .jev) != nil)
 
         let withQuery = try #require(URL(string: "https://generativelanguage.googleapis.com/v1beta?api_key=secret"))
         let withUserInfo = try #require(URL(string: "https://user:pass@api.openai.com/v1"))

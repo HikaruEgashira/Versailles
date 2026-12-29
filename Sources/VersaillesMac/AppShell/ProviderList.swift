@@ -693,7 +693,7 @@ private struct ProviderRow: View {
         let name = providerName
         let claude = entry.type == .claudeCodeSubscription
         let english = !SpokenMessages.isPortuguese()
-        let configure = english ? JapaneseText.of("Configure") : "Configurar"
+        let configure = appText("Configurar", "Configure")
         let modelName = claude ? ClaudeCodeLabels.model(entry.model) : entry.model
         let listingError = model.modelListErrors[entry.id]
         let connectionError = entry.enabled ? model.connectionError(for: entry.id) : nil

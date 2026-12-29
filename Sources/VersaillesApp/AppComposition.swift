@@ -173,7 +173,7 @@ final class AppComposition {
     private func makeModel() -> ShellModel {
         let model = ShellModel(
             permissions: permissions, hardware: MacHardwareProfileProvider(), secrets: secretStore,
-            transport: httpTransport, factories: Self.factories, shortcut: shortcut,
+            transport: httpTransport, factories: Self.factories, shortcut: shortcut, startingWith: .oMLX,
             runDemo: { [weak self] command in
                 guard let self else { return .actionDidNotRun }
                 _ = await self.run(.calculator(command))

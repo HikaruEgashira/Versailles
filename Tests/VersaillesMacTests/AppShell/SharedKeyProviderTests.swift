@@ -19,7 +19,7 @@ struct SharedKeyProviderTests {
         let model: ShellModel
 
         /// `go`: the ids the account of the key has on in the Go plan. Nil for an account without it.
-        init(online: Bool = true, go: [String]? = nil) throws {
+        init(online: Bool = true, go: [String]? = nil, startingWith: ProvidersConfiguration? = nil) throws {
             if online {
                 let ping = #"{"answers":{"ping":{"type":"noul","noul":0.71}},"usage":{"input_tokens":5}}"#
                 let on = ServiceModelLists.openCode.split(separator: "\n").filter { line in
@@ -50,7 +50,7 @@ struct SharedKeyProviderTests {
                         capabilities: entry.capabilities), transport: transport)
                 }),
                 shortcut: shortcut,
-                store: ConfigurationStore(fileURL: directory.appendingPathComponent("providers.json")),
+                store: ConfigurationStore(fileURL: directory.appendingPathComponent("providers.json")), startingWith: startingWith,
                 progress: OnboardingStateStore(fileURL: directory.appendingPathComponent("onboarding.json")),
                 defaults: try #require(UserDefaults(suiteName: suite)), reopen: { true },
                 runDemo: { _ in .succeeded }, onMute: { _ in })
@@ -76,6 +76,26 @@ struct SharedKeyProviderTests {
             try? FileManager.default.removeItem(at: directory)
             UserDefaults.standard.removePersistentDomain(forName: suite)
         }
+    }
+
+    @Test func aNewInstallationNeedsNoKey() async throws {
+        let harness = try Harness(startingWith: .oMLX)
+        defer { harness.clean() }
+        let model = harness.model
+        await model.load()
+        #expect(model.configuration == .oMLX)
+        try await model.next()
+        try await model.next()
+        try await model.next(skip: true)
+        #expect(model.canContinue)
+        try await model.next()
+        try await model.flow.skipDemo()
+        await model.refreshPermissions()
+        #expect(model.state.currentStep == .completed)
+        let services = await harness.model.routingServices()
+        #expect(await services.registry.decisionProvider(requiring: [.decisionChoice, .decisionNoul])?.id.rawValue == "jev")
+        #expect(await services.registry.generatorProviders(requiring: [.textGeneration]).map(\.id.rawValue) == ["ds4f"])
+        #expect(await harness.secrets.allRefs().isEmpty)
     }
 
     @Test(arguments: SharedKeyService.allCases)

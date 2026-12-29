@@ -8,15 +8,16 @@ import VersaillesTestSupport
 @Suite("The fork")
 struct ForkTests {
     @Test func textsInJapanese() {
-        func say(_ english: String, _ language: String = "ja-JP") -> String { appText("pt", english, preferredLanguages: [language]) }
+        func say(_ english: String) -> String? { JapaneseText.translated(english) }
         #expect(say("Settings…") == "設定…")
-        #expect(say("Settings…", "en-US") == "Settings…")
-        #expect(say("Settings…", "pt-BR") == "pt")
+        #expect(appText("pt", "Settings…", preferredLanguages: ["en-US"]) == "Settings…")
+        #expect(appText("pt", "Settings…", preferredLanguages: ["pt-BR"]) == "pt")
+        #expect(JapaneseText.isSpoken(["ja-JP", "en-JP"]) && !JapaneseText.isSpoken(["en-US", "ja-JP"]))
         #expect(say("Use Whisper") == "Whisperを使う")
         #expect(say("Whisper, position 2 of 5") == "Whisper、5件中2番目")
         #expect(say("Request ") == "許可を求める: ")
         // Not written yet: the English one stays.
-        #expect(say("A sentence of the next version.") == "A sentence of the next version.")
+        #expect(say("A sentence of the next version.") == nil)
     }
 
     /// A line with a typing error would only show as an English sentence in the app.

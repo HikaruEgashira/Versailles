@@ -692,9 +692,10 @@ public actor OnboardingFlow {
     /// Looks for a readable key among the enabled decision providers. A read failure is kept with its
     /// reason and never counted as "no key saved".
     private func readDecisionKey(in configuration: ProvidersConfiguration) async -> (present: Bool, problem: SecretAccessProblem?) {
-        let decisionRefs = configuration.providers
-            .filter { $0.enabled && $0.effectiveKind == .decision }
-            .compactMap(\.secretRef)
+        let deciding = configuration.providers.filter { $0.enabled && $0.effectiveKind == .decision }
+        // The person's own server asks for none.
+        if deciding.contains(where: \.isOwnServer) { return (true, nil) }
+        let decisionRefs = deciding.compactMap(\.secretRef)
         var problem: SecretAccessProblem?
         for ref in decisionRefs {
             do {

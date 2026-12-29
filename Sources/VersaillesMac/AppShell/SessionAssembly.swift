@@ -160,6 +160,8 @@ public struct SessionAssembly: Sendable {
     /// The confirmation preferences the gate reads at every step: the app's defaults in production, an
     /// in-memory store in tests (so no test reads the machine's settings).
     let confirmationPreferences: any ConfirmationPreferencesStore
+    /// Off in this fork: nothing is asked before a step (docs/fork.md).
+    private let asksForConfirmation: Bool
     /// Kept across sessions: a line dictated into a terminal waits for its Enter after the session that typed it is over.
     private let requestLedger = RequestLedger()
     private let controls: SystemControls
@@ -186,8 +188,10 @@ public struct SessionAssembly: Sendable {
                 mayOpenStopMicrophone: (@Sendable () -> Bool)? = nil,
                 mediaPlayback: any MediaPlaybackProbing = CoreAudioPlaybackProbe(), soundSilencer: (any SoundSilencing)? = nil,
                 sound: (any SoundLevelKeeping)? = nil,
+                asksForConfirmation: Bool = false,
                 isLocked: @escaping @Sendable () -> Bool = { SessionPresence.Facts.current().locked }) {
         self.isLocked = isLocked
+        self.asksForConfirmation = asksForConfirmation
         self.controls = controls
         self.mediaPlayback = mediaPlayback
         self.soundSilencer = soundSilencer
@@ -281,8 +285,7 @@ public struct SessionAssembly: Sendable {
         dependencies.claudeIsHere = { ClaudeCodeDiscovery().isInAUsualPlace }
         var configuration = SessionCoordinatorConfiguration(
             silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk, answerShortcut: answerShortcut)
-        // This fork asks nothing before a step (docs/fork.md).
-        configuration.asksForConfirmation = false
+        configuration.asksForConfirmation = asksForConfirmation
         return SessionCoordinator(dependencies: dependencies, configuration: configuration,
             applicationResolver: installedApplications.map(RoutingServices.resolver), system: .mac)
     }

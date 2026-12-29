@@ -74,7 +74,7 @@ private struct Fixture {
             input: input, applications: showsWhatOpens ? LaunchingApplications(base: apps, screen: reader) : apps,
             microphone: microphone, speakers: FakeAudioOutput(), overlay: overlay,
             observer: observer, gateEnrichment: enrichment, confirmationPreferences: InMemoryConfirmationPreferencesStore(),
-            mediaPlayback: FakeMediaPlayback(playing: playing), isLocked: isLocked)
+            mediaPlayback: FakeMediaPlayback(playing: playing), asksForConfirmation: true, isLocked: isLocked)
     }
 
     func connectChatGPT() async throws {
