@@ -32,7 +32,7 @@ extension ShellModel {
             claudeCode.acceptRisk()
             claudeState = nil
         }
-        notice = SpokenMessages.isPortuguese() ? "Ajustes do provedor salvos." : "Provider settings saved."
+        notice = SpokenMessages.isPortuguese() ? "Ajustes do provedor salvos." : JapaneseText.of("Provider settings saved.")
     }
 }
 
@@ -75,10 +75,10 @@ struct ClaudeCodeEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Button(action: { done(nil) }) { Label(pt ? "Lista" : "List", systemImage: "arrow.left").labelStyle(DobraLabel()) }
+                Button(action: { done(nil) }) { Label(pt ? "Lista" : JapaneseText.of("List"), systemImage: "arrow.left").labelStyle(DobraLabel()) }
                 Text(NewProvider.claudeCode.title).font(.headline)
                 Spacer()
-                Toggle(pt ? "Ativo" : "Enabled", isOn: Binding(get: { active }, set: { on in
+                Toggle(pt ? "Ativo" : JapaneseText.of("Enabled"), isOn: Binding(get: { active }, set: { on in
                     if on { showingNotice = true }
                     else { save(enabled: false) }
                 })).disabled(testing)
@@ -87,11 +87,11 @@ struct ClaudeCodeEditor: View {
                 connection
             } else {
                 SetupWarning(message: ClaudeCodeSubscriptionModel.message(for: .riskNotAccepted) ?? "")
-                Button(pt ? "Ver aviso" : "View notice") { showingNotice = true }
+                Button(pt ? "Ver aviso" : JapaneseText.of("View notice")) { showingNotice = true }
             }
             SetupTabs(options: ClaudeCodeSubscriptionModel.suggestedModels.map { ($0, ClaudeCodeLabels.model($0)) },
                       selection: Binding(get: { selected }, set: { save(enabled: true, name: $0) }))
-                .accessibilityLabel(pt ? "Modelo" : "Model")
+                .accessibilityLabel(pt ? "Modelo" : JapaneseText.of("Model"))
                 .disabled(!active || testing)
             if active {
                 HStack {
@@ -99,10 +99,10 @@ struct ClaudeCodeEditor: View {
                         .buttonStyle(SetupButtonStyle(prominent: true))
                         .disabled(testing || model.claudeState == nil)
                     Spacer()
-                    Button(pt ? "Ver aviso de novo" : "View notice again") { showingNotice = true }
+                    Button(pt ? "Ver aviso de novo" : JapaneseText.of("View notice again")) { showingNotice = true }
                         .font(.callout).buttonStyle(.plain).foregroundStyle(Color.setupAccent)
                 }
-                Text(pt ? "O teste usa o limite do seu plano." : "The test counts toward your plan’s usage limit.")
+                Text(pt ? "O teste usa o limite do seu plano." : JapaneseText.of("The test counts toward your plan’s usage limit."))
                     .font(.caption).foregroundStyle(Color.setupSecondary)
             }
         }
@@ -133,7 +133,7 @@ struct ClaudeCodeEditor: View {
         if testing || model.claudeState == nil {
             HStack {
                 MareProgress().accessibilityHidden(true)
-                Text(testing ? (pt ? "Testando conexão…" : "Testing connection…")
+                Text(testing ? (pt ? "Testando conexão…" : JapaneseText.of("Testing connection…"))
                      : ClaudeCodeLabels.status(nil))
             }
         } else if let result, !result.isSuccess {

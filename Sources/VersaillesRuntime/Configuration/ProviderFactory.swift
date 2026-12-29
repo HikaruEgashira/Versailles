@@ -284,8 +284,10 @@ public struct ProviderFactory: Sendable {
     }
 
     private func resolveSecret(for entry: ConfiguredProvider) async throws -> Secret? {
-        guard let ref = entry.secretRef else { return nil }
-        return try await secretStore.secret(for: ref)
+        // Ollama and LM Studio, with no key in the settings, are sent none, as before.
+        guard let ref = entry.secretRef else { return entry.isOwnServer && !entry.isLoopbackBaseURL ? ConfiguredProvider.keyOfOwnServer : nil }
+        let saved = try await secretStore.secret(for: ref)
+        return saved?.reveal().isEmpty == false || !entry.isOwnServer ? saved : ConfiguredProvider.keyOfOwnServer
     }
 
     private func requiresSecret(_ entry: ConfiguredProvider) -> Bool {

@@ -279,9 +279,11 @@ public struct SessionAssembly: Sendable {
             openApplications: WorkspaceOpenApplications(), applications: applications,
             clipboardChanges: { NSPasteboard.general.changeCount }, confirmPresent: { [isLocked] in !isLocked() }, onTheirWay: onTheirWay)
         dependencies.claudeIsHere = { ClaudeCodeDiscovery().isInAUsualPlace }
-        return SessionCoordinator(dependencies: dependencies,
-            configuration: .init(silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk,
-                                 answerShortcut: answerShortcut),
+        var configuration = SessionCoordinatorConfiguration(
+            silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk, answerShortcut: answerShortcut)
+        // This fork asks nothing before a step (docs/fork.md).
+        configuration.asksForConfirmation = false
+        return SessionCoordinator(dependencies: dependencies, configuration: configuration,
             applicationResolver: installedApplications.map(RoutingServices.resolver), system: .mac)
     }
 

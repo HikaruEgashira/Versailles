@@ -457,7 +457,7 @@ struct ProviderList: View {
 
     var body: some View {
         let pt = SpokenMessages.isPortuguese()
-        let addTitle = pt ? "Adicionar provedor" : "Add provider"
+        let addTitle = pt ? "Adicionar provedor" : JapaneseText.of("Add provider")
         HStack {
             SetupTabs(options: sections.map { ($0.group, $0.localizedTitle) }, selection: $selection.group)
             Spacer()
@@ -534,13 +534,13 @@ struct ProviderList: View {
                 )
                 if section.entries.count > 1 {
                     Text(pt ? "Arraste pela alça ou use as setas para ordenar as reservas."
-                         : "Drag the handle or use the arrow keys to reorder backups.")
+                         : JapaneseText.of("Drag the handle or use the arrow keys to reorder backups."))
                         .font(.caption).foregroundStyle(Color.setupSecondary)
                 }
             }
             if !onboarding {
                 Text(pt ? "Provedores de decisão e geração podem receber seu comando, textos e imagens da tela."
-                     : "Decision and text providers may receive your command, text and images from your screen.")
+                     : JapaneseText.of("Decision and text providers may receive your command, text and images from your screen."))
                     .font(.callout).foregroundStyle(Color.setupSecondary)
             }
         }
@@ -586,7 +586,7 @@ struct ProviderBadge: View {
     private var placeholder: String? {
         if entry.type == .claudeCodeSubscription {
             let pt = SpokenMessages.isPortuguese()
-            guard entry.enabled else { return pt ? "Desativado" : "Disabled" }
+            guard entry.enabled else { return pt ? "Desativado" : JapaneseText.of("Disabled") }
             return ClaudeCodeLabels.status(model.claudeState)
         }
         guard entry.enabled else { return appText("Desativado", "Disabled") }
@@ -693,7 +693,7 @@ private struct ProviderRow: View {
         let name = providerName
         let claude = entry.type == .claudeCodeSubscription
         let english = !SpokenMessages.isPortuguese()
-        let configure = english ? "Configure" : "Configurar"
+        let configure = english ? JapaneseText.of("Configure") : "Configurar"
         let modelName = claude ? ClaudeCodeLabels.model(entry.model) : entry.model
         let listingError = model.modelListErrors[entry.id]
         let connectionError = entry.enabled ? model.connectionError(for: entry.id) : nil
@@ -714,8 +714,8 @@ private struct ProviderRow: View {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(name).font(.headline).lineLimit(1).help(name)
-                            let role = visualIndex == 0 ? (english ? "Primary" : "Principal")
-                                : (english ? "Backup \(visualIndex)" : "Reserva \(visualIndex)")
+                            let role = visualIndex == 0 ? (english ? JapaneseText.of("Primary") : "Principal")
+                                : (english ? JapaneseText.of("Backup \(visualIndex)") : "Reserva \(visualIndex)")
                             Text(role + " · " + modelName)
                                 .font(.callout).foregroundStyle(Color.setupSecondary).lineLimit(1)
                         }.frame(maxWidth: .infinity, alignment: .leading)

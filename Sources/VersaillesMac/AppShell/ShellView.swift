@@ -171,7 +171,6 @@ struct ShellView: View {
     private var settingsTabs: some View {
         SetupTabs(options: [(.providers, appText("Provedores", "Providers")), (.voice, appText("Voz", "Voice")),
                             (.shortcut, appText("Atalho", "Shortcut")), (.actions, appText("Ações", "Actions")),
-                            (.confirmations, ConfirmationPreferencesStrings.tabTitle(locale: confirmationLocale)),
                             (.appearance, appText("Aparência", "Appearance")), (.permissions, appText("Permissões", "Permissions")),
                             (.privacy, FailureCopy().text("Privacidade", "Privacy")),
                             (.general, appText("Geral", "General"))],

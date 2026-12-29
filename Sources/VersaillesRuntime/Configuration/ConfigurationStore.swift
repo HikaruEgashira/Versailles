@@ -519,6 +519,8 @@ enum SecretHeuristics {
     private static func containsEncodedOrHighEntropyToken(_ text: String) -> Bool {
         let rawTokens = text.components(separatedBy: tokenSplitCharacters)
         for token in rawTokens where token.count >= 16 {
+            // Tailscale gives every network a random name such as tail1a2b3c: a host, not a secret.
+            if token.range(of: #"^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$"#, options: .regularExpression) != nil { continue }
             if matchesPaddedBase64(token) {
                 return true
             }
@@ -1306,10 +1308,10 @@ public enum ConfigurationValidator: Sendable {
         }
 
         if scheme == "http" {
-            if type == .openAICompatible && isLoopbackHost(host) {
+            if [.openAICompatible, .openAISpeech, .jev].contains(type) && isLoopbackHost(host) {
                 return nil
             }
-            return "\(path) HTTP is only allowed on loopback hosts (localhost, 127.0.0.1, ::1) for openAICompatible providers"
+            return "\(path) HTTP is only allowed on loopback hosts (localhost, 127.0.0.1, ::1) for openAICompatible, openAISpeech and jev providers"
         }
 
         return "\(path) scheme is unsupported; expected https"

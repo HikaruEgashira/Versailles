@@ -332,6 +332,25 @@ struct SessionCoordinatorTests {
         await harness.coordinator.stop()
     }
 
+    @Test("With confirmations off, what the gate would ask about runs and what it blocks does not", arguments: [false, true])
+    func confirmationsOff(isBlocked: Bool) async {
+        let risky = LoopTestFixtures.step(.click(target: .element(ElementID(rawValue: "e3")), button: .left, count: 1), risk: .high)
+        let gate = FakeStepGate { step, _ in
+            isBlocked ? .block(reason: "no") : .confirm(request: ConfirmationRequest(
+                id: UUID(), summary: "Enviar?", risk: .high, step: step, expiresAt: Date().addingTimeInterval(600)))
+        }
+        var configuration = SessionCoordinatorConfiguration()
+        configuration.asksForConfirmation = false
+        let overlay = LoopFakeOverlay(confirmationBehavior: .deny(delay: .zero))
+        let harness = LoopTestHarness(router: FakeTurnRouter { _, _ in .local(steps: [risky]) }, gate: gate, overlay: overlay, configuration: configuration)
+
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("送って"))
+
+        #expect(await harness.executor.executedSteps.count == (isBlocked ? 0 : 1))
+        #expect(await overlay.confirmationRequests.isEmpty)
+        await harness.coordinator.stop()
+    }
+
     @Test("Confirmation accepted via voice 'sim' approves without cancelling turn")
     func confirmationAcceptedViaVoice() async {
         let step = LoopTestFixtures.step(.click(target: .element(ElementID(rawValue: "e3")), button: .left, count: 1), risk: .medium)

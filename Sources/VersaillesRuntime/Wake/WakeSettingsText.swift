@@ -364,6 +364,6 @@ public enum WakeSettingsText {
     }
 
     private static func pick(_ portuguese: String, _ english: String, _ preferredLanguages: [String]) -> String {
-        WakeSettings.languageCode(preferredLanguages) == "pt" ? portuguese : english
+        WakeSettings.languageCode(preferredLanguages) == "pt" ? portuguese : JapaneseText.of(english, preferredLanguages: preferredLanguages)
     }
 }

@@ -16,80 +16,80 @@ enum MentionPanelStrings: Sendable {
     }
 
     static func typingTitle(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Digite seu pedido" : "Type your request"
+        isPortuguese(preferredLanguages) ? "Digite seu pedido" : JapaneseText.of("Type your request", preferredLanguages: preferredLanguages)
     }
 
     static func listeningTitle(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Ouvindo" : "Listening"
+        isPortuguese(preferredLanguages) ? "Ouvindo" : JapaneseText.of("Listening", preferredLanguages: preferredLanguages)
     }
 
     static func readyTitle(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Pronto. Fale ou digite." : "Ready. Speak or type."
+        isPortuguese(preferredLanguages) ? "Pronto. Fale ou digite." : JapaneseText.of("Ready. Speak or type.", preferredLanguages: preferredLanguages)
     }
 
     static func speakNow(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Pode falar" : "Go ahead"
+        isPortuguese(preferredLanguages) ? "Pode falar" : JapaneseText.of("Go ahead", preferredLanguages: preferredLanguages)
     }
 
     /// Somebody called, and what they asked was not understood.
     static func sayItAgain(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Não entendi o pedido. Repita só o pedido." : "I didn't catch that. Just say the request again."
+        isPortuguese(preferredLanguages) ? "Não entendi o pedido. Repita só o pedido." : JapaneseText.of("I didn't catch that. Just say the request again.", preferredLanguages: preferredLanguages)
     }
 
     static func fallbackFailure(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Algo deu errado. Tente de novo." : "Something went wrong. Try again."
+        isPortuguese(preferredLanguages) ? "Algo deu errado. Tente de novo." : JapaneseText.of("Something went wrong. Try again.", preferredLanguages: preferredLanguages)
     }
 
     static func closeLabel(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Fechar" : "Close"
+        isPortuguese(preferredLanguages) ? "Fechar" : JapaneseText.of("Close", preferredLanguages: preferredLanguages)
     }
 
     static func stopLabel(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Parar" : "Stop"
+        isPortuguese(preferredLanguages) ? "Parar" : JapaneseText.of("Stop", preferredLanguages: preferredLanguages)
     }
 
     static func fieldLabel(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Pedido" : "Request"
+        isPortuguese(preferredLanguages) ? "Pedido" : JapaneseText.of("Request", preferredLanguages: preferredLanguages)
     }
 
     static func fieldPlaceholder(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Digite aqui…" : "Type here…"
+        isPortuguese(preferredLanguages) ? "Digite aqui…" : JapaneseText.of("Type here…", preferredLanguages: preferredLanguages)
     }
 
     static func fieldHint(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         isPortuguese(preferredLanguages)
             ? "Digite @ para marcar um aplicativo. Enter envia. Escape fecha."
-            : "Type @ to tag an application. Return sends. Escape closes."
+            : JapaneseText.of("Type @ to tag an application. Return sends. Escape closes.", preferredLanguages: preferredLanguages)
     }
 
     static func applicationsHeader(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Aplicativos" : "Applications"
+        isPortuguese(preferredLanguages) ? "Aplicativos" : JapaneseText.of("Applications", preferredLanguages: preferredLanguages)
     }
 
     static func noApplicationsFound(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Nenhum aplicativo encontrado" : "No apps found"
+        isPortuguese(preferredLanguages) ? "Nenhum aplicativo encontrado" : JapaneseText.of("No apps found", preferredLanguages: preferredLanguages)
     }
 
     static func startListening(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Ativar escuta" : "Start Listening"
+        isPortuguese(preferredLanguages) ? "Ativar escuta" : JapaneseText.of("Start Listening", preferredLanguages: preferredLanguages)
     }
 
     static func stillTranscribing(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Ainda transcrevendo" : "Still transcribing"
+        isPortuguese(preferredLanguages) ? "Ainda transcrevendo" : JapaneseText.of("Still transcribing", preferredLanguages: preferredLanguages)
     }
 
     static func escapeCancels(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Esc cancela" : "Esc cancels"
+        isPortuguese(preferredLanguages) ? "Esc cancela" : JapaneseText.of("Esc cancels", preferredLanguages: preferredLanguages)
     }
 
     static func suggestionsLabel(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Aplicativos sugeridos" : "Suggested applications"
+        isPortuguese(preferredLanguages) ? "Aplicativos sugeridos" : JapaneseText.of("Suggested applications", preferredLanguages: preferredLanguages)
     }
 
     static func mentionTaggedAnnouncement(_ displayName: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         isPortuguese(preferredLanguages)
             ? "Aplicativo \(displayName) marcado"
-            : "Tagged \(displayName)"
+            : JapaneseText.of("Tagged \(displayName)", preferredLanguages: preferredLanguages)
     }
 }
 

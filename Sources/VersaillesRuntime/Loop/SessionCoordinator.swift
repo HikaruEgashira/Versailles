@@ -53,6 +53,9 @@ public struct SessionCoordinatorConfiguration: Hashable, Sendable {
     /// Whether the round after an application was opened is asked for while its window settles (`NextRoundAhead`). Off: in the real
     /// application the window was still changing, so every such answer was thrown away and its call spent for nothing.
     public var asksWhileOpening = false
+    /// Off, a step the gate would ask about runs as if the person had said yes. What it blocks stays blocked, and what they said not to do
+    /// is still not done.
+    public var asksForConfirmation = true
 
     public init(
         maxStepsPerTurn: Int = 12,
@@ -10195,6 +10198,10 @@ public actor SessionCoordinator {
         if let held = questionsHeld, held.request == turnRequest?.transcript.id, await held.verdict.saysSo() {
             diagnose("confirmation not asked reason=loudspeaker")
             return .cancelled
+        }
+        guard configuration.asksForConfirmation else {
+            diagnose("confirmation not asked reason=off")
+            return .approved
         }
         // M16: whoever confirms reads first what will be left empty ("Não preencho senha nem cartão.").
         var shown = asked

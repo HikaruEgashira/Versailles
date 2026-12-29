@@ -143,7 +143,13 @@ public final class ShellModel {
         busy = true
         defer { busy = false }
         do {
-            configuration = try await store.loadIfPresent(migratingKeysIn: secrets) ?? .defaults
+            if let saved = try await store.loadIfPresent(migratingKeysIn: secrets) {
+                configuration = saved
+            } else {
+                // A new installation starts with the person's own server, saved for every other reader of the file.
+                configuration = .oMLX
+                try store.save(configuration)
+            }
             _ = try await flow.restoreIfPresent()
             // The system language, never the one a past launch saved.
             await flow.setLocale(.system())

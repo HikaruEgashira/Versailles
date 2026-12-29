@@ -718,6 +718,7 @@ public struct ProviderConnectionTester: Sendable {
             if let secret, !secret.reveal().isEmpty {
                 return .success(secret)
             }
+            if entry.isOwnServer { return .success(ConfiguredProvider.keyOfOwnServer) }
             return .failure(Self.report(
                 providerID: entry.id, failure: .missingSecret,
                 message: appText("Falta adicionar a chave deste provedor.", "This provider's key hasn't been added yet.")
@@ -801,7 +802,7 @@ public struct ProviderConnectionTester: Sendable {
         case .jev, .geminiDecision, .gemini, .anthropic, .chatGPTSubscription:
             return true
         case .openAICompatible, .openAISpeech:
-            return !entry.isLoopbackBaseURL
+            return !entry.isOwnServer
         case .apple, .claudeCodeSubscription:
             return false
         }

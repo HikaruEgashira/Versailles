@@ -125,7 +125,7 @@ public struct HeardVoice: InvocationVoiceControlling {
         let isWholeCommand = decision.route == .local && !decision.stop && decision.clarification == nil && decision.remainder == nil
         guard isWholeCommand || CalledByName.opensWithAnOrder(request) || fastPath.playerRequest(heard)?.isHeardWrong == false else { return nil }
         return SpokenMessages.isPortuguese(preferredLanguages)
-            ? "Com som tocando, diga \(name) antes" : "While sound is playing, say \(name) first"
+            ? "Com som tocando, diga \(name) antes" : JapaneseText.of("While sound is playing, say \(name) first")
     }
 
     public func stopListening() async {

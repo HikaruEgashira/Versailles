@@ -20,35 +20,35 @@ public enum OnboardingStrings: Sendable {
         if osVersion.major > 27 || (osVersion.major == 27 && osVersion.minor >= 3) {
             switch locale {
             case .ptBR: return "Ignorar Proteção do Sistema e dos Apps"
-            case .en: return "System & App Protection Override"
+            case .en: return JapaneseText.of("System & App Protection Override")
             }
         }
         if osVersion.major == 27 && osVersion.minor <= 2 {
             switch locale {
             case .ptBR: return "Controle de Dispositivo e Acesso a Dados"
-            case .en: return "Device Control and Data Access"
+            case .en: return JapaneseText.of("Device Control and Data Access")
             }
         }
         switch locale {
         case .ptBR: return "Acessibilidade"
-        case .en: return "Accessibility"
+        case .en: return JapaneseText.of("Accessibility")
         }
     }
 
     public static func stepTitle(_ step: OnboardingStep, locale: OnboardingLocale) -> String {
         switch (step, locale) {
         case (.welcome, .ptBR): return "Bem-vindo ao Versailles"
-        case (.welcome, .en): return "Welcome to Versailles"
+        case (.welcome, .en): return JapaneseText.of("Welcome to Versailles")
         case (.permissions, .ptBR): return "Permissões"
-        case (.permissions, .en): return "Permissions"
+        case (.permissions, .en): return JapaneseText.of("Permissions")
         case (.voice, .ptBR): return "Voz"
-        case (.voice, .en): return "Voice"
+        case (.voice, .en): return JapaneseText.of("Voice")
         case (.providers, .ptBR): return "Provedores e chaves"
-        case (.providers, .en): return "Providers and keys"
+        case (.providers, .en): return JapaneseText.of("Providers and keys")
         case (.shortcutAndDemo, .ptBR): return "Atalho e teste final"
-        case (.shortcutAndDemo, .en): return "Shortcut and final test"
+        case (.shortcutAndDemo, .en): return JapaneseText.of("Shortcut and final test")
         case (.completed, .ptBR): return "Tudo pronto"
-        case (.completed, .en): return "All set"
+        case (.completed, .en): return JapaneseText.of("All set")
         }
     }
 
@@ -58,7 +58,7 @@ public enum OnboardingStrings: Sendable {
         case (.welcome, .ptBR):
             return "O Versailles vê a sua tela e age por você. Você interrompe a qualquer hora com Esc×2, voz ou mouse. Antes de apagar algo para sempre, ele pergunta."
         case (.welcome, .en):
-            return "Versailles sees your screen and acts for you. Stop anytime with Esc×2, voice, or mouse. It asks before deleting anything permanently."
+            return JapaneseText.of("Versailles sees your screen and acts for you. Stop anytime with Esc×2, voice, or mouse. It asks before deleting anything permanently.")
         case (.permissions, .ptBR):
             if system == .windows {
                 return "O Versailles já pode ler a tela, clicar e digitar. Só o microfone depende de você, e só para usar a voz."
@@ -78,47 +78,47 @@ public enum OnboardingStrings: Sendable {
         case (.voice, .ptBR):
             return "Escolha como transformar sua fala em texto. Nenhuma opção vem marcada: veja a recomendação para o seu \(names.computer) ou pule e use só texto."
         case (.voice, .en):
-            return "Choose how to turn your speech into text. Nothing is preselected: check the recommendation for your \(names.computer), or skip and use text only."
+            return JapaneseText.of("Choose how to turn your speech into text. Nothing is preselected: check the recommendation for your \(names.computer), or skip and use text only.")
         case (.providers, .ptBR):
             return "Para entender pedidos, o Versailles precisa de uma chave de decisão: Jev, Gemini, OpenCode ou QuebraGalho. Sem ela, só comandos simples funcionam. Texto e voz são opcionais."
         case (.providers, .en):
-            return "To understand requests, Versailles needs a decision key: Jev, Gemini, OpenCode, or QuebraGalho. Without one, only simple commands work. Text and voice are optional."
+            return JapaneseText.of("To understand requests, Versailles needs a decision key: Jev, Gemini, OpenCode, or QuebraGalho. Without one, only simple commands work. Text and voice are optional.")
         case (.shortcutAndDemo, .ptBR):
             return "Defina o atalho global e faça um teste seguro, como \"abre a Calculadora\". Segure o atalho para falar; um toque rápido abre o campo para digitar."
         case (.shortcutAndDemo, .en):
-            return "Set your global shortcut and run a safe test, like \"open Calculator\". Hold the shortcut to speak; a quick tap opens the field to type."
+            return JapaneseText.of("Set your global shortcut and run a safe test, like \"open Calculator\". Hold the shortcut to speak; a quick tap opens the field to type.")
         case (.completed, .ptBR):
             return "Configuração concluída. Segure o atalho e fale, ou toque nele para digitar."
         case (.completed, .en):
-            return "Setup complete. Hold your shortcut and speak, or tap it to type."
+            return JapaneseText.of("Setup complete. Hold your shortcut and speak, or tap it to type.")
         }
     }
 
     public static func primaryActionLabel(_ step: OnboardingStep, locale: OnboardingLocale) -> String {
         switch (step, locale) {
         case (.welcome, .ptBR): return "Começar"
-        case (.welcome, .en): return "Get Started"
+        case (.welcome, .en): return JapaneseText.of("Get Started")
         case (.permissions, .ptBR): return "Continuar"
-        case (.permissions, .en): return "Continue"
+        case (.permissions, .en): return JapaneseText.of("Continue")
         case (.voice, .ptBR): return "Salvar voz"
-        case (.voice, .en): return "Save Voice"
+        case (.voice, .en): return JapaneseText.of("Save Voice")
         case (.providers, .ptBR): return "Continuar"
-        case (.providers, .en): return "Continue"
+        case (.providers, .en): return JapaneseText.of("Continue")
         case (.shortcutAndDemo, .ptBR): return "Concluir"
-        case (.shortcutAndDemo, .en): return "Finish"
+        case (.shortcutAndDemo, .en): return JapaneseText.of("Finish")
         case (.completed, .ptBR): return "Abrir Versailles"
-        case (.completed, .en): return "Open Versailles"
+        case (.completed, .en): return JapaneseText.of("Open Versailles")
         }
     }
 
     public static func skipActionLabel(_ step: OnboardingStep, locale: OnboardingLocale) -> String? {
         switch (step, locale) {
         case (.voice, .ptBR): return "Pular por enquanto"
-        case (.voice, .en): return "Skip for Now"
+        case (.voice, .en): return JapaneseText.of("Skip for Now")
         case (.providers, .ptBR): return "Usar só modo local"
-        case (.providers, .en): return "Use Local-Only Mode"
+        case (.providers, .en): return JapaneseText.of("Use Local-Only Mode")
         case (.shortcutAndDemo, .ptBR): return "Pular teste"
-        case (.shortcutAndDemo, .en): return "Skip Test"
+        case (.shortcutAndDemo, .en): return JapaneseText.of("Skip Test")
         default: return nil
         }
     }
@@ -132,15 +132,15 @@ public enum OnboardingStrings: Sendable {
     public static func permissionTitle(_ permission: Permission, locale: OnboardingLocale) -> String {
         switch (permission, locale) {
         case (.accessibility, .ptBR): return "Acessibilidade"
-        case (.accessibility, .en): return "Accessibility"
+        case (.accessibility, .en): return JapaneseText.of("Accessibility")
         case (.screenRecording, .ptBR): return "Gravação do Áudio do Sistema e da Tela"
-        case (.screenRecording, .en): return "Screen & System Audio Recording"
+        case (.screenRecording, .en): return JapaneseText.of("Screen & System Audio Recording")
         case (.inputMonitoring, .ptBR): return "Monitoração de Entrada"
-        case (.inputMonitoring, .en): return "Input Monitoring"
+        case (.inputMonitoring, .en): return JapaneseText.of("Input Monitoring")
         case (.microphone, .ptBR): return "Microfone"
-        case (.microphone, .en): return "Microphone"
+        case (.microphone, .en): return JapaneseText.of("Microphone")
         case (.speechRecognition, .ptBR): return "Reconhecimento de Fala"
-        case (.speechRecognition, .en): return "Speech Recognition"
+        case (.speechRecognition, .en): return JapaneseText.of("Speech Recognition")
         }
     }
 
@@ -148,15 +148,15 @@ public enum OnboardingStrings: Sendable {
         let computer = SystemNames.on(system).computer
         switch (permission, locale) {
         case (.accessibility, .ptBR): return "Lê botões e campos da janela atual e executa cliques seguros."
-        case (.accessibility, .en): return "Reads buttons and fields in the active window and performs safe clicks."
+        case (.accessibility, .en): return JapaneseText.of("Reads buttons and fields in the active window and performs safe clicks.")
         case (.screenRecording, .ptBR): return "Vê a tela quando um comando precisa de contexto visual e ouve você melhor com música tocando no \(computer)."
-        case (.screenRecording, .en): return "Sees the screen when a command needs visual context, and hears you better while music plays on your \(computer)."
+        case (.screenRecording, .en): return JapaneseText.of("Sees the screen when a command needs visual context, and hears you better while music plays on your \(computer).")
         case (.inputMonitoring, .ptBR): return "Detecta Esc×2, mouse e teclado para parar na hora."
-        case (.inputMonitoring, .en): return "Detects Esc×2, mouse, and keyboard so you can stop immediately."
+        case (.inputMonitoring, .en): return JapaneseText.of("Detects Esc×2, mouse, and keyboard so you can stop immediately.")
         case (.microphone, .ptBR): return "Ouve seus comandos de voz quando você aciona o app."
-        case (.microphone, .en): return "Listens to your voice commands when you invoke the app."
+        case (.microphone, .en): return JapaneseText.of("Listens to your voice commands when you invoke the app.")
         case (.speechRecognition, .ptBR): return "Transcreve sua fala no próprio \(computer), sem enviar áudio."
-        case (.speechRecognition, .en): return "Transcribes your speech on-device without uploading audio."
+        case (.speechRecognition, .en): return JapaneseText.of("Transcribes your speech on-device without uploading audio.")
         }
     }
 
@@ -186,7 +186,7 @@ public enum OnboardingStrings: Sendable {
     public static func openSettingsLabel(locale: OnboardingLocale, on system: HostSystem = .current) -> String {
         switch locale {
         case .ptBR: return "Abrir \(SystemNames.on(system).settings)"
-        case .en: return "Open Settings"
+        case .en: return JapaneseText.of("Open Settings")
         }
     }
 
@@ -194,28 +194,28 @@ public enum OnboardingStrings: Sendable {
     public static func testConnectionWithRealCallLabel(locale: OnboardingLocale) -> String {
         switch locale {
         case .ptBR: return "Testar com chamada real (pode custar centavos)"
-        case .en: return "Test with a Real Call (May Cost a Few Cents)"
+        case .en: return JapaneseText.of("Test with a Real Call (May Cost a Few Cents)")
         }
     }
 
     public static func testConnectionLabel(locale: OnboardingLocale) -> String {
         switch locale {
         case .ptBR: return "Testar conexão"
-        case .en: return "Test Connection"
+        case .en: return JapaneseText.of("Test Connection")
         }
     }
 
     public static func demoCommand(locale: OnboardingLocale) -> String {
         switch locale {
         case .ptBR: return "abre a Calculadora"
-        case .en: return "open Calculator"
+        case .en: return JapaneseText.of("open Calculator")
         }
     }
 
     public static func comingSoonBadge(locale: OnboardingLocale) -> String {
         switch locale {
         case .ptBR: return "em breve"
-        case .en: return "coming soon"
+        case .en: return JapaneseText.of("coming soon")
         }
     }
 
@@ -223,14 +223,14 @@ public enum OnboardingStrings: Sendable {
         let computer = SystemNames.on(system).computer
         return switch locale {
         case .ptBR: "recomendado para o seu \(computer)"
-        case .en: "recommended for your \(computer)"
+        case .en: JapaneseText.of("recommended for your \(computer)")
         }
     }
 
     public static func unavailableBadge(locale: OnboardingLocale) -> String {
         switch locale {
         case .ptBR: return "indisponível"
-        case .en: return "unavailable"
+        case .en: return JapaneseText.of("unavailable")
         }
     }
 
@@ -239,20 +239,20 @@ public enum OnboardingStrings: Sendable {
         case (.mac, .ptBR):
             return "Nenhuma voz vem selecionada. A recomendação considera o chip, a memória e a versão do macOS deste Mac."
         case (.mac, .en):
-            return "No voice is preselected. The recommendation checks your Mac's chip, memory, and macOS version."
+            return JapaneseText.of("No voice is preselected. The recommendation checks your Mac's chip, memory, and macOS version.")
         case (.windows, .ptBR), (.linux, .ptBR):
             return "Nenhuma voz vem selecionada. A recomendação considera a memória deste PC."
         case (.windows, .en), (.linux, .en):
-            return "No voice is preselected. The recommendation checks this PC's memory."
+            return JapaneseText.of("No voice is preselected. The recommendation checks this PC's memory.")
         }
     }
 
     public static func appleSpeechUnavailableNote(locale: OnboardingLocale, on system: HostSystem = .current) -> String {
         switch (system, locale) {
         case (.mac, .ptBR): return "Exige macOS 26 ou mais novo."
-        case (.mac, .en): return "Requires macOS 26 or newer."
+        case (.mac, .en): return JapaneseText.of("Requires macOS 26 or newer.")
         case (.windows, .ptBR), (.linux, .ptBR): return "Não existe neste PC."
-        case (.windows, .en), (.linux, .en): return "Not available on this PC."
+        case (.windows, .en), (.linux, .en): return JapaneseText.of("Not available on this PC.")
         }
     }
 
@@ -392,11 +392,11 @@ public enum OnboardingStrings: Sendable {
         let appleVoice = appleVoice && system == .mac
         switch (option, locale) {
         case (.appleSpeech, .ptBR) where system != .mac: return "Voz do sistema"
-        case (.appleSpeech, .en) where system != .mac: return "System voice"
+        case (.appleSpeech, .en) where system != .mac: return JapaneseText.of("System voice")
         case (.appleSpeech, _): return "Apple"
         case (.parakeetLocal, _): return appleVoice ? "Apple + Parakeet" : "Parakeet"
         case (.cloudBYOK, .ptBR): return "Nuvem (sua chave)"
-        case (.cloudBYOK, .en): return "Cloud (your key)"
+        case (.cloudBYOK, .en): return JapaneseText.of("Cloud (your key)")
         }
     }
 
@@ -404,7 +404,7 @@ public enum OnboardingStrings: Sendable {
     public static func bothVoicesBenefit(locale: OnboardingLocale) -> String {
         switch locale {
         case .ptBR: return "As duas conferem uma à outra e entendem mais pedidos, principalmente pelo nome."
-        case .en: return "The two check each other and understand more requests, especially by name."
+        case .en: return JapaneseText.of("The two check each other and understand more requests, especially by name.")
         }
     }
 
@@ -412,7 +412,7 @@ public enum OnboardingStrings: Sendable {
     public static func bothVoicesMemory(locale: OnboardingLocale) -> String {
         switch locale {
         case .ptBR: return "Usa até 1,3 GB de memória ao falar; por padrão, solta em ~1 min."
-        case .en: return "Uses up to 1.3 GB of memory as you speak; by default, freed in ~1 min."
+        case .en: return JapaneseText.of("Uses up to 1.3 GB of memory as you speak; by default, freed in ~1 min.")
         }
     }
 
@@ -432,25 +432,25 @@ public enum OnboardingStrings: Sendable {
         case (.parakeetLocal, .ptBR) where system != .mac:
             return "Transcrição local, sem chave e sem nuvem. O modelo é baixado uma vez e fica neste PC."
         case (.parakeetLocal, .en) where system != .mac:
-            return "Local transcription, no key and no cloud. The model is downloaded once and stays on this PC."
+            return JapaneseText.of("Local transcription, no key and no cloud. The model is downloaded once and stays on this PC.")
         case (.appleSpeech, .ptBR) where appleVoice:
             return "Já vem no Mac: leve e sem chave. Pode baixar o idioma uma vez."
         case (.appleSpeech, .en) where appleVoice:
-            return "Built into your Mac: light, no key. May download the language once."
+            return JapaneseText.of("Built into your Mac: light, no key. May download the language once.")
         case (.parakeetLocal, _) where appleVoice:
             return bothVoicesBenefit(locale: locale) + " " + bothVoicesCost(locale: locale)
         case (.appleSpeech, .ptBR):
             return "Já vem no macOS 26+, sem chave e sem servidor. O macOS pode baixar o idioma uma vez."
         case (.appleSpeech, .en):
-            return "Built into macOS 26+: no API key and no server. macOS may download the language once."
+            return JapaneseText.of("Built into macOS 26+: no API key and no server. macOS may download the language once.")
         case (.parakeetLocal, .ptBR):
             return "Transcrição local no Neural Engine, sem chave e sem nuvem. O modelo é baixado uma vez e fica neste Mac."
         case (.parakeetLocal, .en):
-            return "Local transcription on the Neural Engine, no key and no cloud. The model is downloaded once and stays on this Mac."
+            return JapaneseText.of("Local transcription on the Neural Engine, no key and no cloud. The model is downloaded once and stays on this Mac.")
         case (.cloudBYOK, .ptBR):
             return "Usa sua própria chave de API em um serviço compatível com OpenAI."
         case (.cloudBYOK, .en):
-            return "Uses your own API key with an OpenAI-compatible service."
+            return JapaneseText.of("Uses your own API key with an OpenAI-compatible service.")
         }
     }
 }

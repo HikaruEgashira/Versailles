@@ -5,7 +5,7 @@ import VersaillesRuntime
 struct FailureCopy {
     var portuguese = FailureReportStrings.isPortuguese()
 
-    func text(_ pt: String, _ en: String) -> String { portuguese ? pt : en }
+    func text(_ pt: String, _ en: String) -> String { portuguese ? pt : JapaneseText.of(en) }
 
     var error: String {
         text("Não foi possível concluir a operação. Tente novamente.", "Could not complete the operation. Try again.")
