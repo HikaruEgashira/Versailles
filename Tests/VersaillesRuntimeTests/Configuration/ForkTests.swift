@@ -10,6 +10,7 @@ struct ForkTests {
     @Test func textsInJapanese() {
         func say(_ english: String) -> String? { JapaneseText.translated(english) }
         #expect(say("Settings…") == "設定…")
+        #expect(say("Open Index 01 Draft (3)…") == "Index 01 の下書きを開く（3件）…")
         #expect(appText("pt", "Settings…", preferredLanguages: ["en-US"]) == "Settings…")
         #expect(appText("pt", "Settings…", preferredLanguages: ["pt-BR"]) == "pt")
         #expect(JapaneseText.isSpoken(["ja-JP", "en-JP"]) && !JapaneseText.isSpoken(["en-US", "ja-JP"]))

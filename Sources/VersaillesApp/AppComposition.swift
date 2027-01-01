@@ -568,7 +568,11 @@ final class AppComposition {
     /// `said`: a request already heard with the shortcut held; no microphone opens for it.
     /// `practice`: the setup's spoken test. The same pill, microphone and voice, and only Calculator can open.
     func toggleInvocation(textOnly: Bool = false, holdToTalk: Bool = false, wake activation: WakeActivation? = nil,
-                          said: String? = nil, practice: Bool = false) {
+                          said: String? = nil, practice: Bool = false, indexDrafts: IndexDraftInbox? = nil) {
+        if let indexDrafts {
+            guard textOnly, !holdToTalk, activation == nil, said == nil, !practice,
+                  isFree, indexDrafts.canOpen(in: invocationModel) else { return }
+        }
         if let invocation, invocation.isActive {
             ShortcutTrace.log("invocation: shortcut while open, closing")
             invocation.shortcutPressed()
@@ -640,7 +644,8 @@ final class AppComposition {
                 if let currentToStop {
                     // Never opened: a hold waiting for it is over.
                     if holdToTalk { hold.closed() }
-                    Task { await currentToStop.stop() }
+                    // A draft never took the microphone or the overlay. Another invocation may own them now.
+                    Task { await currentToStop.stop(quietly: indexDrafts != nil) }
                 }
             }
             // A recording needs no microphone permission: none is read.
@@ -712,6 +717,8 @@ final class AppComposition {
                 let spoken = (activation != nil || said != nil) && !voiceSkipped
                 let coordinator: any InvocationTurnCoordinating = practice
                     ? practiceCoordinator(for: current) : InvocationCoordinatorAdapter(session: current)
+                // Constructing the controller installs the editor callbacks. A late preparation must not replace them.
+                guard invocationGate.isCurrent(ticket), invocation?.isActive != true else { return }
                 let controller = InvocationPanelController(
                     model: invocationModel,
                     voice: watched,
@@ -794,6 +801,12 @@ final class AppComposition {
                     ShortcutTrace.log("invocation discarded: preparation was abandoned", level: .warning)
                     return
                 }
+                // Preparation suspended. Keep the draft if a demonstration, a session or another field got there first.
+                if let indexDrafts {
+                    guard acceptsVoiceCalls(), model.ready, model.state.currentStep == .completed, !model.busy,
+                          !running, session == nil, !overlay.isPresenting,
+                          indexDrafts.canOpen(in: invocationModel) else { return }
+                }
                 invocation = controller
                 session = current
                 currentToStop = nil
@@ -801,9 +814,14 @@ final class AppComposition {
                 follow(current, stream)
                 // The pill remembers the app in front when it opens: the test's app, not Versailles.
                 await voiceTest?.restoreFront?()
-                controller.open(mode: spoken ? .voiceOnly : .unified,
-                                voiceSkippedInOnboarding: voiceSkipped && heard == nil, hold: holdToTalk,
-                                words: activation != nil && invocationModel.isEarlyCall ? activation?.request : nil)
+                if let indexDrafts {
+                    controller.open(mode: .textOnly)
+                    indexDrafts.fillEmptyField(invocationModel)
+                } else {
+                    controller.open(mode: spoken ? .voiceOnly : .unified,
+                                    voiceSkippedInOnboarding: voiceSkipped && heard == nil, hold: holdToTalk,
+                                    words: activation != nil && invocationModel.isEarlyCall ? activation?.request : nil)
+                }
                 if activation?.isNotUnderstood == true { Self.announce(invocationModel.askAgain()) }
                 if holdToTalk {
                     // The keys may have come up (or another key joined) while the pill was being prepared.
