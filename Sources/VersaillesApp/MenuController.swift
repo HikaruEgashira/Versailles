@@ -7,13 +7,16 @@ import VersaillesProviders
 import VersaillesRuntime
 
 @MainActor
-final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private let reports = FailureReportWindow(endpoint: FailureReportWindow.configuredEndpoint())
     private let idleDemo = CommandLine.arguments.contains("--demo-idle")
     private var once: Bool { idleDemo || CommandLine.arguments.contains("--demo") }
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let activate = NSMenuItem(title: appText("Ativar demonstração", "Start Demo"), action: #selector(toggle), keyEquivalent: "")
     private let listen = NSMenuItem(title: appText("Ativar escuta", "Start Listening"), action: #selector(toggleListening), keyEquivalent: "")
+    private let indexDrafts = IndexDraftInbox()
+    private var indexSocket: IndexDraftSocket?
+    private let nextIndexDraft = NSMenuItem(title: "", action: #selector(openIndexDraft), keyEquivalent: "")
     /// Calling by voice is on and cannot work: what is missing. The click shows it in Ajustes.
     private let notListening = NSMenuItem(title: "", action: #selector(voiceSettings), keyEquivalent: "")
     private let notListeningLine = NSMenuItem.separator()
@@ -78,6 +81,11 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         activate.target = self
         menu.addItem(listen)
         menu.addItem(withTitle: appText("Digitar comando…", "Type a Command…"), action: #selector(typeCommand), keyEquivalent: "").target = self
+        if !automatic, let socket = IndexDraftSocket(inbox: indexDrafts) {
+            indexSocket = socket
+            nextIndexDraft.target = self
+            menu.addItem(nextIndexDraft)
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: appText("Ajustes…", "Settings…"), action: #selector(preferences), keyEquivalent: ",").target = self
         menu.addItem(withTitle: FailureReportStrings.reportAction() + "…",
@@ -220,6 +228,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         guard !mustMove else { return }
+        indexSocket?.stop()
         app.giveVolumeBack()
         app.shortcut.unregister()
         demo?.cancel()
@@ -292,6 +301,10 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         updates?.personUsedTheApp()
         showUpdate()
+        if indexSocket != nil {
+            let count = indexDrafts.count
+            nextIndexDraft.title = appText("Abrir rascunho do Index 01 (\(count))…", "Open Index 01 Draft (\(count))…")
+        }
         let wake = app.model.wake
         let missing = wake.unavailability ?? (wake.downloadProgress == nil ? nil : .speechModelNotInstalled)
         notListening.isHidden = missing == nil
@@ -327,6 +340,20 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard configured else { preferences(); return }
         app.model.notice = nil
         app.toggleInvocation(textOnly: true)
+    }
+
+    private var canOpenIndexDraft: Bool {
+        demo == nil && configured && !app.model.busy && app.isFree && indexDrafts.canOpen(in: app.invocationModel)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem !== nextIndexDraft || canOpenIndexDraft
+    }
+
+    @objc private func openIndexDraft() {
+        guard canOpenIndexDraft else { return }
+        app.model.notice = nil
+        app.toggleInvocation(textOnly: true, indexDrafts: indexDrafts)
     }
 
     private func updateIcon(_ state: AgentState) {
